@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>NAGIMA | 凪間</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="hud"></canvas>
+    <div id="scope"></div>
+    <main>
+      <header>
+        <span class="brand"
+          ><svg viewBox="0 0 54 36">
+            <path
+              fill="currentColor"
+              d="M0 34 17 2h11l8 15-6 11-8-15-11 21zm25 0L42 2h11L36 34z"
+            /></svg
+          >凪 間</span
+        ><span class="tech">LOCAL　 /　128 TICK　 <i></i></span
+        ><button id="preferences">⚙　設定</button>
+      </header>
+      <section id="home">
+        <div class="over">TACTICAL FPS　 /　 SINGLE PLAYER</div>
+        <h1>NAGIMA</h1>
+        <div class="line"><b>01</b>　ゲームモード</div>
+        <div class="row">
+          <button id="ffa" class="on">
+            デスマッチ<small>FFA　 /　 1 + 7 BOTS</small></button
+          ><button id="bomb">
+            爆破モード<small>TACTICAL　 /　 5 VS 5</small>
+          </button>
+        </div>
+        <div class="row" id="team" hidden>
+          <button id="t" class="on">T　攻撃</button
+          ><button id="ct">CT　防衛</button>
+        </div>
+        <div class="line"><b>02</b>　ロードアウト</div>
+        <div class="row">
+          <label
+            >PRIMARY<select id="primary">
+              <option>AK</option>
+              <option>AWP</option>
+            </select></label
+          ><label
+            >SIDEARM<select id="side">
+              <option>Pistol</option>
+              <option>Deagle</option>
+            </select></label
+          >
+        </div>
+        <button id="play" class="yellow">出撃する <span>⟶</span></button>
+        <div id="hint"></div>
+      </section>
+      <aside>
+        <b>MAP　 /　 01</b><strong>汐見埠頭</strong>SHIOMI　 •　 CONTAINER
+        TERMINAL
+      </aside>
+      <section id="settings" hidden>
+        <h2>設定　/　SETTINGS</h2>
+        <label
+          >マウス感度<input
+            id="sens"
+            type="range"
+            min=".1"
+            max="3"
+            value="1"
+            step=".05"
+          /><output>1</output></label
+        >
+        <label
+          >ズーム倍率<input
+            id="mult"
+            type="range"
+            min=".1"
+            max="2"
+            value=".75"
+            step=".05"
+          /><output>0.75</output></label
+        >
+        <label
+          >マスター音量<input
+            id="vol"
+            type="range"
+            min="0"
+            max="1"
+            value=".45"
+            step=".01"
+          /><output>0.45</output></label
+        >
+        <h3>音源管理</h3>
+        <div class="row">
+          <button id="auto">自動</button><button id="free">フリー音源</button
+          ><button id="synth">合成</button>
+        </div>
+        <div id="status"></div>
+        <select id="track"></select>
+        <div class="row">
+          <button id="generate">生成 / キャッシュ使用</button
+          ><button id="redo">再生成</button>
+        </div>
+        <p>生成・再生成は API クレジットを消費します。</p>
+        <div id="creditSlot"></div>
+        <button id="back" class="yellow">戻る</button>
+      </section>
+      <footer>
+        <div id="footSlot">
+          <details>
+            <summary>Credits / 音源クレジット</summary>
+            <div id="credits"></div>
+          </details>
+        </div>
+        <div>
+          WASD 移動　 SPACE ジャンプ　 SHIFT 歩く　 CTRL しゃがむ　 R 装填　 E
+          設置 / 解除　 B 装備　 ESC 設定
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

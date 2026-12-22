@@ -1,0 +1,345 @@
+﻿import * as T from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { walls } from "./world.ts";
+import { actors, p, state as s, input } from "./game.ts";
+
+const renderer = new T.WebGLRenderer({
+  antialias: true,
+  powerPreference: "high-performance",
+});
+document.body.prepend(renderer.domElement);
+const world = new T.Scene(),
+  cam = new T.PerspectiveCamera(76, 1, 0.035, 210);
+cam.rotation.order = "YXZ";
+world.add(cam);
+world.fog = new T.FogExp2(0xf8cfad, 0.016);
+const sky = new T.Mesh(
+  new T.SphereGeometry(145, 40, 24),
+  new T.ShaderMaterial({
+    side: T.BackSide,
+    depthWrite: false,
+    vertexShader:
+      "varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+    fragmentShader: `varying vec3 v;void main(){
+ vec3 n=normalize(v);float sun=distance(n,normalize(vec3(.31,.22,-1.)));
+ vec3 c=mix(vec3(1.,.79,.57),vec3(.12,.47,.63),smoothstep(-.05,.57,n.y));
+ c+=vec3(.6,.32,.12)*exp(-sun*6.)+vec3(.4,.6,.8)*(1.-smoothstep(.072,.075,sun));
+ gl_FragColor=vec4(c,1.);}`,
+  }),
+);
+world.add(sky);
+const light = new T.DirectionalLight(0xffdfac, 2.65);
+light.position.set(22, 28, -19);
+light.castShadow = true;
+Object.assign(light.shadow.camera, {
+  left: -35,
+  right: 35,
+  top: 35,
+  bottom: -35,
+  near: 1,
+  far: 100,
+});
+light.shadow.camera.updateProjectionMatrix();
+light.shadow.mapSize.set(2048, 2048);
+light.shadow.bias = -0.00035;
+light.shadow.normalBias = 0.025;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
+world.add(light, new T.HemisphereLight(0xfff3eb, 0x98bcd4, 1.65));
+const steel = 0x253c46,
+  blue = 0x267580,
+  red = 0xca4929,
+  white = 0xf2e9cc,
+  gold = 0xffaa24;
+const parts: T.BufferGeometry[] = [],
+  cube = new T.BoxGeometry(),
+  mat = new Map<number, T.MeshStandardMaterial>();
+function box(
+  parent: T.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  color: number,
+  rz = 0,
+) {
+  if (parent === world) {
+    const geo = cube.clone().scale(w, h, d).rotateZ(rz).translate(x, y, z),
+      c = new T.Color(color),
+      rgb = new Float32Array(72);
+    for (let i = 0; i < 72; i += 3) c.toArray(rgb, i);
+    geo.setAttribute("color", new T.BufferAttribute(rgb, 3));
+    parts.push(geo);
+    return;
+  }
+  if (!mat.has(color)) mat.set(color, new T.MeshStandardMaterial({ color }));
+  const m = new T.Mesh(cube, mat.get(color));
+  m.position.set(x, y, z);
+  m.scale.set(w, h, d);
+  m.rotation.z = rz;
+  parent.add(m);
+}
+function sign(
+  str: string,
+  x: number,
+  y: number,
+  z: number,
+  width: number,
+  color: string,
+  angle = 0,
+) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = color;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.font = "900 215px Arial";
+  c.fillText(str, 256, 142, 495);
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  const m = new T.Mesh(
+    new T.PlaneGeometry(width, width / 2),
+    new T.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  m.position.set(x, y, z);
+  m.rotation.y = angle;
+  world.add(m);
+}
+box(world, 0, -0.25, 0, 48, 0.5, 48, 0xa59c89);
+for (let i = -20; i <= 20; i += 4) {
+  box(world, i, 0.002, 0, 0.018, 0.004, 44, 0x756e61);
+  box(world, 0, 0.002, i, 44, 0.004, 0.018, 0x756e61);
+}
+for (const b of walls) {
+  const { x, z, w, d, h } = b;
+  const big = h >= 5,
+    col = x < 0 ? red : blue;
+  box(world, x, h / 2, z, w, h, d, big ? 0xd1c4ab : col);
+  box(world, x, 0.13, z, w + 0.06, 0.26, d + 0.06, steel);
+  box(world, x, h - 0.05, z, w + 0.1, 0.15, d + 0.1, steel);
+  if (big) {
+    box(world, x, h - 1, z, w + 0.05, 1.7, d + 0.05, col);
+    for (let k = -w / 2 + 0.45; k < w / 2; k += 1.12) {
+      box(world, x + k, h - 1, z, 0.9, 1, d + 0.08, steel);
+      box(world, x + k, h - 0.78, z, 0.78, 0.38, d + 0.09, 0x538292);
+    }
+    for (let k = -d / 2 + 0.55; k < d / 2; k += 1.15)
+      box(world, x, h - 1, z + k, w + 0.1, 0.95, 0.89, steel);
+    box(world, x, h + 0.45, z, w * 0.52, 0.9, d * 0.55, 0x938977);
+    for (let k = -w / 2 + 0.3; k < w / 2; k += 2.75)
+      box(world, x + k, h / 2, z, 0.13, h, d + 0.14, 0x716f63);
+  } else {
+    for (let k = -w / 2 + 0.12; k < w / 2; k += 0.27)
+      box(world, x + k, h / 2, z, 0.08, h - 0.2, d + 0.07, col);
+    for (let k = -d / 2 + 0.12; k < d / 2; k += 0.27)
+      box(world, x, h / 2, z + k, w + 0.07, h - 0.2, 0.08, col);
+    for (const side of [-1, 1]) {
+      box(world, x + side * (w / 2 - 0.08), h / 2, z, 0.13, h, d + 0.14, steel);
+      box(
+        world,
+        x + side * (w / 2 - 0.27),
+        h - 0.35,
+        z,
+        0.23,
+        0.26,
+        d + 0.11,
+        gold,
+      );
+    }
+    sign("N / 04", x, h * 0.55, z + d / 2 + 0.06, w * 0.65, "#ffe9bd");
+  }
+}
+for (const side of [-1, 1]) {
+  const x = side * 15,
+    col = side < 0 ? red : blue,
+    label = side < 0 ? "A" : "B";
+  for (const j of [-3, 3]) {
+    box(world, x + j, 0.012, -9, 0.14, 0.02, 6, col);
+    box(world, x, 0.012, -9 + j, 6, 0.02, 0.14, col);
+  }
+
+  for (const j of [-1, 1]) {
+    sign(
+      label,
+      side * 7,
+      2.3,
+      j === 1 ? -9.88 : -16.12,
+      5,
+      side < 0 ? "#b52e15" : "#065a69",
+      j === 1 ? 0 : Math.PI,
+    );
+  }
+  sign(label, side * 7, 2.3, 16.11, 5, side < 0 ? "#b52e15" : "#065a69");
+  sign(label, side * 21.9, 2.7, -9, 7, "#fff2cf", (-side * Math.PI) / 2);
+  for (let i = -20; i < 22; i += 2)
+    box(world, side * 3.5, 0.008, i, 0.11, 0.01, 1.28, gold);
+}
+sign("MID", 0, 0.6, 1.03, 1.7, "white");
+for (let i = 0; i < 42; i++) {
+  const x = ((i * 13) % 61) - 30,
+    h = 5 + ((i * 31) % 16);
+  box(world, x, h / 2, -36 - (i % 5) * 6, 4, h, 5, 0x71808a);
+  box(world, -39, h / 2, x, 5, h, 4, 0x647585);
+}
+for (const x of [-21, 12, 32]) {
+  const z = x === 12 ? -27 : -34;
+  for (const j of [-1, 1]) {
+    box(world, x + j * 3, 8, z, 0.85, 17, 1.2, red, j * 0.19);
+    box(world, x + j * 2, 19, z, 0.3, 9, 0.38, red, j * 0.4);
+    box(world, x + j * 5, 19.3, z, 0.085, 13, 0.085, steel, j * 0.97);
+  }
+  box(world, x, 16, z, 25, 0.7, 1.2, red);
+  box(world, x - 4, 16.8, z, 4, 1.6, 2.6, white);
+  box(world, x + 8, 13, z, 0.07, 6, 0.07, steel);
+  box(world, x + 8, 10, z, 0.7, 0.55, 0.8, gold);
+  for (let i = -12; i < 12; i++)
+    box(world, x + i, 16.65, z, 0.09, 1.38, 0.1, red, i % 2 ? 0.8 : -0.8);
+  box(world, x, 17.1, z, 25, 0.11, 0.18, red);
+}
+for (const x of [-11, 20]) {
+  box(world, x, 6, -19, 0.16, 12, 0.16, steel);
+  box(world, x, 12, -19, 2, 0.45, 0.5, steel);
+  for (let j = -0.8; j < 1; j += 0.4)
+    box(world, x + j, 12, -18.73, 0.28, 0.28, 0.06, white);
+}
+const harbor = new T.Mesh(
+  mergeGeometries(parts),
+  new T.MeshLambertMaterial({ vertexColors: true }),
+);
+harbor.castShadow = harbor.receiveShadow = true;
+world.add(harbor);
+for (const g of parts) g.dispose();
+parts.length = 0;
+const bots = actors.map(() => {
+  const root = new T.Group(),
+    vest = new T.Group(),
+    flash = new T.Group(),
+    left = new T.Group(),
+    right = new T.Group();
+  root.add(vest, flash, left, right);
+  box(root, 0, 1, 0, 0.55, 0.75, 0.37, steel);
+  box(root, 0, 1.59, 0, 0.35, 0.37, 0.35, 0x182329);
+  box(root, 0, 1.63, -0.18, 0.31, 0.115, 0.055, 0xf9a342);
+  box(vest, 0, 1.76, 0, 0.4, 0.15, 0.41, red);
+  box(vest, 0, 1.23, 0, 0.62, 0.36, 0.43, red);
+  for (const j of [-1, 1]) {
+    const leg = j < 0 ? left : right;
+    leg.position.set(j * 0.16, 0.78, 0);
+    box(leg, 0, -0.39, 0, 0.24, 0.78, 0.28, steel);
+    box(leg, 0, -0.69, -0.04, 0.25, 0.17, 0.36, 0x142329);
+    box(root, j * 0.31, 1.19, -0.21, 0.16, 0.22, 0.6, steel);
+  }
+  box(root, 0.17, 1.33, -0.59, 0.11, 0.16, 0.94, 0x141e25);
+  box(flash, 0.17, 1.33, -1.12, 0.15, 0.15, 0.27, gold);
+  world.add(root);
+  return { root, vest, flash, left, right };
+});
+const bomb = new T.Group();
+box(bomb, 0, 0.18, 0, 0.6, 0.36, 0.46, steel);
+box(bomb, 0, 0.37, 0, 0.46, 0.06, 0.3, gold);
+world.add(bomb);
+const weapons = [0, 1, 2, 3].map((g) => {
+  const root = new T.Group(),
+    long = g < 2,
+    L = long ? 0.55 : 0.26,
+    body = g === 3 ? 0xabada4 : 0x25323c;
+  box(root, 0, 0, 0, 0.093, 0.114, L, body);
+  box(root, 0, 0.058, 0, 0.077, 0.017, L, steel);
+  box(root, 0, -0.094, 0.045, 0.075, 0.15, 0.082, 0x111a20);
+  box(root, 0, -0.14, 0.1, 0.118, 0.135, 0.16, 0x493e36);
+  box(root, 0, -0.21, 0.24, 0.14, 0.15, 0.32, steel);
+  box(root, 0, 0, -L * 0.59, 0.047, 0.046, L * 0.41, 0x12191c);
+  box(root, 0, 0.08, -L * 0.38, 0.018, 0.033, 0.022, gold);
+  for (let i = 0; i < 7; i++)
+    box(root, 0, 0.005, L * 0.43 - i * 0.013, 0.098, 0.088, 0.006, 0x10191c);
+  if (long) {
+    box(root, 0, -0.145, -0.13, 0.073, 0.23, 0.103, steel, 0.08);
+    box(root, 0, -0.01, -0.23, 0.1, 0.1, 0.16, g === 0 ? 0x9a4725 : blue);
+    box(root, -0.023, -0.076, -0.215, 0.145, 0.104, 0.134, 0x493e36);
+    box(root, -0.127, -0.165, -0.15, 0.34, 0.125, 0.14, steel, 0.56);
+  }
+  if (g === 1) {
+    const scope = new T.Mesh(
+      new T.CylinderGeometry(0.072, 0.064, 0.36, 24),
+      mat.get(steel),
+    );
+    scope.rotation.x = Math.PI / 2;
+    scope.position.y = 0.14;
+    root.add(scope);
+    box(root, 0, 0.09, 0, 0.06, 0.083, 0.14, steel);
+  }
+  const flash = new T.Group();
+  box(flash, 0, 0, -L * 0.86, 0.084, 0.075, 0.15, gold);
+  root.add(flash);
+  cam.add(root);
+  return { root, flash };
+});
+export function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+}
+resize();
+export function draw(title: boolean) {
+  const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
+  if (cam.fov !== fov) {
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+  }
+  if (title) {
+    cam.position.set(-1, 4.8, 18);
+    cam.rotation.set(0.024, -0.13, 0);
+  } else {
+    const gain = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
+    cam.position.set(p.x, p.y + (p.hp ? p.eye : 0.43), p.z);
+    cam.rotation.set(
+      Math.max(-1.53, Math.min(1.53, p.pitch - input.my * gain)),
+      -p.yaw - input.mx * gain,
+      0,
+    );
+  }
+  sky.position.copy(cam.position);
+  bomb.visible = !title && s.bomb && s.carrier < 0;
+  bomb.position.set(s.bx, 0, s.bz);
+  for (let i = 1; i < 10; i++) {
+    const a = actors[i],
+      b = bots[i];
+    b.root.visible = !title && i < s.count && a.hp > 0;
+    if (!b.root.visible) continue;
+    b.root.position.set(a.x, a.y, a.z);
+    b.root.rotation.y = -a.yaw;
+    b.flash.visible = !!a.flash;
+    b.left.rotation.x =
+      Math.sin(a.step * 2.922) *
+      Math.min(0.52, 0.14 * Math.sqrt(a.vx * a.vx + a.vz * a.vz));
+    b.right.rotation.x = -b.left.rotation.x;
+    const color = a.team === p.team ? blue : red;
+    for (let j = 0; j < 2; j++)
+      (b.vest.children[j] as T.Mesh).material =
+        mat.get(color) ?? mat.get(steel)!;
+  }
+  for (let i = 0; i < 4; i++) {
+    const v = weapons[i];
+    v.root.visible = !title && p.hp > 0 && p.gun === i && !s.zoom;
+    if (!v.root.visible) continue;
+    const r = Math.sin((p.reload * Math.PI) / 230);
+    v.root.position.set(
+      0.215,
+      -0.225 - r * 0.13 + Math.sin(p.step * 2.91) * 0.006,
+      -0.48 + p.flash * 0.009,
+    );
+    v.root.rotation.set(0.06 + p.flash * 0.011, 0.18, r * 0.85);
+    v.flash.visible = p.flash > 3;
+  }
+  renderer.render(world, cam);
+}
