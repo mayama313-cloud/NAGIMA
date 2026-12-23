@@ -8,8 +8,9 @@ import {
   start,
   tick,
   spread,
+  updateBot,
 } from "../src/game.ts";
-import { blocked, floorAt, trace } from "../src/world.ts";
+import { blocked, floorAt, next, trace } from "../src/world.ts";
 const run = (n) => {
   while (n--) tick();
 };
@@ -196,4 +197,42 @@ test("landing on low cover from Heaven cannot trap the player inside the crate",
   input.keys.add("KeyS");
   run(120);
   assert.equal(p.y, 0);
+});
+test("unreachable routes are distinct from arrival and do not drive bots into walls", () => {
+  assert.equal(next(0, 0, 100, 0), -2);
+  start(true, 1);
+  s.buyTicks = 0;
+  s.planted = true;
+  s.bx = 100;
+  s.bz = 0;
+  s.count = 2;
+  Object.assign(p, { team: 1, hp: 100, x: -20, y: 0, z: 20, safe: 1000 });
+  const bot = actors[1];
+  Object.assign(bot, {
+    team: 2, hp: 100, x: 0, y: 0, z: 0, vx: 0, vz: 0,
+    safe: 0, target: -1, aimTarget: -1,
+  });
+  const before = [bot.x, bot.z];
+  updateBot(bot);
+  assert.deepEqual([bot.x, bot.z], before);
+  assert.equal(bot.vx, 0);
+  assert.equal(bot.vz, 0);
+});
+test("CT bot follows a planted spike route and completes the existing defuse", () => {
+  start(true, 1);
+  s.buyTicks = 0;
+  s.planted = true;
+  s.bx = 15;
+  s.bz = -9;
+  s.time = 40 * 128;
+  s.count = 2;
+  Object.assign(p, { team: 1, hp: 100, x: -20, y: 0, z: 20, safe: 10000 });
+  const bot = actors[1];
+  Object.assign(bot, {
+    team: 2, hp: 100, x: 0, y: 0, z: 0, safe: 0,
+    target: -1, aimTarget: -1, use: 0,
+  });
+  for (let i = 0; i < 2600 && !s.winner; i++) tick();
+  assert.equal(s.winner, 2);
+  assert.ok(Math.hypot(bot.x - s.bx, bot.z - s.bz) < 2);
 });

@@ -3,6 +3,7 @@ import {
   floorAt,
   blocked,
   canMoveTo,
+  actorRadius,
   next,
   px,
   pz,
@@ -29,6 +30,18 @@ export type DroppedWeapon = {
 };
 export const droppedWeapons: DroppedWeapon[] = [];
 let nextDropId = 1;
+export const tracers = Array.from({ length: 96 }, () => ({
+  serial: 0,
+  tick: 0,
+  team: 0,
+  x: 0,
+  y: 0,
+  z: 0,
+  endX: 0,
+  endY: 0,
+  endZ: 0,
+}));
+let tracerSerial = 0;
 export const dropPhysicsTuning = {
   throwSpeed: 3.2,
   gravity: 18,
@@ -128,8 +141,16 @@ class Actor {
   strafeUntil = 0;
   strafeCooldown = 0;
   crouchUntil = 0;
+  crouchCooldown = 0;
   goal = 0;
   path = -1;
+  navGoalX = NaN;
+  navGoalZ = NaN;
+  navStuckTicks = 0;
+  navDetourUntil = 0;
+  navDetourX = 0;
+  navDetourZ = 0;
+  diedLastRound = false;
   use = 0;
   flash = 0;
   safe = 0;
@@ -549,15 +570,11 @@ function updateBotPickup(a: Actor) {
     dz = target.z - a.z,
     distance = Math.hypot(dx, dz);
   if (distance > 2.2) {
-    const route = next(a.x, a.z, target.x, target.z);
-    if (route < 0) {
+    a.yaw = Math.atan2(dx, -dz);
+    if (!moveBotTo(a, target.x, target.z, 3.1)) {
       a.pickupTarget = -1;
       return false;
     }
-    const mx = px(route) - a.x,
-      mz = pz(route) - a.z;
-    a.yaw = Math.atan2(mx, -mz);
-    move(a, mx, mz, 3.1);
     return true;
   }
   const desiredYaw = Math.atan2(dx, -dz),
@@ -612,6 +629,10 @@ function botBuy(a: Actor) {
   if (a.sideGun === 2) purchaseWeapon(a, 3);
 }
 function spawn(a: Actor) {
+  if (s.bomb && a.diedLastRound) {
+    a.primaryGun = -1;
+    a.sideGun = 2;
+  }
   if (s.bomb) {
     a.x = ((a.id % 5) - 2) * 2.5;
     a.z = a.team === 1 ? 20 : -20;
@@ -697,13 +718,16 @@ function spawn(a: Actor) {
   a.lastNoiseSerial = noiseSerial;
   a.heardUntil = 0;
   a.walkUntil = a.walkDecisionTick = 0;
-  a.strafeUntil = a.strafeCooldown = a.crouchUntil = 0;
+  a.strafeUntil = a.strafeCooldown = a.crouchUntil = a.crouchCooldown = 0;
+  a.navGoalX = a.navGoalZ = NaN;
+  a.navStuckTicks = a.navDetourUntil = 0;
   a.goal = Math.floor(Math.random() * patrol.length);
   a.safe = s.bomb ? 0 : 128;
   a.gun = s.bomb
     ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun
     : a === p ? s.primary : a.id % 4;
   a.ammo.set(cap);
+  a.diedLastRound = false;
   a.knifeEquipped = false;
   a.knifeCooldown = a.knifeSwing = 0;
   if (a === p) {
@@ -735,9 +759,11 @@ function round() {
   s.carrier = s.bomb
     ? actors.find((a) => a.team === 1)?.id ?? -1
     : -1;
+  const diedLastRound = actors.map((a) => a.diedLastRound);
   for (let i = 0; i < s.count; i++) spawn(actors[i]);
   if (s.bomb)
-    for (let i = 1; i < s.count; i++) botBuy(actors[i]);
+    for (let i = 1; i < s.count; i++)
+      if (!diedLastRound[i]) botBuy(actors[i]);
 }
 export function start(bomb: boolean, team: number) {
   s.bomb = bomb;
@@ -750,6 +776,7 @@ export function start(bomb: boolean, team: number) {
     const a = actors[i];
     a.team = bomb ? (i < 5 ? team : 3 - team) : i + 3;
     a.hp = a.kills = a.deaths = 0;
+    a.diedLastRound = false;
     a.cash = bomb ? 500 : 0;
     a.armor = bomb ? 0 : 50;
     a.primaryGun = bomb ? -1 : s.primary;
@@ -807,6 +834,7 @@ function damageTarget(
   b.deaths++;
   a.kills++;
   if (s.bomb) {
+    b.diedLastRound = true;
     a.cash += 1000;
     const lostPrimary = b.primaryGun >= 0,
       lostDeagle = b.sideGun === 3;
@@ -908,6 +936,20 @@ function shoot(a: Actor) {
       a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : 0.018),
     );
   }
+  const serial = ++tracerSerial,
+    slot = tracers[serial % tracers.length],
+    distance = Math.min(Number.isFinite(dist) ? dist : 32, 32),
+    startDistance = 0.42,
+    endDistance = Math.max(startDistance + 0.35, distance);
+  slot.serial = serial;
+  slot.tick = s.tick;
+  slot.team = a.team;
+  slot.x = a.x + dx * startDistance;
+  slot.y = y - 0.18 + dy * startDistance;
+  slot.z = a.z + dz * startDistance;
+  slot.endX = a.x + dx * endDistance;
+  slot.endY = y - 0.18 + dy * endDistance;
+  slot.endZ = a.z + dz * endDistance;
   if (target < 0) return;
   damageTarget(a, actors[target], damage[g], head);
 }
@@ -1017,6 +1059,20 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
   };
 }
 
+function actorCanMoveTo(a: Actor, x: number, z: number) {
+  if (!canMoveTo(x, z, a.y)) return false;
+  const minimum = actorRadius * 2;
+  for (const other of actors) {
+    if (other === a || other.id >= s.count || other.hp <= 0 ||
+        Math.abs(other.y - a.y) > 1.4) continue;
+    const current = Math.hypot(a.x - other.x, a.z - other.z),
+      candidate = Math.hypot(x - other.x, z - other.z);
+    if (candidate < minimum &&
+        (current >= minimum || candidate <= current + 1e-5)) return false;
+  }
+  return true;
+}
+
 // Preview the fractional tick without advancing physics or consuming input.
 export function cameraPosition(seconds: number, yaw: number) {
   if (!seconds || !p.hp || s.end || planting(p)) return p;
@@ -1026,8 +1082,8 @@ export function cameraPosition(seconds: number, yaw: number) {
   const grounded = !launching && p.y <= floor + 0.001 && p.vy <= 0;
   const { vx, vz } = playerVelocity(yaw, grounded, false);
   let x = p.x, z = p.z;
-  if (canMoveTo(x + vx * dt, z, p.y)) x += vx * seconds;
-  if (canMoveTo(x, z + vz * dt, p.y)) z += vz * seconds;
+  if (actorCanMoveTo(p, x + vx * dt, z)) x += vx * seconds;
+  if (actorCanMoveTo(p, x, z + vz * dt)) z += vz * seconds;
   const vy = launching ? jumpSpeed : p.vy;
   const y = grounded ? p.y : Math.max(floor, p.y + (vy - 18 * dt) * seconds);
   return { x, y, z };
@@ -1046,9 +1102,9 @@ function move(a: Actor, x = 0, z = 0, v = 0) {
   if (Math.hypot(a.vx, a.vz) < 1e-8) a.vx = a.vz = 0;
   const nx = a.x + a.vx * dt,
     nz = a.z + a.vz * dt;
-  if (canMoveTo(nx, a.z, a.y)) a.x = nx;
+  if (actorCanMoveTo(a, nx, a.z)) a.x = nx;
   else a.vx = 0;
-  if (canMoveTo(a.x, nz, a.y)) a.z = nz;
+  if (actorCanMoveTo(a, a.x, nz)) a.z = nz;
   else a.vz = 0;
   const floor = floorAt(a.x, a.z);
   if (grounded && Math.abs(ground - floor) <= 0.22) a.y = floor;
@@ -1065,6 +1121,119 @@ function move(a: Actor, x = 0, z = 0, v = 0) {
     if (!silent) sound(a, floor > 0 ? 15 : 4);
     a.step = 0;
   }
+}
+function resolveActorCollisions() {
+  const minimum = actorRadius * 2 + 0.002;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < s.count; i++) {
+      const a = actors[i];
+      if (a.hp <= 0) continue;
+      for (let j = i + 1; j < s.count; j++) {
+        const b = actors[j];
+        if (b.hp <= 0 || Math.abs(a.y - b.y) > 1.4) continue;
+        let dx = a.x - b.x,
+          dz = a.z - b.z,
+          distance = Math.hypot(dx, dz);
+        if (distance >= minimum) continue;
+        if (distance < 1e-5) {
+          dx = a.id % 2 ? 1 : -1;
+          dz = 0;
+          distance = 1;
+        }
+        const push = minimum - distance,
+          nx = dx / distance,
+          nz = dz / distance,
+          halfX = nx * push * 0.5,
+          halfZ = nz * push * 0.5,
+          canA = canMoveTo(a.x + halfX, a.z + halfZ, a.y),
+          canB = canMoveTo(b.x - halfX, b.z - halfZ, b.y);
+        if (canA && canB) {
+          a.x += halfX;
+          a.z += halfZ;
+          b.x -= halfX;
+          b.z -= halfZ;
+        } else if (canA && canMoveTo(a.x + nx * push, a.z + nz * push, a.y)) {
+          a.x += nx * push;
+          a.z += nz * push;
+        } else if (canB && canMoveTo(b.x - nx * push, b.z - nz * push, b.y)) {
+          b.x -= nx * push;
+          b.z -= nz * push;
+        }
+      }
+    }
+  }
+}
+function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
+  if (!Number.isFinite(a.navGoalX) ||
+      Math.hypot(goalX - a.navGoalX, goalZ - a.navGoalZ) > 0.75) {
+    a.navGoalX = goalX;
+    a.navGoalZ = goalZ;
+    a.navStuckTicks = a.navDetourUntil = 0;
+  }
+  const remaining = Math.hypot(goalX - a.x, goalZ - a.z);
+  if (remaining < 0.12) {
+    a.navStuckTicks = a.navDetourUntil = 0;
+    move(a, 0, 0, 0);
+    return true;
+  }
+  let targetX = goalX,
+    targetZ = goalZ;
+  if (s.tick < a.navDetourUntil &&
+      Math.hypot(a.navDetourX - a.x, a.navDetourZ - a.z) > 0.25) {
+    targetX = a.navDetourX;
+    targetZ = a.navDetourZ;
+  } else {
+    a.navDetourUntil = 0;
+  }
+  let route = next(a.x, a.z, targetX, targetZ);
+  if (route === -2 && targetX !== goalX) {
+    a.navDetourUntil = 0;
+    targetX = goalX;
+    targetZ = goalZ;
+    route = next(a.x, a.z, targetX, targetZ);
+  }
+  if (route === -2) {
+    a.navStuckTicks = 0;
+    move(a, 0, 0, 0);
+    return false;
+  }
+  if (route >= 0) {
+    targetX = px(route);
+    targetZ = pz(route);
+  }
+  const beforeDistance = Math.hypot(targetX - a.x, targetZ - a.z);
+  move(a, targetX - a.x, targetZ - a.z, speed);
+  if (beforeDistance - Math.hypot(targetX - a.x, targetZ - a.z) < 0.002) {
+    if (++a.navStuckTicks >= 24) {
+      const dx = goalX - a.x,
+        dz = goalZ - a.z,
+        length = Math.hypot(dx, dz) || 1;
+      let best = Infinity;
+      for (let choice = 0; choice < 4; choice++) {
+        const side = choice % 2 ? -1 : 1,
+          x = choice < 2
+            ? a.x - (dz / length) * side * 1.15
+            : a.x + (dx / length) * side * 1.15,
+          z = choice < 2
+            ? a.z + (dx / length) * side * 1.15
+            : a.z + (dz / length) * side * 1.15;
+        if (!actorCanMoveTo(a, x, z) || next(x, z, goalX, goalZ) === -2)
+          continue;
+        const score = Math.hypot(goalX - x, goalZ - z) +
+          (choice === a.id % 4 ? 0 : 0.5);
+        if (score < best) {
+          best = score;
+          a.navDetourX = x;
+          a.navDetourZ = z;
+        }
+      }
+      a.navDetourUntil = Number.isFinite(best) ? s.tick + 80 : 0;
+      a.navStuckTicks = 0;
+    }
+  } else {
+    a.navStuckTicks = 0;
+  }
+  return true;
 }
 function planting(a: Actor) {
   return (
@@ -1272,20 +1441,25 @@ export function updateBot(a: Actor) {
       else a.walkUntil = now;
     }
     const walking = now < a.walkUntil,
-      wantsStrafe = profile.step > 0 && threatened && !a.reload &&
-        now >= a.strafeCooldown && Math.random() < profile.step * 0.055,
+      wantsStrafe = profile.step > 0 && threatened &&
+        now >= a.strafeCooldown && Math.random() < profile.step * 0.14,
       wantsCrouch = profile.crouch > 0 && threatened &&
-        now >= a.crouchUntil && Math.random() < profile.crouch * 0.025;
+        now >= a.crouchCooldown && Math.random() < profile.crouch * 0.06;
     if (wantsStrafe) {
       a.strafeUntil = now + 18 + Math.round(profile.step * 18);
       a.strafeCooldown = now + 70 + Math.round((1 - profile.step) * 100);
     }
-    if (wantsCrouch) a.crouchUntil = now + 30 + Math.round(profile.crouch * 45);
+    if (wantsCrouch) {
+      a.crouchUntil = now + 30 + Math.round(profile.crouch * 45);
+      a.crouchCooldown = a.crouchUntil + 90;
+    }
     const crouching = now < a.crouchUntil,
       previousEye = a.eye;
     a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
     const moving = now < a.strafeUntil;
-    if (moving) {
+    if (s.planted && a.team !== 1) {
+      moveBotTo(a, s.bx, s.bz, walking ? movementTuning.walkSpeed : 3.5);
+    } else if (moving) {
       const sign = a.id % 2 ? 1 : -1,
         speed = crouching
           ? movementTuning.crouchSpeed
@@ -1293,10 +1467,8 @@ export function updateBot(a: Actor) {
             ? movementTuning.walkSpeed
             : 3.5;
       move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, speed);
-    } else if (s.planted && a.team !== 1) {
-      move(a, 0, 0, 0);
     } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil)) {
-      move(a, dx, dz, walking ? 2.55 : 3.5);
+      moveBotTo(a, investigateX!, investigateZ!, walking ? 2.55 : 3.5);
     } else {
       move(a, 0, 0, 0);
     }
@@ -1315,8 +1487,9 @@ export function updateBot(a: Actor) {
       x = s.bx;
       z = s.bz;
     } else if (a.team === 1) {
-      x = s.site + (s.carrier === a.id ? 0 : (a.id % 3) - 1);
-      z = -9;
+      const lane = (a.id * Math.PI * 2) / 5;
+      x = s.site + (s.carrier === a.id ? 0 : Math.cos(lane) * 0.72);
+      z = -9 + (s.carrier === a.id ? 0 : Math.sin(lane) * 0.72);
       if (a.approach) {
         const lane = a.id % 3;
         x = Math.sign(s.site) * [20, 14, 6][lane];
@@ -1332,25 +1505,32 @@ export function updateBot(a: Actor) {
     a.path = -1;
     [x, z] = patrol[a.goal];
   }
-  if (
-    a.path < 0 ||
-    Math.abs(px(a.path) - a.x) + Math.abs(pz(a.path) - a.z) < 0.09
-  )
-    a.path = next(a.x, a.z, x, z);
-  if (a.path >= 0) {
-    x = px(a.path);
-    z = pz(a.path);
-  }
-  x -= a.x;
-  z -= a.z;
-  if (!b) a.yaw = Math.atan2(x, -z);
+  if (!b) a.yaw = Math.atan2(x - a.x, -(z - a.z));
   const heardNearby = now < a.heardUntil &&
     Math.hypot(a.heardX - a.x, a.heardZ - a.z) < 12,
     patrolSpeed = !bombAttacker && (heardNearby || shared !== undefined)
       ? movementTuning.walkSpeed
       : 3.5;
   a.eye += (1.6 - a.eye) * 0.22;
-  move(a, x, z, x * x + z * z < 0.002 ? 0 : patrolSpeed);
+  if (!moveBotTo(a, x, z, patrolSpeed) &&
+      !(s.bomb && s.planted && a.team !== 1)) {
+    let alternative = -1,
+      nearest = Infinity;
+    for (let i = 0; i < patrol.length; i++) {
+      const [goalX, goalZ] = patrol[i];
+      if (next(a.x, a.z, goalX, goalZ) === -2) continue;
+      const distance = Math.hypot(goalX - a.x, goalZ - a.z);
+      if (distance < nearest) {
+        nearest = distance;
+        alternative = i;
+      }
+    }
+    if (alternative >= 0) {
+      a.goal = alternative;
+      const [goalX, goalZ] = patrol[alternative];
+      moveBotTo(a, goalX, goalZ, patrolSpeed);
+    }
+  }
 }
 function angleDelta(from: number, to: number) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -1444,10 +1624,6 @@ export function tick(now?: number) {
   }
   if (s.bomb && s.buyTicks > 0) {
     s.buyTicks--;
-    if (s.buyTicks > 0) {
-      updateEnemySightings();
-      return;
-    }
   }
   if (s.hit) s.hit--;
   if (s.hurt) s.hurt--;
@@ -1483,6 +1659,7 @@ export function tick(now?: number) {
       input.shot = input.jump = input.zoom = input.reload = input.pickup = input.drop = false;
     } else if (!locked) updateBot(a);
   }
+  resolveActorCollisions();
   if (s.bomb) objective(planter);
   updateEnemySightings();
 }

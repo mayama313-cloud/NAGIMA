@@ -9,6 +9,7 @@ import {
   input,
   knifeStats,
   droppedWeapons,
+  tracers,
 } from "./game.ts";
 
 const renderer = new T.WebGLRenderer({
@@ -319,6 +320,52 @@ box(knife, 0, 0, 0.015, 0.16, 0.045, 0.045, gold);
 box(knife, 0, 0, 0.13, 0.07, 0.055, 0.22, steel);
 hands.add(knife);
 const droppedModels = new Map<number, T.Group>();
+const tracerGeometry = new T.BoxGeometry(1, 1, 1),
+  tracerMaterials = [
+    new T.MeshBasicMaterial({ color: 0x72eaff, transparent: true, opacity: 0.92, depthWrite: false }),
+    new T.MeshBasicMaterial({ color: 0xffa45d, transparent: true, opacity: 0.92, depthWrite: false }),
+  ],
+  tracerMeshes = tracers.map(() => {
+    const mesh = new T.Mesh(tracerGeometry, tracerMaterials[0]);
+    mesh.visible = false;
+    world.add(mesh);
+    return mesh;
+  }),
+  tracerAxis = new T.Vector3(0, 0, 1),
+  tracerDirection = new T.Vector3();
+function syncTracers(title: boolean) {
+  for (let i = 0; i < tracers.length; i++) {
+    const tracer = tracers[i],
+      mesh = tracerMeshes[i],
+      age = s.tick - tracer.tick;
+    if (title || !tracer.serial || age < 0 || age > 14) {
+      mesh.visible = false;
+      continue;
+    }
+    if (mesh.userData.serial !== tracer.serial) {
+      tracerDirection.set(
+        tracer.endX - tracer.x,
+        tracer.endY - tracer.y,
+        tracer.endZ - tracer.z,
+      );
+      const length = tracerDirection.length();
+      if (length < 0.1) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.position.set(
+        (tracer.x + tracer.endX) / 2,
+        (tracer.y + tracer.endY) / 2,
+        (tracer.z + tracer.endZ) / 2,
+      );
+      mesh.quaternion.setFromUnitVectors(tracerAxis, tracerDirection.normalize());
+      mesh.scale.set(0.035, 0.035, length);
+      mesh.material = tracerMaterials[tracer.team === p.team ? 0 : 1];
+      mesh.userData.serial = tracer.serial;
+    }
+    mesh.visible = true;
+  }
+}
 function droppedModel(gun: number) {
   const root = new T.Group(),
     long = gun < 2,
@@ -362,6 +409,7 @@ export function resize() {
 resize();
 export function draw(title: boolean, seconds: number) {
   syncDroppedWeapons(title);
+  syncTracers(title);
   const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
   if (cam.fov !== fov) {
     cam.fov = fov;

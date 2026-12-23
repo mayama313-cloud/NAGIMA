@@ -30,6 +30,7 @@ import {
   botNoiseEvents,
   setBotDifficulty,
   updateBot,
+  tracers,
 } from "../src/game.ts";
 import { actorRadius, blocked, trace } from "../src/world.ts";
 const run = (n) => {
@@ -496,7 +497,7 @@ test("higher bot level corrects an identical aim error faster", () => {
   assert.ok(remainingError(5) < remainingError(1));
 });
 test("combat movement control unlocks step at level 3 and crouch at level 4", () => {
-  const control = (level) => {
+  const control = (level, reload = 0) => {
     start(true, 1);
     setBotDifficulty(level);
     s.count = 2;
@@ -525,6 +526,7 @@ test("combat movement control unlocks step at level 3 and crouch at level 4", ()
       aimTarget: -1,
       reaction: 1000,
       cool: 1000,
+      reload,
     });
     s.tick = botProfile(level).scanTicks - 1;
     const random = Math.random;
@@ -543,6 +545,7 @@ test("combat movement control unlocks step at level 3 and crouch at level 4", ()
   assert.ok(advanced.strafeUntil > 0);
   assert.ok(advanced.crouchUntil > 0);
   assert.ok(advanced.eye < 1.6);
+  assert.ok(control(5, 1).strafeUntil > 0);
 });
 test("bots investigate remembered gunshot positions without seeing the shooter", () => {
   start(false, 1);
@@ -606,6 +609,7 @@ test("all five bot levels complete a controlled combat encounter", (t) => {
         safe: 0,
       });
       const bot = actors[1];
+      const tracerStart = Math.max(...tracers.map((tracer) => tracer.serial));
       Object.assign(bot, {
         team: 1,
         hp: 100,
@@ -626,6 +630,7 @@ test("all five bot levels complete a controlled combat encounter", (t) => {
         reaction: 0,
         cool: 0,
         reload: 0,
+        approach: false,
       });
       const before = s.tick;
       while (p.hp > 0 && s.tick - before < 512) {
@@ -634,6 +639,10 @@ test("all five bot levels complete a controlled combat encounter", (t) => {
         updateBot(bot);
       }
       assert.equal(p.hp, 0, `level ${level} did not finish the encounter`);
+      assert.ok(
+        tracers.some((tracer) => tracer.serial > tracerStart && tracer.team === bot.team),
+        `level ${level} bot did not emit a tracer`,
+      );
       killTicks.push(s.tick - before);
     }
   } finally {
@@ -1138,4 +1147,73 @@ test("FFA respawn delay, stable spawns, occlusion", () => {
   assert.equal(p.hp, 100);
   assert.ok(!blocked(p.x, p.z));
   assert.ok(trace(0, 1, 4, 0, 0, -1) < 4);
+});
+test("buy time and round time both advance during the purchase phase", () => {
+  start(true, 1);
+  s.count = 1;
+  s.buyTicks = 3;
+  s.time = 50;
+  run(2);
+  assert.equal(s.buyTicks, 1);
+  assert.equal(s.time, 48);
+  tick();
+  assert.equal(s.buyTicks, 0);
+  assert.equal(s.time, 47);
+  assert.equal(buyWeapon(0), false);
+});
+test("player shots publish visible tracers along the actual shot direction", () => {
+  duel();
+  const previous = Math.max(...tracers.map((tracer) => tracer.serial));
+  input.shot = true;
+  tick();
+  input.shot = false;
+  const tracer = tracers.find((entry) => entry.serial > previous);
+  assert.ok(tracer);
+  assert.equal(tracer.team, p.team);
+  assert.ok(tracer.endZ < tracer.z);
+  assert.ok(Math.hypot(tracer.endX - tracer.x, tracer.endY - tracer.y, tracer.endZ - tracer.z) > 1);
+});
+test("live characters block player movement without overlap", () => {
+  for (const ally of [true, false]) {
+    start(false, 1);
+    s.count = 2;
+    for (const actor of actors.slice(1)) actor.hp = 0;
+    const bot = actors[1];
+    Object.assign(p, { x: 0, y: 0, z: 6, vx: 0, vz: 0, yaw: 0, safe: 10000 });
+    Object.assign(bot, {
+      x: 0, y: 0, z: 4, hp: 100, team: ally ? p.team : p.team + 1, safe: 10000,
+    });
+    input.keys.add("KeyW");
+    for (let i = 0; i < 240; i++) {
+      tick();
+      assert.ok(
+        Math.hypot(p.x - bot.x, p.z - bot.z) >= actorRadius * 2 - 0.02,
+        `${ally ? "ally" : "enemy"} bot overlap at tick ${i}`,
+      );
+    }
+    input.keys.clear();
+  }
+});
+test("bomb-round deaths drop weapons and respawn with only the free pistol", () => {
+  start(true, 1);
+  s.buyTicks = 0;
+  s.count = 2;
+  Object.assign(p, { x: 0, y: 0, z: 6, yaw: 0, pitch: 0, team: 1, gun: 0 });
+  const victim = actors[1];
+  Object.assign(victim, {
+    x: 0, y: 0, z: 3, team: 2, hp: 1, armor: 0,
+    primaryGun: 0, sideGun: 3, gun: 0, safe: 0,
+  });
+  input.shot = true;
+  tick();
+  input.shot = false;
+  assert.equal(victim.hp, 0);
+  assert.deepEqual(droppedWeapons.map((drop) => drop.gun).sort(), [0, 3]);
+  s.end = 1;
+  s.winner = 1;
+  tick();
+  assert.equal(victim.hp, 100);
+  assert.equal(victim.primaryGun, -1);
+  assert.equal(victim.sideGun, 2);
+  assert.equal(victim.gun, 2);
 });

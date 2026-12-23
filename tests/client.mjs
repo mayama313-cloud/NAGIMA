@@ -118,7 +118,7 @@ const node = () => ({
     sources.push(this);
   },
 });
-let raf;
+let raf, interval;
 Object.assign(globalThis, {
   Element: E,
   HTMLElement: E,
@@ -133,10 +133,16 @@ Object.assign(globalThis, {
     getElementById: (id) => elements[id],
     querySelector: (q) => elements[q.slice(1)] ?? new E(),
     createElement: () => new E(),
+    exitPointerLock() {
+      document.pointerLockElement = null;
+      ev("pointerlockchange");
+    },
   },
   localStorage: { getItem: () => saved, setItem: (k, v) => (saved = v) },
   location: { hostname: "example.org" },
-  setInterval() {},
+  setInterval(fn) {
+    interval = fn;
+  },
   requestAnimationFrame(fn) {
     raf = fn;
   },
@@ -322,6 +328,28 @@ for (let level = 1; level <= 5; level++) {
   assert.equal(saved, String(level));
 }
 e["bot-level-3"].onclick();
+e.bomb.onclick();
+document.pointerLockElement = document.body;
+ev("pointerlockchange");
+ev("keydown", { code: "KeyB" });
+assert.equal(e.shopPanel.hidden, false);
+s.buyTicks = 100;
+s.time = 200;
+await new Promise((resolve) => setTimeout(resolve, 40));
+interval();
+assert.ok(s.buyTicks < 100 && s.buyTicks > 0);
+assert.ok(s.time < 200);
+s.buyTicks = 2;
+await new Promise((resolve) => setTimeout(resolve, 30));
+interval();
+assert.equal(s.buyTicks, 0);
+assert.equal(e.shopPanel.hidden, true);
+assert.equal(e.home.hidden, false);
+assert.equal(e.shopStatus.textContent, "購入時間終了");
+const expiredTick = s.tick;
+await new Promise((resolve) => setTimeout(resolve, 25));
+interval();
+assert.ok(s.tick > expiredTick);
 console.log(
-  "PASS simulated DOM, controls, persistence, canvas, 15 audio requests, spatial audio graph",
+  "PASS simulated DOM, controls, shop timer, persistence, canvas and spatial audio graph",
 );

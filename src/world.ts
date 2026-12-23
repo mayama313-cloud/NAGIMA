@@ -188,13 +188,24 @@ for (let goal = 0; goal < L; goal++) {
   }
 }
 function cell(x: number, z: number) {
-  const a = Math.floor(x + 22) + N * Math.floor(z + 22);
+  const gx = Math.floor(x + 22),
+    gz = Math.floor(z + 22);
+  if (gx < 0 || gx >= N || gz < 0 || gz >= N) return -1;
+  const a = gx + N * gz;
   if (open[a]) return a;
-  for (let i = 0; i < 4; i++) if (open[a + offsets[i]]) return a + offsets[i];
-  return 0;
+  for (let i = 0; i < 4; i++) {
+    if (i === 0 && gx + 1 < N && open[a + 1]) return a + 1;
+    if (i === 1 && gx > 0 && open[a - 1]) return a - 1;
+    if (i === 2 && gz + 1 < N && open[a + N]) return a + N;
+    if (i === 3 && gz > 0 && open[a - N]) return a - N;
+  }
+  return -1;
 }
 export function next(x: number, z: number, tx: number, tz: number) {
   const a = cell(x, z),
     b = cell(tx, tz);
-  return a === b ? -1 : routes[b * L + a];
+  if (a < 0 || b < 0) return -2;
+  if (a === b) return -1;
+  const hop = routes[b * L + a];
+  return hop < 0 ? -2 : hop;
 }

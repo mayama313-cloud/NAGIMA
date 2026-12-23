@@ -78,7 +78,8 @@ let running = false,
   bomb = false,
   team = 1,
   changed = false,
-  locking = false;
+  locking = false,
+  backgroundSimulation = false;
 function size() {
   resize();
   hud.width = innerWidth;
@@ -195,6 +196,7 @@ el("buy-armor").onclick = () =>
   refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
 function pause(buy: boolean) {
   shop = buy && s.bomb && s.buyTicks > 0 && !s.matchWinner;
+  backgroundSimulation = shop;
   clear();
   document.exitPointerLock();
 }
@@ -204,6 +206,7 @@ document.addEventListener("pointerlockchange", () => {
   menu.hidden = running;
   music(!running);
   if (running) {
+    backgroundSimulation = false;
     shopPanel.hidden = true;
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
@@ -651,12 +654,17 @@ function overlay() {
   }
 }
 function simulate() {
-  if (!running) return;
+  if (!running && !backgroundSimulation) return;
   const now = performance.now();
   acc += Math.min(125, now - last);
   last = now;
   while (acc >= dt * 1000) {
     tick(now);
+    if (shop && s.buyTicks === 0) {
+      shop = false;
+      options(false);
+      refreshShop("購入時間終了");
+    }
     for (const code of pulses) release(code);
     pulses.clear();
     steps++;
