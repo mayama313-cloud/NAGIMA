@@ -45,6 +45,7 @@ const defaults = {
   scale: 1,
   mode: "auto",
   track: 0,
+  fullscreen: false,
 };
 const cfg = { ...defaults };
 const groups = [labels, dead];
@@ -136,11 +137,25 @@ el("reticle").innerHTML =
         "</label>",
     )
     .join("");
+el("reticle").insertAdjacentHTML(
+  "beforebegin",
+  '<label>フルスクリーン<input id="fullscreen" type="checkbox"></label>',
+);
+export function applyFullscreen() {
+  if (cfg.fullscreen && !document.fullscreenElement)
+    document.documentElement.requestFullscreen?.().catch(() => {});
+}
+el("fullscreen").addEventListener("change", () => {
+  cfg.fullscreen = (el("fullscreen") as HTMLInputElement).checked;
+  applyFullscreen();
+});
 const preview = (el("preview") as HTMLCanvasElement).getContext("2d")!;
 function refresh() {
   input.sens = cfg.sens;
   input.mult = cfg.mult;
   volume(cfg.vol);
+  if (!cfg.fullscreen && document.fullscreenElement)
+    document.exitFullscreen().catch(() => {});
   preview.clearRect(0, 0, 400, 130);
   cross(preview, 100, 60, 0);
   cross(preview, 300, 60, 14);

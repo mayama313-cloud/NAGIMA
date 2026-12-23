@@ -23,6 +23,7 @@ import {
   weaponPrices,
   armorPrice,
   aimedDroppedWeapon,
+  viewActor,
 } from "./game.ts";
 import { draw, resize } from "./view.ts";
 import {
@@ -32,6 +33,7 @@ import {
   action,
   keyName,
   cancelCapture,
+  applyFullscreen,
 } from "./settings.ts";
 import { walls, area } from "./world.ts";
 import { listen, music, selectAudio, titles, unlock } from "./audio.ts";
@@ -89,13 +91,15 @@ size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
   cancelCapture();
+  input.keys.clear();
+  input.taps.clear();
   shopPanel.hidden = true;
   home.hidden = show;
   settings.hidden = !show;
   el(show ? "creditSlot" : "footSlot").append(credits);
   el("preferences").textContent = show ? "閉じる" : "⚙　設定";
 }
-el("preferences").onclick = () => options(settings.hidden);
+el("preferences").onclick = () => options(settings.hidden == true);
 el("back").onclick = () => options(false);
 function choose(b: boolean, t: number) {
   bomb = b;
@@ -143,7 +147,10 @@ async function lockGame() {
   el("hint").textContent = "";
   try {
     try {
-      await document.body.requestPointerLock({ unadjustedMovement: true });
+      // 2つともクリックの操作中に呼ぶ必要があるため、待たずに続けて呼ぶ
+      const lock = document.body.requestPointerLock({ unadjustedMovement: true });
+      applyFullscreen();
+      await lock;
     } catch {
       await document.body.requestPointerLock();
     }
@@ -194,15 +201,26 @@ for (const item of shopWeapons)
     refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
 el("buy-armor").onclick = () =>
   refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
+const moveKeys = [
+  "KeyW", "KeyA", "KeyS", "KeyD",
+  "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
+];
+// 購入パネルの開閉では、押しっぱなしの移動キーを引き継ぐ
+function resetInput() {
+  const held = shop ? [...input.keys].filter((k) => moveKeys.includes(k)) : [];
+  clear();
+  for (const k of held) input.keys.add(k);
+}
+const shopOpen = () => !running && !shopPanel.hidden;
 function pause(buy: boolean) {
   shop = buy && s.bomb && s.buyTicks > 0 && !s.matchWinner;
   backgroundSimulation = shop;
-  clear();
+  resetInput();
   document.exitPointerLock();
 }
 document.addEventListener("pointerlockchange", () => {
   running = document.pointerLockElement === document.body;
-  clear();
+  resetInput();
   menu.hidden = running;
   music(!running);
   if (running) {
@@ -249,11 +267,12 @@ document.addEventListener("pointerlockchange", () => {
 });
 window.addEventListener("blur", () => {
   if (running) pause(false);
+  else input.keys.clear();
 });
 const pulses = new Set<string>();
 function press(code: string, event: Event) {
   const received = latency ? performance.now() : 0;
-  if (!p.hp) {
+  if (!p.hp && !s.bomb) {
     const choice = action(code, true);
     if (choice) {
       const i = Number(choice.slice(5)) - 1;
@@ -328,6 +347,17 @@ function active(e: Event) {
   );
 }
 document.addEventListener("keydown", (e) => {
+  if (shopOpen()) {
+    const key = action(e.code);
+    if (key === "KeyB" || moveKeys.includes(key)) {
+      // Space でフォーカス中の購入ボタンが押されるのを防ぐ
+      e.preventDefault();
+      if (e.repeat) return;
+      if (key === "KeyB") lockGame();
+      else press(e.code, e);
+      return;
+    }
+  }
   if (!running) {
     if (e.code === "Escape") options(false);
     return;
@@ -340,7 +370,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("keyup", (e) => {
-  if (active(e)) {
+  if (active(e) || shopOpen()) {
     e.preventDefault();
     release(e.code);
   }
@@ -483,22 +513,23 @@ function overlay() {
     x = w / 2,
     y = h / 2;
   c.clearRect(0, 0, w, h);
+  const v = viewActor();
   c.fillStyle = "#06121bd9";
   c.fillRect(x - 152, 14, 304, 64);
   c.fillRect(22, h - 85, 218, 60);
   c.fillRect(w - 238, h - 85, 216, 60);
   text("HP", 40, h - 46, gold);
-  text(nums[p.hp], 70, h - 45, white, large);
+  text(nums[v.hp], 70, h - 45, white, large);
   text("AR", 142, h - 46, gold);
-  text(nums[p.armor], 172, h - 45, white, large);
+  text(nums[v.armor], 172, h - 45, white, large);
   if (s.bomb)
     text((p.team === 1 ? "T" : "CT") + "　" + dollars(p.cash), 22, h - 96, gold);
-  text(p.knifeEquipped ? "KNIFE" : guns[p.gun], w - 220, h - 46, gold);
-  if (p.knifeEquipped)
+  text(v.knifeEquipped ? "KNIFE" : guns[v.gun], w - 220, h - 46, gold);
+  if (v.knifeEquipped)
     text("MELEE", w - 126, h - 45, white, large);
   else {
-    text(nums[p.ammo[p.gun]], w - 126, h - 45, white, large);
-    text(nums[cap[p.gun]], w - 70, h - 46);
+    text(nums[v.ammo[v.gun]], w - 126, h - 45, white, large);
+    text(nums[cap[v.gun]], w - 70, h - 46);
   }
   text(rates[fps], 20, 28);
   text(ticks[tps], 102, 28, gold);
@@ -603,6 +634,10 @@ function overlay() {
     c.strokeRect(0, 0, w, h);
   }
   if (s.end || s.matchWinner || !p.hp) {
+    if (v !== p && !s.end && !s.matchWinner) {
+      text("観戦中　" + names[v.id] + "（左クリックで切替）", x, h - 110, white, small, "center");
+      return;
+    }
     text(
       s.matchWinner
         ? s.matchWinner === 1
@@ -621,7 +656,7 @@ function overlay() {
       large,
       "center",
     );
-    if (!p.hp) {
+    if (!p.hp && !s.bomb) {
       c.fillStyle = "#091518dc";
       c.fillRect(x - 216, y - 18, 432, 76);
       text(
@@ -672,9 +707,12 @@ function simulate() {
 setInterval(simulate, 4);
 let scoped = false;
 function frame(now: number) {
-  if (running) {
+  const live = running || shopOpen();
+  if (live) {
     simulate();
     listen();
+  }
+  if (running) {
     overlay();
     count++;
     if (scoped !== !!s.zoom || (s.zoom && scope.style.display !== "block")) {
@@ -688,7 +726,7 @@ function frame(now: number) {
       count = steps = 0;
     }
   }
-  draw(!started, running ? acc / 1000 : 0);
+  draw(!started, live ? acc / 1000 : 0);
   if (running) latency?.drawn();
   requestAnimationFrame(frame);
 }

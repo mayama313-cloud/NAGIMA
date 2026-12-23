@@ -1,5 +1,5 @@
 import audioFiles, { local } from "virtual:audio-files";
-import { state as s, p } from "./game.ts";
+import { state as s, p, viewActor } from "./game.ts";
 export const titles = [
   "AK",
   "AWP",
@@ -106,7 +106,8 @@ s.sound = (id, x, y, z, self, ally) => {
   src.buffer = bank[id];
   const step = id === 4 || id === 15,
     gun = id < 4;
-  const distance = self ? 0 : Math.hypot(p.x - x, p.y + p.eye - y, p.z - z);
+  const ear = viewActor();
+  const distance = self ? 0 : Math.hypot(ear.x - x, ear.y + ear.eye - y, ear.z - z);
   const pitch = step
     ? (foot = -foot) * 0.05
     : gun
@@ -134,16 +135,17 @@ s.sound = (id, x, y, z, self, ally) => {
   src.start();
 };
 export function listen() {
-  const l = ctx.listener;
-  l.positionX.value = p.x;
-  l.positionY.value = p.y + p.eye;
-  l.positionZ.value = p.z;
-  l.forwardX.value = Math.sin(p.yaw) * Math.cos(p.pitch);
-  l.forwardY.value = Math.sin(p.pitch);
-  l.upX.value = -Math.sin(p.yaw) * Math.sin(p.pitch);
-  l.upY.value = Math.cos(p.pitch);
-  l.upZ.value = Math.cos(p.yaw) * Math.sin(p.pitch);
-  l.forwardZ.value = -Math.cos(p.yaw) * Math.cos(p.pitch);
+  const l = ctx.listener,
+    v = viewActor();
+  l.positionX.value = v.x;
+  l.positionY.value = v.y + v.eye;
+  l.positionZ.value = v.z;
+  l.forwardX.value = Math.sin(v.yaw) * Math.cos(v.pitch);
+  l.forwardY.value = Math.sin(v.pitch);
+  l.upX.value = -Math.sin(v.yaw) * Math.sin(v.pitch);
+  l.upY.value = Math.cos(v.pitch);
+  l.upZ.value = Math.cos(v.yaw) * Math.sin(v.pitch);
+  l.forwardZ.value = -Math.cos(v.yaw) * Math.cos(v.pitch);
 }
 let bg: AudioBufferSourceNode | undefined,
   menu = true;

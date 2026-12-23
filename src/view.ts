@@ -3,6 +3,9 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { walls, platforms, floorAt } from "./world.ts";
 import {
   cameraPosition,
+  viewActor,
+  finisherTicks,
+  finisherCutAt,
   actors,
   p,
   state as s,
@@ -247,6 +250,89 @@ harbor.castShadow = harbor.receiveShadow = true;
 world.add(harbor);
 for (const g of parts) g.dispose();
 parts.length = 0;
+// 武器モデル。手持ち・ボット・落ちている武器で共通。前方は -Z。
+const tube = new T.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2);
+const muzzleZ = [-0.6, -1.02, -0.15, -0.25];
+function part(
+  parent: T.Object3D,
+  geo: T.BufferGeometry,
+  color: number,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  rx = 0,
+) {
+  if (!mat.has(color)) mat.set(color, new T.MeshStandardMaterial({ color }));
+  const m = new T.Mesh(geo, mat.get(color));
+  m.position.set(x, y, z);
+  m.scale.set(w, h, d);
+  m.rotation.x = rx;
+  parent.add(m);
+}
+function gunModel(gun: number) {
+  const g = new T.Group(),
+    dark = 0x1b2228,
+    black = 0x0d1114,
+    wood = 0xa8551f,
+    olive = 0x56683f,
+    silver = 0xc3c7c2;
+  const b = (c: number, y: number, z: number, w: number, h: number, d: number, rx = 0) =>
+    part(g, cube, c, 0, y, z, w, h, d, rx);
+  const t = (c: number, y: number, z: number, r: number, len: number) =>
+    part(g, tube, c, 0, y, z, r * 2, r * 2, len);
+  if (gun === 0) {
+    // AK: 木製のストックとハンドガード、前に曲がったマガジン
+    b(dark, 0, 0, 0.09, 0.11, 0.38);
+    b(black, 0.063, 0.03, 0.07, 0.025, 0.3);
+    b(wood, -0.005, -0.27, 0.098, 0.085, 0.17);
+    t(wood, 0.052, -0.27, 0.028, 0.16);
+    t(black, 0.008, -0.47, 0.017, 0.24);
+    t(black, 0.052, -0.41, 0.012, 0.13);
+    b(black, 0.06, -0.55, 0.018, 0.09, 0.025);
+    b(black, -0.105, -0.07, 0.055, 0.11, 0.09, 0.18);
+    b(black, -0.195, -0.105, 0.055, 0.1, 0.085, 0.48);
+    b(black, -0.27, -0.16, 0.055, 0.09, 0.08, 0.8);
+    b(wood, -0.1, 0.11, 0.055, 0.14, 0.07, -0.3);
+    b(wood, -0.035, 0.27, 0.07, 0.11, 0.18, 0.12);
+    b(wood, -0.065, 0.38, 0.075, 0.15, 0.07, 0.12);
+  } else if (gun === 1) {
+    // AWP: 緑の本体、長い銃身、大きなスコープ
+    b(olive, -0.01, -0.03, 0.1, 0.12, 0.52);
+    t(black, 0.018, -0.63, 0.021, 0.68);
+    t(black, 0.018, -0.99, 0.036, 0.09);
+    t(black, 0.15, -0.03, 0.045, 0.3);
+    t(black, 0.15, -0.21, 0.07, 0.11);
+    t(black, 0.15, 0.15, 0.058, 0.09);
+    t(0x58c8ff, 0.15, -0.268, 0.056, 0.008);
+    b(black, 0.085, -0.1, 0.035, 0.07, 0.035);
+    b(black, 0.085, 0.07, 0.035, 0.07, 0.035);
+    b(black, -0.11, -0.08, 0.06, 0.1, 0.09);
+    b(olive, -0.035, 0.34, 0.085, 0.14, 0.24);
+    b(olive, 0.055, 0.32, 0.065, 0.045, 0.16);
+    b(black, -0.035, 0.47, 0.095, 0.17, 0.035);
+    b(black, -0.065, -0.42, 0.075, 0.022, 0.26);
+  } else if (gun === 2) {
+    // Pistol: 小さい黒
+    b(dark, 0.018, -0.025, 0.06, 0.055, 0.23);
+    b(black, -0.02, -0.015, 0.052, 0.03, 0.2);
+    b(black, -0.082, 0.052, 0.052, 0.12, 0.065, -0.22);
+    b(black, -0.052, -0.005, 0.014, 0.012, 0.07);
+    b(black, 0.053, -0.125, 0.012, 0.018, 0.015);
+  } else {
+    // Deagle: 大きい銀色のスライド
+    b(silver, 0.035, -0.04, 0.095, 0.095, 0.34);
+    b(silver, 0.09, -0.05, 0.048, 0.022, 0.31);
+    t(black, 0.04, -0.212, 0.023, 0.012);
+    b(0x8f9490, -0.028, -0.015, 0.085, 0.04, 0.28);
+    b(black, -0.125, 0.075, 0.075, 0.17, 0.09, -0.22);
+    b(black, -0.085, 0, 0.02, 0.018, 0.09);
+    b(black, 0.112, 0.11, 0.05, 0.025, 0.025);
+  }
+  return g;
+}
 const bots = actors.map(() => {
   const root = new T.Group(),
     vest = new T.Group(),
@@ -254,6 +340,13 @@ const bots = actors.map(() => {
     left = new T.Group(),
     right = new T.Group();
   root.add(vest, flash, left, right);
+  const guns = [0, 1, 2, 3].map((g) => {
+    const model = gunModel(g);
+    model.position.set(0.17, 1.33, -0.48);
+    model.scale.setScalar(1.15);
+    root.add(model);
+    return model;
+  });
   box(root, 0, 1, 0, 0.55, 0.75, 0.37, steel);
   box(root, 0, 1.59, 0, 0.35, 0.37, 0.35, 0x182329);
   box(root, 0, 1.63, -0.18, 0.31, 0.115, 0.055, 0xf9a342);
@@ -266,10 +359,9 @@ const bots = actors.map(() => {
     box(leg, 0, -0.69, -0.04, 0.25, 0.17, 0.36, 0x142329);
     box(root, j * 0.31, 1.19, -0.21, 0.16, 0.22, 0.6, steel);
   }
-  box(root, 0.17, 1.33, -0.59, 0.11, 0.16, 0.94, 0x141e25);
-  box(flash, 0.17, 1.33, -1.12, 0.15, 0.15, 0.27, gold);
+  box(flash, 0.17, 1.33, 0, 0.15, 0.15, 0.2, gold);
   world.add(root);
-  return { root, vest, flash, left, right };
+  return { root, vest, flash, left, right, guns };
 });
 const bomb = new T.Group();
 box(bomb, 0, 0.18, 0, 0.6, 0.36, 0.46, steel);
@@ -286,37 +378,18 @@ const equipMotions = [
   { x: 0.18, y: 0.22, z: 0.05, pitch: 0.32, yaw: -0.5, roll: 0.82 },
 ];
 const weapons = [0, 1, 2, 3].map((g) => {
-  const root = new T.Group(),
-    long = g < 2,
-    L = long ? 0.55 : 0.26,
-    body = g === 3 ? 0xabada4 : 0x25323c;
-  box(root, 0, 0, 0, 0.093, 0.114, L, body);
-  box(root, 0, 0.058, 0, 0.077, 0.017, L, steel);
-  box(root, 0, -0.094, 0.045, 0.075, 0.15, 0.082, 0x111a20);
-  box(root, 0, -0.14, 0.1, 0.118, 0.135, 0.16, 0x493e36);
+  const root = gunModel(g),
+    skin = 0x493e36;
+  // 右手
+  box(root, 0, -0.14, 0.09, 0.118, 0.11, 0.13, skin);
   box(root, 0, -0.21, 0.24, 0.14, 0.15, 0.32, steel);
-  box(root, 0, 0, -L * 0.59, 0.047, 0.046, L * 0.41, 0x12191c);
-  box(root, 0, 0.08, -L * 0.38, 0.018, 0.033, 0.022, gold);
-  for (let i = 0; i < 7; i++)
-    box(root, 0, 0.005, L * 0.43 - i * 0.013, 0.098, 0.088, 0.006, 0x10191c);
-  if (long) {
-    box(root, 0, -0.145, -0.13, 0.073, 0.23, 0.103, steel, 0.08);
-    box(root, 0, -0.01, -0.23, 0.1, 0.1, 0.16, g === 0 ? 0x9a4725 : blue);
-    box(root, -0.023, -0.076, -0.215, 0.145, 0.104, 0.134, 0x493e36);
-    box(root, -0.127, -0.165, -0.15, 0.34, 0.125, 0.14, steel, 0.56);
-  }
-  if (g === 1) {
-    const scope = new T.Mesh(
-      new T.CylinderGeometry(0.072, 0.064, 0.36, 24),
-      mat.get(steel),
-    );
-    scope.rotation.x = Math.PI / 2;
-    scope.position.y = 0.14;
-    root.add(scope);
-    box(root, 0, 0.09, 0, 0.06, 0.083, 0.14, steel);
+  if (g < 2) {
+    // 左手
+    box(root, -0.023, -0.076, -0.27, 0.145, 0.09, 0.12, skin);
+    box(root, -0.127, -0.165, -0.19, 0.34, 0.125, 0.14, steel, 0.56);
   }
   const flash = new T.Group();
-  box(flash, 0, 0, -L * 0.86, 0.084, 0.075, 0.15, gold);
+  box(flash, 0, 0.01, muzzleZ[g] - 0.07, 0.084, 0.075, 0.14, gold);
   root.add(flash);
   hands.add(root);
   return { root, flash };
@@ -326,6 +399,39 @@ box(knife, 0, 0.012, -0.22, 0.052, 0.025, 0.42, 0xd9e1d4);
 box(knife, 0, 0, 0.015, 0.16, 0.045, 0.045, gold);
 box(knife, 0, 0, 0.13, 0.07, 0.055, 0.22, steel);
 hands.add(knife);
+// バックスタブの腕。奥行きが正しく重なるよう、実寸でカメラに付ける
+const sleeve = 0x253c46,
+  glove = 0x493e36;
+const grabArm = new T.Group(),
+  cutArm = new T.Group();
+box(grabArm, -0.3, -0.27, -0.4, 0.11, 0.11, 0.42, sleeve, 0.2);
+box(grabArm, -0.1, -0.23, -0.56, 0.46, 0.085, 0.085, sleeve, 0.08);
+box(grabArm, 0.16, -0.21, -0.57, 0.09, 0.09, 0.1, glove);
+box(cutArm, 0.12, -0.08, 0.16, 0.1, 0.1, 0.36, sleeve, -0.5);
+box(cutArm, 0.05, -0.02, -0.02, 0.085, 0.085, 0.09, glove);
+box(cutArm, -0.01, 0, -0.04, 0.05, 0.035, 0.035, gold);
+box(cutArm, -0.13, 0, -0.04, 0.2, 0.04, 0.012, 0xd9e1d4);
+const slash = new T.Group();
+box(slash, 0, -0.17, -0.56, 0.22, 0.012, 0.01, 0xd0202a, -0.12);
+box(slash, 0.04, -0.2, -0.56, 0.02, 0.06, 0.01, 0xd0202a);
+cam.add(grabArm, cutArm, slash);
+const ease = (t: number) => {
+  const k = Math.max(0, Math.min(1, t));
+  return k * k * (3 - 2 * k);
+};
+function syncFinisher(title: boolean, a: (typeof actors)[number]) {
+  const active = !title && a.hp > 0 && a.finisher > 0,
+    t = active ? 1 - a.finisher / finisherTicks : 0,
+    cut = 1 - finisherCutAt / finisherTicks;
+  grabArm.visible = cutArm.visible = active;
+  slash.visible = active && t >= cut && t < cut + 0.2;
+  if (!active) return;
+  const reach = ease(t / 0.22), // 左腕で首を掴む
+    sweep = ease((t - 0.5) / 0.22), // ナイフを右から左へ引く
+    drop = ease((t - 0.75) / 0.25); // 腕を下ろす
+  grabArm.position.set(-0.35 * (1 - reach), -0.2 * (1 - reach) - 0.45 * drop, 0);
+  cutArm.position.set(0.38 - 0.5 * sweep, -0.165 - 0.45 * drop - 0.2 * (1 - ease((t - 0.2) / 0.25)), -0.5);
+}
 const droppedModels = new Map<number, T.Group>();
 const tracerGeometry = new T.BoxGeometry(1, 1, 1),
   tracerMaterials = [
@@ -375,17 +481,10 @@ function syncTracers(title: boolean) {
 }
 function droppedModel(gun: number) {
   const root = new T.Group(),
-    long = gun < 2,
-    length = long ? 0.76 : 0.38,
-    body = gun === 3 ? 0xabada4 : gun === 1 ? 0x344c58 : 0x25323c;
-  box(root, 0, 0.04, 0, 0.11, 0.085, length, body);
-  box(root, 0, 0.09, -length * 0.08, 0.045, 0.045, length * 0.78, steel);
-  box(root, 0, -0.045, length * 0.12, 0.09, 0.15, 0.13, 0x493e36);
-  box(root, 0, -0.012, length * 0.32, 0.12, 0.13, 0.19, steel);
-  if (long) {
-    box(root, 0, -0.05, -length * 0.24, 0.13, 0.12, 0.19, gun === 0 ? 0x9a4725 : blue);
-    if (gun === 1) box(root, 0, 0.14, 0, 0.07, 0.07, 0.3, gold);
-  }
+    model = gunModel(gun);
+  root.add(model);
+  root.scale.setScalar(1.4);
+  root.rotation.z = Math.PI / 2; // 横倒しにして、上から形が分かるようにする
   return root;
 }
 function syncDroppedWeapons(title: boolean) {
@@ -399,7 +498,7 @@ function syncDroppedWeapons(title: boolean) {
         world.add(root);
       }
       active.add(drop.id);
-      root.position.set(drop.x, drop.y + 0.12, drop.z);
+      root.position.set(drop.x, drop.y + 0.09, drop.z);
       root.rotation.y = (drop.id % 7) * 0.43;
     }
   for (const [id, root] of droppedModels)
@@ -417,6 +516,7 @@ resize();
 export function draw(title: boolean, seconds: number) {
   syncDroppedWeapons(title);
   syncTracers(title);
+  const viewer = viewActor();
   const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
   if (cam.fov !== fov) {
     cam.fov = fov;
@@ -425,8 +525,13 @@ export function draw(title: boolean, seconds: number) {
   if (title) {
     cam.position.set(-1, 4.8, 18);
     cam.rotation.set(0.024, -0.13, 0);
+  } else if (viewer !== p) {
+    cam.position.set(viewer.x, viewer.y + viewer.eye, viewer.z);
+    cam.rotation.set(viewer.pitch, -viewer.yaw, 0);
   } else {
-    const gain = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
+    const gain = p.finisher || p.heldBy >= 0
+      ? 0
+      : input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
     const pos = cameraPosition(seconds, p.yaw + input.mx * gain);
     cam.position.set(pos.x, pos.y + (p.hp ? p.eye : 0.43), pos.z);
     cam.rotation.set(
@@ -441,11 +546,18 @@ export function draw(title: boolean, seconds: number) {
   for (let i = 1; i < 10; i++) {
     const a = actors[i],
       b = bots[i];
-    b.root.visible = !title && i < s.count && a.hp > 0;
+    // 演出中の相手は、切った後も崩れ落ちるまで表示する
+    const finishing = viewer.finisher > 0 && viewer.finisherTarget === i;
+    b.root.visible = !title && i < s.count && (a.hp > 0 || finishing) && a !== viewer;
     if (!b.root.visible) continue;
-    b.root.position.set(a.x, a.y, a.z);
+    const slump = finishing && !a.hp ? 1 - viewer.finisher / finisherCutAt : 0;
+    b.root.position.set(a.x, a.y - slump * slump * 1.1, a.z);
+    b.root.rotation.order = "YXZ";
+    b.root.rotation.x = finishing || a.heldBy >= 0 ? 0.1 + slump * 0.6 : 0;
     b.root.rotation.y = -a.yaw;
     b.flash.visible = !!a.flash;
+    b.flash.position.z = -0.48 + muzzleZ[a.gun] * 1.15;
+    b.guns.forEach((model, g) => (model.visible = a.gun === g));
     b.left.rotation.x =
       Math.sin(a.step * 2.922) *
       Math.min(0.52, 0.14 * Math.sqrt(a.vx * a.vx + a.vz * a.vz));
@@ -458,32 +570,33 @@ export function draw(title: boolean, seconds: number) {
   for (let i = 0; i < 4; i++) {
     const v = weapons[i];
     v.root.visible =
-      !title && p.hp > 0 && !p.knifeEquipped && p.gun === i && !s.zoom;
+      !title && viewer.hp > 0 && !viewer.knifeEquipped && viewer.gun === i && !s.zoom;
     if (!v.root.visible) continue;
-    const r = Math.sin((p.reload * Math.PI) / 230),
+    const r = Math.sin((viewer.reload * Math.PI) / 230),
       switchProgress = Math.max(
         0,
-        Math.min(1, 1 - p.switchTicks / equipTicks[i]),
+        Math.min(1, 1 - viewer.switchTicks / equipTicks[i]),
       ),
       settle = switchProgress * switchProgress * (3 - 2 * switchProgress),
       motion = equipMotions[i],
       remaining = 1 - settle;
     v.root.position.set(
       0.215 + motion.x * remaining,
-      -0.225 - r * 0.13 + Math.sin(p.step * 2.91) * 0.006 - motion.y * remaining,
-      -0.48 + p.flash * 0.009 + motion.z * remaining,
+      -0.225 - r * 0.13 + Math.sin(viewer.step * 2.91) * 0.006 - motion.y * remaining,
+      -0.48 + viewer.flash * 0.009 + motion.z * remaining,
     );
     v.root.rotation.set(
-      0.06 + p.flash * 0.011 + motion.pitch * remaining,
+      0.06 + viewer.flash * 0.011 + motion.pitch * remaining,
       0.18 + motion.yaw * remaining,
       r * 0.85 + motion.roll * remaining,
     );
-    v.flash.visible = p.flash > 3;
+    v.flash.visible = viewer.flash > 3;
   }
-  knife.visible = !title && p.hp > 0 && p.knifeEquipped;
+  syncFinisher(title, viewer);
+  knife.visible = !title && viewer.hp > 0 && viewer.knifeEquipped && !viewer.finisher;
   if (knife.visible) {
-    const swing = p.knifeSwing
-      ? 1 - p.knifeSwing / knifeStats.swingTicks
+    const swing = viewer.knifeSwing
+      ? 1 - viewer.knifeSwing / knifeStats.swingTicks
       : 0;
     knife.position.set(0.25 - swing * 0.28, -0.19, -0.43);
     knife.rotation.set(0.08, -0.12 + swing * 0.2, 0.08 + Math.sin(swing * Math.PI) * 1.15);
