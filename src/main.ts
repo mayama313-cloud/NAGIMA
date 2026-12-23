@@ -6,6 +6,10 @@ import {
   p,
   input,
   state as s,
+  enemySightings,
+  sightingOpacity,
+  botDifficulty,
+  setBotDifficulty,
   start,
   clear,
   mouse,
@@ -14,6 +18,11 @@ import {
   guns,
   cap,
   names,
+  buyWeapon,
+  buyArmor,
+  weaponPrices,
+  armorPrice,
+  aimedDroppedWeapon,
 } from "./game.ts";
 import { draw, resize } from "./view.ts";
 import {
@@ -30,6 +39,7 @@ const el = (id: string) => document.getElementById(id)!;
 const menu = document.querySelector("main")!,
   home = el("home"),
   settings = el("settings"),
+  shopPanel = el("shopPanel"),
   scope = el("scope"),
   credits = document.querySelector("details")!;
 const primary = el("primary") as HTMLSelectElement,
@@ -37,6 +47,32 @@ const primary = el("primary") as HTMLSelectElement,
   track = el("track") as HTMLSelectElement;
 const hud = el("hud") as HTMLCanvasElement,
   c = hud.getContext("2d")!;
+const botLevelNames = ["初心者", "初級者", "中級者", "上級者", "最上級者"];
+function showBotDifficulty(level: number) {
+  for (let i = 1; i <= 5; i++) {
+    const button = el("bot-level-" + i);
+    button.classList.toggle("on", i === level);
+    button.setAttribute("aria-pressed", String(i === level));
+  }
+  el("bot-level-label").textContent =
+    "LEVEL " + level + "　" + botLevelNames[level - 1];
+}
+let savedDifficulty = 3;
+try {
+  const value = Number(localStorage.getItem("nagima.botDifficulty"));
+  if (Number.isInteger(value) && value >= 1 && value <= 5)
+    savedDifficulty = value;
+} catch {}
+setBotDifficulty(savedDifficulty || botDifficulty);
+showBotDifficulty(botDifficulty);
+for (let level = 1; level <= 5; level++)
+  el("bot-level-" + level).onclick = () => {
+    setBotDifficulty(level);
+    showBotDifficulty(botDifficulty);
+    try {
+      localStorage.setItem("nagima.botDifficulty", String(botDifficulty));
+    } catch {}
+  };
 let running = false,
   started = false,
   bomb = false,
@@ -52,6 +88,7 @@ size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
   cancelCapture();
+  shopPanel.hidden = true;
   home.hidden = show;
   settings.hidden = !show;
   el(show ? "creditSlot" : "footSlot").append(credits);
@@ -99,7 +136,7 @@ for (const mode of ["auto", "free", "synth", "generate", "redo"]) {
   };
 }
 document.addEventListener("pointerdown", unlock);
-el("play").onclick = async () => {
+async function lockGame() {
   if (locking) return;
   locking = true;
   el("hint").textContent = "";
@@ -115,12 +152,49 @@ el("play").onclick = async () => {
   } finally {
     locking = false;
   }
-};
+}
+el("play").onclick = lockGame;
+el("shopResume").onclick = lockGame;
 let last = 0,
   acc = 0,
   shop = false;
+const shopWeapons = [
+  { gun: 2, id: "buy-pistol" },
+  { gun: 3, id: "buy-deagle" },
+  { gun: 0, id: "buy-ak" },
+  { gun: 1, id: "buy-awp" },
+];
+const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
+function refreshShop(message = "") {
+  el("shopRound").textContent = String(s.round).padStart(2, "0");
+  el("shopBalance").textContent = "所持金　" + dollars(p.cash);
+  el("shopStatus").textContent = message;
+  for (const item of shopWeapons) {
+    const price = weaponPrices[item.gun],
+      owned = p.primaryGun === item.gun || p.sideGun === item.gun,
+      button = el(item.id) as HTMLButtonElement;
+    button.disabled = !s.buyTicks || p.cash < price || owned;
+    el(item.id + "-detail").textContent = owned
+      ? dollars(price) + "　所持中"
+      : p.cash < price
+        ? dollars(price) + "　資金不足"
+        : dollars(price) + "　購入後 " + dollars(p.cash - price);
+  }
+  const armorButton = el("buy-armor") as HTMLButtonElement;
+  armorButton.disabled = !s.buyTicks || p.cash < armorPrice || p.armor >= 100;
+  el("buy-armor-detail").textContent = p.armor >= 100
+    ? dollars(armorPrice) + "　装備済み"
+    : p.cash < armorPrice
+      ? dollars(armorPrice) + "　資金不足"
+      : dollars(armorPrice) + "　購入後 " + dollars(p.cash - armorPrice);
+}
+for (const item of shopWeapons)
+  el(item.id).onclick = () =>
+    refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
+el("buy-armor").onclick = () =>
+  refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
 function pause(buy: boolean) {
-  shop = buy;
+  shop = buy && s.bomb && s.buyTicks > 0 && !s.matchWinner;
   clear();
   document.exitPointerLock();
 }
@@ -130,30 +204,44 @@ document.addEventListener("pointerlockchange", () => {
   menu.hidden = running;
   music(!running);
   if (running) {
+    shopPanel.hidden = true;
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
     const first = primary.selectedIndex,
       second = side.selectedIndex + 2;
     const replace = first !== s.primary || second !== s.side;
-    s.primary = first;
-    s.side = second;
     if (!started || changed) {
+      s.primary = first;
+      s.side = second;
       start(bomb, team);
       started = true;
       changed = false;
-    } else if (replace) {
+    } else if (!s.bomb && replace) {
+      s.primary = first;
+      s.side = second;
+      p.primaryGun = first;
+      p.sideGun = second;
       p.gun = first;
       p.reload = p.bloom = s.zoom = 0;
       p.cool = 32;
     }
+    shop = false;
     last = performance.now();
     acc = 0;
   } else {
     scope.style.display = "none";
     c.clearRect(0, 0, hud.width, hud.height);
-    choose(s.bomb, p.team);
-    options(!shop);
-    shop = false;
+    if (shop && s.bomb) {
+      home.hidden = true;
+      settings.hidden = true;
+      shopPanel.hidden = false;
+      refreshShop();
+    } else {
+      shopPanel.hidden = true;
+      choose(s.bomb, p.team);
+      options(true);
+      shop = false;
+    }
   }
 });
 window.addEventListener("blur", () => {
@@ -198,11 +286,20 @@ function press(code: string, event: Event) {
     case "Digit2":
       input.slot = 2;
       break;
+    case "Digit3":
+      input.slot = 3;
+      break;
     case "Space":
       requestJump(latency ? received : performance.now());
       break;
     case "KeyR":
       input.reload = true;
+      break;
+    case "KeyF":
+      input.pickup = true;
+      break;
+    case "KeyG":
+      input.drop = true;
       break;
     case "KeyB":
       pause(true);
@@ -347,6 +444,27 @@ function radar() {
       c.fillRect(87 + s.bx * 3, 114 + s.bz * 3, 8, 8);
     }
   }
+  const sightings = enemySightings[p.team],
+    now = s.tick * dt;
+  if (sightings) {
+    c.fillStyle = "#ff4b4b";
+    for (let i = 0; i < s.count; i++) {
+      if (actors[i].team === p.team) continue;
+      const sighting = sightings[i];
+      if (sighting.visible) {
+        c.globalAlpha = 1;
+        c.fillRect(89 + sighting.x * 3, 116 + sighting.z * 3, 4, 4);
+      } else {
+        const alpha = sightingOpacity(sighting.lostAt, now);
+        if (!alpha) continue;
+        c.globalAlpha = alpha;
+        c.beginPath();
+        c.arc(91 + sighting.x * 3, 118 + sighting.z * 3, 2.5, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+  c.globalAlpha = 1;
   c.fillStyle = white;
   c.fillRect(x - 3, y - 3, 6, 6);
   c.strokeStyle = white;
@@ -370,9 +488,15 @@ function overlay() {
   text(nums[p.hp], 70, h - 45, white, large);
   text("AR", 142, h - 46, gold);
   text(nums[p.armor], 172, h - 45, white, large);
-  text(guns[p.gun], w - 220, h - 46, gold);
-  text(nums[p.ammo[p.gun]], w - 126, h - 45, white, large);
-  text(nums[cap[p.gun]], w - 70, h - 46);
+  if (s.bomb)
+    text((p.team === 1 ? "T" : "CT") + "　" + dollars(p.cash), 22, h - 96, gold);
+  text(p.knifeEquipped ? "KNIFE" : guns[p.gun], w - 220, h - 46, gold);
+  if (p.knifeEquipped)
+    text("MELEE", w - 126, h - 45, white, large);
+  else {
+    text(nums[p.ammo[p.gun]], w - 126, h - 45, white, large);
+    text(nums[cap[p.gun]], w - 70, h - 46);
+  }
   text(rates[fps], 20, 28);
   text(ticks[tps], 102, 28, gold);
   if (!s.zoom) {
@@ -419,12 +543,15 @@ function overlay() {
     c.restore();
   }
   if (s.bomb) {
-    text(nums[s.t], x - 124, 47, gold, large);
-    text(nums[s.ct], x + 100, 47, "#71dded", large);
+    text("T", x - 124, 28, gold, small, "center");
+    text("ROUND " + s.round, x, 28, white, small, "center");
+    text("CT", x + 100, 28, "#71dded", small, "center");
+    text(nums[s.t], x - 124, 55, gold, large, "center");
+    text(nums[s.ct], x + 100, 55, "#71dded", large, "center");
     text(
-      clock[Math.max(0, Math.ceil(s.time / 128))],
+      clock[Math.max(0, Math.ceil((s.buyTicks || s.time) / 128))],
       x,
-      45,
+      54,
       white,
       large,
       "center",
@@ -436,7 +563,7 @@ function overlay() {
           ? "C4 回収"
           : carriers[s.carrier],
       x,
-      67,
+      74,
       gold,
       small,
       "center",
@@ -454,6 +581,11 @@ function overlay() {
       c.fillStyle = gold;
       c.fillRect(x - 80, y + 56, (160 * p.use) / (s.planted ? 640 : 384), 5);
     }
+    const pickup = p.hp && aimedDroppedWeapon(p);
+    if (s.buyTicks > 0)
+      text("B　購入", x, y + 92, gold, small, "center");
+    else if (pickup)
+      text(keyName("KeyF") + "　拾得 " + guns[pickup.gun], x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
@@ -469,9 +601,13 @@ function overlay() {
     c.lineWidth = s.hurt;
     c.strokeRect(0, 0, w, h);
   }
-  if (s.end || !p.hp) {
+  if (s.end || s.matchWinner || !p.hp) {
     text(
-      s.end
+      s.matchWinner
+        ? s.matchWinner === 1
+          ? "T MATCH WIN"
+          : "CT MATCH WIN"
+        : s.end
         ? s.winner === 1
           ? "T WIN"
           : "CT WIN"

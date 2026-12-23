@@ -38,9 +38,9 @@ test("run is audible, walk and crouch silent, tagging recovers", () => {
     assert.equal(sounds.includes(4), !key);
     p.tag = 48;
     run(12);
-    assert.ok(-p.vz < speed * 0.6);
+    assert.ok(-p.vz < speed * 0.7);
     run(62);
-    assert.ok(Math.abs(-p.vz - speed) < 0.01);
+    assert.ok(Math.abs(-p.vz - speed) < 0.1);
   }
 });
 test("leaving a diagonal keeps momentum within run speed and brakes per axis", () => {
@@ -51,10 +51,11 @@ test("leaving a diagonal keeps momentum within run speed and brakes per axis", (
   input.keys.delete("KeyW");
   tick();
   assert.ok(p.vz < 0 && Math.hypot(p.vx, p.vz) <= 5.8 + 1e-8);
+  const forwardSpeed = -p.vz;
   input.keys.add("KeyS");
   tick();
-  assert.equal(p.vz, 0);
-  assert.ok(p.vx > 5);
+  assert.ok(-p.vz < forwardSpeed && p.vz < 0);
+  assert.ok(p.vx > 0 && Math.hypot(p.vx, p.vz) <= 5.8 + 1e-8);
 });
 test("diagonal and forward braking at arbitrary yaw, no speed overshoot", () => {
   for (const keys of [["KeyW"], ["KeyW", "KeyD"]]) {
@@ -66,18 +67,23 @@ test("diagonal and forward braking at arbitrary yaw, no speed overshoot", () => 
     input.keys.clear();
     input.keys.add("KeyS");
     if (keys.length === 2) input.keys.add("KeyA");
+    const before = Math.hypot(p.vx, p.vz);
     tick();
-    assert.equal(Math.hypot(p.vx, p.vz), 0);
-    assert.equal(spread(p), 0.001);
+    const afterOne = Math.hypot(p.vx, p.vz);
+    assert.ok(afterOne < before && afterOne > 0);
+    assert.ok(spread(p) > 0.001);
     tick();
-    assert.ok(Math.hypot(p.vx, p.vz) <= 5.8 && p.vz > 0);
-    run(6);
-    assert.ok(Math.hypot(p.vx, p.vz) <= 5.8 && p.vz > 0);
+    assert.ok(Math.hypot(p.vx, p.vz) < afterOne);
+    assert.ok(p.vz < 0);
+    run(24);
+    assert.ok(Math.hypot(p.vx, p.vz) <= 5.8);
+    assert.ok(p.vz > 0);
   }
 });
 test("both sites, all spawn lines, ramps, stairs and bot navigation", () => {
   for (const side of [-1, 1]) {
     start(true, 1);
+    s.buyTicks = 0;
     s.site = side * 15;
     for (const a of actors.slice(0, 5))
       for (const b of actors.slice(5)) {
@@ -149,6 +155,8 @@ test("FFA initial and repeat spawns stay out of sight for all eight actors", () 
 test("body hit tags a bot, five unique eliminations award one ACE even during win freeze", () => {
   s.primary = 0;
   start(true, 1);
+  s.buyTicks = 0;
+  p.primaryGun = p.gun = 0;
   p.x = 0;
   p.z = 6;
   const sounds = [];

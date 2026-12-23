@@ -36,7 +36,16 @@
           <button id="t" class="on">T　攻撃</button
           ><button id="ct">CT　防衛</button>
         </div>
-        <div class="line"><b>02</b>　ロードアウト</div>
+        <div class="line"><b>02</b>　ボット難易度</div>
+        <div class="row difficulty" role="group" aria-label="ボット難易度">
+          <button id="bot-level-1" data-level="1" aria-pressed="false">1</button>
+          <button id="bot-level-2" data-level="2" aria-pressed="false">2</button>
+          <button id="bot-level-3" data-level="3" aria-pressed="true">3</button>
+          <button id="bot-level-4" data-level="4" aria-pressed="false">4</button>
+          <button id="bot-level-5" data-level="5" aria-pressed="false">5</button>
+          <output id="bot-level-label">LEVEL 3　中級者</output>
+        </div>
+        <div class="line"><b>03</b>　ロードアウト</div>
         <div class="row">
           <label
             >PRIMARY<select id="primary">
@@ -118,6 +127,30 @@
         <button id="reset">すべての設定を初期化</button>
         <div id="creditSlot"></div>
         <button id="back" class="yellow">戻る</button>
+      </section>
+      <section id="shopPanel" hidden>
+        <div class="over">BUY PHASE　/　ROUND <span id="shopRound">01</span></div>
+        <h2>購入</h2>
+        <p id="shopBalance"></p>
+        <div id="shopItems">
+          <button id="buy-pistol" class="shopItem">
+            <span>ピストル</span><small id="buy-pistol-detail"></small>
+          </button>
+          <button id="buy-deagle" class="shopItem">
+            <span>Deagle</span><small id="buy-deagle-detail"></small>
+          </button>
+          <button id="buy-ak" class="shopItem">
+            <span>AK</span><small id="buy-ak-detail"></small>
+          </button>
+          <button id="buy-awp" class="shopItem">
+            <span>AWP</span><small id="buy-awp-detail"></small>
+          </button>
+          <button id="buy-armor" class="shopItem">
+            <span>アーマー</span><small id="buy-armor-detail"></small>
+          </button>
+        </div>
+        <p id="shopStatus" aria-live="polite"></p>
+        <button id="shopResume" class="yellow">戦闘を再開 <span>⟶</span></button>
       </section>
       <footer>
         <div id="footSlot">

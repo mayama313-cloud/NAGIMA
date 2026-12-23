@@ -11,34 +11,70 @@ import {
 } from "./world.ts";
 export const dt = 1 / 128,
   guns = ["AK", "AWP", "Pistol", "Deagle"],
+  weaponPrices = [3000, 5000, 0, 1000],
+  armorPrice = 1000,
   cap = [30, 5, 20, 7],
   damage = [39, 145, 27, 68],
   delay = [13, 175, 16, 32],
   kick = [0.016, 0.061, 0.008, 0.044];
-export const names = [
-  "YOU",
-  "Sora",
-  "Kite",
-  "Nagi",
-  "Haku",
-  "Isla",
-  "Reef",
-  "Mina",
-  "Rin",
-  "Toma",
+export type DroppedWeapon = {
+  id: number;
+  gun: number;
+  x: number;
+  y: number;
+  z: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+};
+export const droppedWeapons: DroppedWeapon[] = [];
+let nextDropId = 1;
+export const dropPhysicsTuning = {
+  throwSpeed: 3.2,
+  gravity: 18,
+  airDrag: 5,
+  groundDrag: 10,
+  stopSpeed: 0.12,
+  handForward: 0.55,
+  handHeight: 0.9,
+};
+export const movementTuning = {
+  groundAccelerationRate: -Math.log(0.05) / 0.2,
+  counterBrakeAcceleration: 48,
+  counterAccelerationRate: -Math.log(0.05) / 0.2,
+  releaseDecelerationRate: 12,
+  airControlGain: 0.06,
+  knifeSpeedMultiplier: 1.08,
+  runSpeed: 5.8,
+  walkSpeed: 2.55,
+  crouchSpeed: 1.85,
+};
+export const knifeStats = {
+  slashDamage: 50,
+  backstabDamage: 150,
+  range: 2.2,
+  attackCos: Math.cos((65 * Math.PI) / 180),
+  backstabDot: -0.5,
+  cooldownTicks: 48,
+  swingTicks: 24,
+};
+export const visionTuning = { playerRange: 32, playerFov: 76 };
+export const botDifficultyProfiles = [
+  { reactionSeconds: 0.34, scanTicks: 12, viewRange: 25, viewFov: 105, aimRate: 1.5, initialError: 0.12, tracking: 0.12, prediction: 0, aimTolerance: 0.04, headChance: 0.04, hearing: 0.55, noiseError: 5, awareness: 0.25, step: 0, crouch: 0, walk: 0 },
+  { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 3, initialError: 0.09, tracking: 0.3, prediction: 0.12, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 3.8, awareness: 0.48, step: 0.08, crouch: 0, walk: 0.2 },
+  { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 6, initialError: 0.06, tracking: 0.52, prediction: 0.28, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 2.7, awareness: 0.68, step: 0.36, crouch: 0, walk: 0.48 },
+  { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 165, aimRate: 10, initialError: 0.045, tracking: 0.72, prediction: 0.52, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 1.8, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
+  { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 180, aimRate: 16, initialError: 0.025, tracking: 0.9, prediction: 0.78, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 1.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
 ];
-const patrol = [
-  [-15, -9],
-  [15, -9],
-  [-20, 9],
-  [20, 9],
-  [0, 6],
-  [0, -10],
-  [-15, -17],
-  [15, -17],
-  [-13, 16],
-  [13, 16],
-];
+export let botDifficulty = 3;
+export function setBotDifficulty(level: number) {
+  botDifficulty = Math.max(1, Math.min(5, Math.round(level)));
+}
+export function botProfile(level = botDifficulty) {
+  return botDifficultyProfiles[Math.max(1, Math.min(5, level)) - 1];
+}
+export const names = ["YOU", "Sora", "Kite", "Nagi", "Haku", "Isla", "Reef", "Mina", "Rin", "Toma"];
+const patrol = [[-15, -9], [15, -9], [-20, 9], [20, 9], [0, 6], [0, -10], [-15, -17], [15, -17], [-13, 16], [13, 16]];
 const spawns: { x: number; z: number }[] = [];
 for (let x = -20.5; x <= 21; x += 2)
   for (let z = -20.5; z <= 21; z += 2)
@@ -58,18 +94,40 @@ class Actor {
   eye = 1.6;
   hp = 100;
   armor = 50;
+  cash = 0;
   dead = 0;
   kills = 0;
   deaths = 0;
   gun = 0;
+  primaryGun = -1;
+  sideGun = 2;
   ammo = new Int16Array(cap);
   cool = 0;
+  knifeOwned = true;
+  knifeEquipped = false;
+  knifeCooldown = 0;
+  knifeSwing = 0;
   reload = 0;
   bloom = 0;
   burst = 0;
   step = 0;
   target = -1;
   reaction = 0;
+  aimYaw = 0;
+  aimPitch = 0;
+  aimTarget = -1;
+  aimHead = false;
+  lastNoiseSerial = 0;
+  heardX = 0;
+  heardZ = 0;
+  heardUntil = 0;
+  heardTarget = -1;
+  heardError = 0;
+  walkUntil = 0;
+  walkDecisionTick = 0;
+  strafeUntil = 0;
+  strafeCooldown = 0;
+  crouchUntil = 0;
   goal = 0;
   path = -1;
   use = 0;
@@ -77,12 +135,16 @@ class Actor {
   safe = 0;
   tag = 0;
   approach = false;
+  pickupTarget = -1;
   constructor(i: number) {
     this.id = i;
   }
 }
 export const actors = Array.from({ length: 10 }, (_, i) => new Actor(i)),
   p = actors[0];
+type NoiseEvent = { serial: number; actor: number; team: number; id: number; x: number; z: number; tick: number };
+export const botNoiseEvents: NoiseEvent[] = [];
+let noiseSerial = 0;
 export const input = {
   keys: new Set<string>(),
   taps: new Set<string>(),
@@ -90,6 +152,8 @@ export const input = {
   my: 0,
   held: false,
   shot: false,
+  pickup: false,
+  drop: false,
   zoom: false,
   slot: 0,
   jump: false,
@@ -117,7 +181,7 @@ export function clear() {
   input.keys.clear();
   input.taps.clear();
   input.mx = input.my = input.slot = 0;
-  input.held = input.shot = input.zoom = input.jump = input.reload = false;
+  input.held = input.shot = input.zoom = input.jump = input.reload = input.pickup = input.drop = false;
 }
 export function mouse(x: number, y: number) {
   if (Math.abs(x) <= 300 && Math.abs(y) <= 300) {
@@ -132,6 +196,8 @@ export const state = {
   side: 2,
   zoom: 0,
   time: 0,
+  round: 0,
+  buyTicks: 0,
   t: 0,
   ct: 0,
   carrier: -1,
@@ -141,6 +207,7 @@ export const state = {
   site: 0,
   end: 0,
   winner: 0,
+  matchWinner: 0,
   tick: 0,
   kills: 0,
   killFx: 0,
@@ -159,7 +226,127 @@ export const state = {
   ) => {},
 };
 const s = state;
+export type EnemySighting = {
+  visible: boolean;
+  x: number;
+  z: number;
+  lostAt: number;
+};
+export const enemySightings: EnemySighting[][] = Array.from(
+  { length: 16 },
+  () => Array.from({ length: 10 }, () => ({
+    visible: false,
+    x: 0,
+    z: 0,
+    lostAt: -Infinity,
+  })),
+);
+const seenThisTick = new Uint8Array(10),
+  wasVisible = new Uint8Array(10);
+export function clearEnemySightings() {
+  for (const team of enemySightings)
+    for (const sighting of team) {
+      sighting.visible = false;
+      sighting.x = sighting.z = 0;
+      sighting.lostAt = -Infinity;
+    }
+}
+function canSee(observer: Actor, target: Actor) {
+  const dx = target.x - observer.x,
+    dz = target.z - observer.z,
+    dy = target.y + target.eye - (observer.y + observer.eye),
+    distance = Math.hypot(dx, dy, dz);
+  if (distance < 1e-8) return true;
+  if (observer === p) {
+    if (distance > visionTuning.playerRange) return false;
+    const fov = s.zoom === 1 ? 32 : s.zoom ? 14 : visionTuning.playerFov,
+      yaw = observer.yaw,
+      pitch = observer.pitch,
+      dot = (dx * Math.sin(yaw) * Math.cos(pitch) +
+        dy * Math.sin(pitch) -
+        dz * Math.cos(yaw) * Math.cos(pitch)) / distance;
+    if (dot < Math.cos((fov * Math.PI) / 360)) return false;
+  } else {
+    const profile = botProfile(),
+      fov = (profile.viewFov * Math.PI) / 180,
+      facing = Math.sin(observer.yaw) * dx - Math.cos(observer.yaw) * dz;
+    if (distance > profile.viewRange || facing / Math.hypot(dx, dz) < Math.cos(fov / 2))
+      return false;
+  }
+  return trace(
+    observer.x,
+    observer.y + observer.eye,
+    observer.z,
+    dx,
+    observer === p ? dy : target.eye - 0.24 - observer.eye + target.y - observer.y,
+    dz,
+  ) >= 1;
+}
+function updateTeamSightings(team: number) {
+  const records = enemySightings[team],
+    now = s.tick * dt;
+  seenThisTick.fill(0);
+  wasVisible.fill(0);
+  for (let j = 0; j < s.count; j++) {
+    const target = actors[j];
+    if (target.team === team) continue;
+    wasVisible[j] = +records[j].visible;
+    records[j].visible = false;
+  }
+  for (let i = 0; i < s.count; i++) {
+    const observer = actors[i];
+    if (observer.hp <= 0 || observer.team !== team) continue;
+    for (let j = 0; j < s.count; j++) {
+      const target = actors[j];
+      if (
+        target.team === team ||
+        target.hp <= 0 ||
+        target.safe ||
+        seenThisTick[j] ||
+        !canSee(observer, target)
+      )
+        continue;
+      seenThisTick[j] = 1;
+      const sighting = records[j];
+      sighting.visible = true;
+      sighting.x = target.x;
+      sighting.z = target.z;
+    }
+  }
+  for (let j = 0; j < s.count; j++) {
+    const target = actors[j],
+      sighting = records[j];
+    if (target.team !== team && wasVisible[j] && !sighting.visible)
+      sighting.lostAt = now;
+  }
+}
+const teamCounts = new Uint8Array(enemySightings.length);
+export function updateEnemySightings() {
+  teamCounts.fill(0);
+  for (let i = 0; i < s.count; i++) {
+    const actor = actors[i];
+    if (actor.hp > 0 && actor.team >= 0 && actor.team < teamCounts.length)
+      teamCounts[actor.team]++;
+  }
+  for (let team = 0; team < teamCounts.length; team++)
+    if (team === p.team || teamCounts[team] > 1) updateTeamSightings(team);
+}
+export function sightingOpacity(lostAt: number, now: number) {
+  const age = now - lostAt;
+  if (age < 0 || age >= 2) return 0;
+  return age <= 1 ? 1 : 2 - age;
+}
 function sound(a: Actor, id: number) {
+  botNoiseEvents.push({
+    serial: ++noiseSerial,
+    actor: a.id,
+    team: a.team,
+    id,
+    x: a.x,
+    z: a.z,
+    tick: s.tick,
+  });
+  if (botNoiseEvents.length > 64) botNoiseEvents.shift();
   s.sound(
     id,
     a.x,
@@ -170,13 +357,259 @@ function sound(a: Actor, id: number) {
   );
 }
 export function equip(slot: number) {
-  const g = slot === 1 ? s.primary : s.side;
-  if (g !== p.gun) {
+  if (slot === 3) {
+    if (!p.knifeOwned || p.knifeEquipped) return;
+    p.knifeEquipped = true;
+    s.zoom = 0;
+    sound(p, 9);
+    return;
+  }
+  const g = slot === 1 ? p.primaryGun : p.sideGun;
+  if (g < 0 || g >= guns.length) return;
+  const changedGun = g !== p.gun;
+  const wasKnife = p.knifeEquipped;
+  if (!changedGun && !wasKnife) return;
+  if (wasKnife) p.knifeEquipped = false;
+  if (wasKnife) {
+    const speed = playerSpeed(),
+      current = Math.hypot(p.vx, p.vz);
+    if (current > speed) {
+      p.vx *= speed / current;
+      p.vz *= speed / current;
+    }
+  }
+  if (changedGun) {
     p.gun = g;
     sound(p, 9);
     p.cool = Math.max(32, p.cool);
-    p.reload = p.bloom = p.burst = s.zoom = 0;
+    p.reload = p.bloom = p.burst = 0;
+  } else {
+    sound(p, 9);
   }
+  if (wasKnife || changedGun)
+    s.zoom = 0;
+}
+function dropWeapon(
+  gun: number,
+  x: number,
+  y: number,
+  z: number,
+  vx = 0,
+  vy = 0,
+  vz = 0,
+) {
+  droppedWeapons.push({ id: nextDropId++, gun, x, y, z, vx, vy, vz });
+}
+export function dropCurrentWeapon(a: Actor = p) {
+  if (!s.bomb || !a.hp) return false;
+  const gun = a.gun,
+    primary = gun < 2 && a.primaryGun === gun,
+    side = gun >= 2 && a.sideGun === gun,
+    fallback = primary ? a.sideGun : side ? a.primaryGun : -1;
+  if ((!primary && !side) || fallback < 0) return false;
+  const dx = Math.sin(a.yaw) * Math.cos(a.pitch),
+    dy = Math.sin(a.pitch),
+    dz = -Math.cos(a.yaw) * Math.cos(a.pitch),
+    speed = dropPhysicsTuning.throwSpeed;
+  dropWeapon(
+    gun,
+    a.x + dx * dropPhysicsTuning.handForward,
+    a.y + dropPhysicsTuning.handHeight,
+    a.z + dz * dropPhysicsTuning.handForward,
+    dx * speed,
+    dy * speed,
+    dz * speed,
+  );
+  if (primary) a.primaryGun = -1;
+  else a.sideGun = gun === 2 ? -1 : 2;
+  a.gun = fallback;
+  a.knifeEquipped = false;
+  a.reload = a.bloom = a.burst = 0;
+  a.cool = Math.max(a.cool, 32);
+  if (a === p) {
+    if (primary) s.primary = -1;
+    else s.side = a.sideGun;
+    s.zoom = 0;
+  }
+  return true;
+}
+function updateDroppedWeapons() {
+  const drag = Math.exp(-dropPhysicsTuning.airDrag * dt),
+    groundedDrag = Math.exp(-dropPhysicsTuning.groundDrag * dt);
+  for (const drop of droppedWeapons) {
+    let vx = drop.vx ?? 0,
+      vy = drop.vy ?? 0,
+      vz = drop.vz ?? 0;
+    const ground = floorAt(drop.x, drop.z),
+      grounded = drop.y <= ground + 0.001 && vy <= 0,
+      nx = drop.x + vx * dt,
+      nz = drop.z + vz * dt;
+    if (canMoveTo(nx, drop.z, drop.y)) drop.x = nx;
+    else vx = 0;
+    if (canMoveTo(drop.x, nz, drop.y)) drop.z = nz;
+    else vz = 0;
+    const floor = floorAt(drop.x, drop.z);
+    if (grounded) {
+      drop.y = floor;
+      vy = 0;
+    } else {
+      vy -= dropPhysicsTuning.gravity * dt;
+      drop.y += vy * dt;
+      if (drop.y <= floor) {
+        drop.y = floor;
+        vy = 0;
+      }
+    }
+    const friction = drop.y === floor ? groundedDrag : drag;
+    vx *= friction;
+    vz *= friction;
+    if (Math.hypot(vx, vz) < dropPhysicsTuning.stopSpeed) vx = vz = 0;
+    drop.vx = vx;
+    drop.vy = vy;
+    drop.vz = vz;
+  }
+}
+export function canPickUpDroppedWeapon(a: Actor, drop: DroppedWeapon) {
+  if (drop.gun < 0 || drop.gun > 3) return false;
+  const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
+  return current < 0 || current !== drop.gun;
+}
+const pickupRange = 2.5;
+function botCanPickUp(a: Actor, drop: DroppedWeapon) {
+  if (!canPickUpDroppedWeapon(a, drop)) return false;
+  const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
+  return current < 0 || weaponPrices[drop.gun] > weaponPrices[current];
+}
+export function aimedDroppedWeapon(a: Actor, range = pickupRange) {
+  const originY = a.y + a.eye,
+    dx = Math.sin(a.yaw) * Math.cos(a.pitch),
+    dy = Math.sin(a.pitch),
+    dz = -Math.cos(a.yaw) * Math.cos(a.pitch),
+    obstruction = trace(a.x, originY, a.z, dx, dy, dz);
+  let best: DroppedWeapon | undefined,
+    nearest = Math.min(range, obstruction);
+  for (const drop of droppedWeapons) {
+    if (!canPickUpDroppedWeapon(a, drop)) continue;
+    const horizontal = Math.hypot(a.x - drop.x, a.z - drop.z);
+    if (horizontal > range || Math.abs(a.y - drop.y) > 1) continue;
+    const hit = ray(
+      a.x, originY, a.z, dx, dy, dz,
+      drop.x, drop.y + 0.22, drop.z, 0.42, 0.34, 0.42,
+    );
+    if (hit < nearest) {
+      best = drop;
+      nearest = hit;
+    }
+  }
+  return best;
+}
+export function tryPickup(a: Actor, targetId?: number) {
+  if (!s.bomb || !a.hp) return false;
+  const drop = aimedDroppedWeapon(a);
+  if (!drop || (targetId !== undefined && drop.id !== targetId) ||
+      !canPickUpDroppedWeapon(a, drop)) return false;
+  const index = droppedWeapons.findIndex((candidate) => candidate.id === drop.id);
+  if (index < 0) return false;
+  droppedWeapons.splice(index, 1);
+  const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
+  if (current >= 0) dropWeapon(current, a.x, a.y, a.z);
+  if (drop.gun < 2) a.primaryGun = drop.gun;
+  else a.sideGun = drop.gun;
+  a.gun = drop.gun;
+  a.knifeEquipped = false;
+  a.reload = a.bloom = a.burst = 0;
+  a.cool = Math.max(a.cool, 32);
+  if (a === p) {
+    if (drop.gun < 2) s.primary = drop.gun;
+    else s.side = drop.gun;
+    s.zoom = 0;
+  }
+  return true;
+}
+function updateBotPickup(a: Actor) {
+  let target = droppedWeapons.find((drop) => drop.id === a.pickupTarget);
+  if (!target || !botCanPickUp(a, target)) {
+    a.pickupTarget = -1;
+    target = undefined;
+  }
+  if (!target) {
+    let nearest = 16;
+    for (const drop of droppedWeapons) {
+      if (!botCanPickUp(a, drop)) continue;
+      const distance = Math.hypot(a.x - drop.x, a.z - drop.z);
+      if (distance < nearest) {
+        target = drop;
+        nearest = distance;
+      }
+    }
+    if (!target) return false;
+    a.pickupTarget = target.id;
+  }
+  const dx = target.x - a.x,
+    dz = target.z - a.z,
+    distance = Math.hypot(dx, dz);
+  if (distance > 2.2) {
+    const route = next(a.x, a.z, target.x, target.z);
+    if (route < 0) {
+      a.pickupTarget = -1;
+      return false;
+    }
+    const mx = px(route) - a.x,
+      mz = pz(route) - a.z;
+    a.yaw = Math.atan2(mx, -mz);
+    move(a, mx, mz, 3.1);
+    return true;
+  }
+  const desiredYaw = Math.atan2(dx, -dz),
+    desiredPitch = Math.atan2(target.y + 0.22 - a.y - a.eye, distance || 0.001);
+  a.aimYaw = approachAngle(a.aimYaw, desiredYaw, 5 * dt);
+  a.aimPitch += clamp(desiredPitch - a.aimPitch, -5 * dt, 5 * dt);
+  a.yaw = a.aimYaw;
+  a.pitch = a.aimPitch;
+  move(a, 0, 0, 0);
+  if (Math.abs(angleDelta(a.yaw, desiredYaw)) < 0.045 &&
+      Math.abs(a.pitch - desiredPitch) < 0.045 && tryPickup(a, target.id))
+    a.pickupTarget = -1;
+  return true;
+}
+function purchaseWeapon(a: Actor, gun: number) {
+  if (!Number.isInteger(gun) || gun < 0 || gun >= guns.length) return false;
+  const current = gun < 2 ? a.primaryGun : a.sideGun,
+    price = weaponPrices[gun];
+  if (current === gun || a.cash < price) return false;
+  a.cash -= price;
+  if (gun < 2) a.primaryGun = gun;
+  else a.sideGun = gun;
+  a.gun = gun;
+  a.knifeEquipped = false;
+  a.reload = a.bloom = a.burst = 0;
+  a.cool = Math.max(a.cool, 32);
+  if (a === p) {
+    if (gun < 2) s.primary = gun;
+    else s.side = gun;
+    s.zoom = 0;
+  }
+  return true;
+}
+function purchaseArmor(a: Actor) {
+  if (a.armor >= 100 || a.cash < armorPrice) return false;
+  a.cash -= armorPrice;
+  a.armor = 100;
+  return true;
+}
+export function buyWeapon(gun: number) {
+  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseWeapon(p, gun);
+}
+export function buyArmor() {
+  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseArmor(p);
+}
+function botBuy(a: Actor) {
+  if (a.primaryGun < 0) {
+    if (a.cash >= weaponPrices[1]) purchaseWeapon(a, 1);
+    else if (a.cash >= weaponPrices[0]) purchaseWeapon(a, 0);
+  }
+  if (a.armor < 100) purchaseArmor(a);
+  if (a.sideGun === 2) purchaseWeapon(a, 3);
 }
 function spawn(a: Actor) {
   if (s.bomb) {
@@ -237,7 +670,11 @@ function spawn(a: Actor) {
   a.tag = 0;
   a.approach = s.bomb && a.team === 1 && a !== p;
   a.hp = 100;
-  a.armor = 50;
+  if (!s.bomb) {
+    a.armor = 50;
+    a.primaryGun = s.primary;
+    a.sideGun = s.side;
+  }
   a.eye = 1.6;
   a.yaw = a.z < 0 ? Math.PI : 0;
   a.y =
@@ -255,33 +692,68 @@ function spawn(a: Actor) {
     a.burst =
       0;
   a.target = a.path = -1;
+  a.aimTarget = -1;
+  a.aimHead = false;
+  a.lastNoiseSerial = noiseSerial;
+  a.heardUntil = 0;
+  a.walkUntil = a.walkDecisionTick = 0;
+  a.strafeUntil = a.strafeCooldown = a.crouchUntil = 0;
   a.goal = Math.floor(Math.random() * patrol.length);
   a.safe = s.bomb ? 0 : 128;
-  a.gun = a === p ? s.primary : a.id % 4;
+  a.gun = s.bomb
+    ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun
+    : a === p ? s.primary : a.id % 4;
   a.ammo.set(cap);
+  a.knifeEquipped = false;
+  a.knifeCooldown = a.knifeSwing = 0;
   if (a === p) {
     s.zoom = s.hit = s.hurt = 0;
     clear();
   }
 }
 function round() {
+  clearEnemySightings();
+  botNoiseEvents.length = 0;
+  noiseSerial = 0;
   s.end = s.winner = s.kills = s.killFx = 0;
   s.ace = false;
+  droppedWeapons.length = 0;
+  if (s.bomb) {
+    s.round++;
+    s.buyTicks = 15 * 128;
+    if (s.round > 1 && (s.round - 1) % 10 === 0) {
+      for (let i = 0; i < s.count; i++) actors[i].team = 3 - actors[i].team;
+      p.team = actors[0].team;
+    }
+    for (let i = 0; i < s.count; i++) actors[i].cash += s.round * 500;
+  } else {
+    s.buyTicks = 0;
+  }
   s.time = 105 * 128;
   s.planted = false;
   s.site = Math.random() < 0.5 ? -15 : 15;
-  s.carrier = s.bomb ? (p.team === 1 ? 0 : 5) : -1;
+  s.carrier = s.bomb
+    ? actors.find((a) => a.team === 1)?.id ?? -1
+    : -1;
   for (let i = 0; i < s.count; i++) spawn(actors[i]);
+  if (s.bomb)
+    for (let i = 1; i < s.count; i++) botBuy(actors[i]);
 }
 export function start(bomb: boolean, team: number) {
   s.bomb = bomb;
   s.count = bomb ? 10 : 8;
   s.t = s.ct = s.tick = 0;
+  s.round = s.buyTicks = s.matchWinner = 0;
   s.log.length = 0;
+  droppedWeapons.length = 0;
   for (let i = 0; i < 10; i++) {
     const a = actors[i];
     a.team = bomb ? (i < 5 ? team : 3 - team) : i + 3;
     a.hp = a.kills = a.deaths = 0;
+    a.cash = bomb ? 500 : 0;
+    a.armor = bomb ? 0 : 50;
+    a.primaryGun = bomb ? -1 : s.primary;
+    a.sideGun = bomb ? 2 : s.side;
   }
   round();
 }
@@ -295,9 +767,87 @@ export function spread(a: Actor) {
     (a.y > floorAt(a.x, a.z) + 0.01 ? 0.09 : 0)
   );
 }
+function playerSpeed() {
+  const k = input.keys,
+    slow = k.has("ShiftLeft") || k.has("ShiftRight"),
+    low = k.has("ControlLeft") || k.has("ControlRight"),
+    speed = low
+      ? movementTuning.crouchSpeed
+      : slow
+        ? movementTuning.walkSpeed
+        : movementTuning.runSpeed;
+  return speed * (s.zoom ? 0.46 : 1) *
+    (1 - 0.48 * Math.min(1, p.tag / 28)) *
+    (p.knifeEquipped ? movementTuning.knifeSpeedMultiplier : 1);
+}
+function damageTarget(
+  a: Actor,
+  b: Actor,
+  amount: number,
+  head: boolean,
+  killText?: string,
+) {
+  if (a.team === b.team || b.safe) return;
+  if (!b.hp) return;
+  const absorb = head ? 0 : Math.min(b.armor, Math.floor(amount * 0.22));
+  b.armor -= absorb;
+  b.hp = Math.max(0, b.hp - (head ? amount * 4 : amount - absorb));
+  b.tag = 48;
+  if (b === p) {
+    s.hurt = 32;
+    sound(p, 12);
+  }
+  if (a === p) {
+    s.hit = 22;
+    s.head = head;
+    if (head) sound(a, 5);
+  }
+  if (b.hp) return;
+  b.dead = 320;
+  b.deaths++;
+  a.kills++;
+  if (s.bomb) {
+    a.cash += 1000;
+    const lostPrimary = b.primaryGun >= 0,
+      lostDeagle = b.sideGun === 3;
+    if (lostPrimary) {
+      dropWeapon(b.primaryGun, b.x, b.y, b.z);
+      b.primaryGun = -1;
+    }
+    if (lostDeagle) dropWeapon(b.sideGun, b.x, b.y, b.z);
+    if (lostDeagle) b.sideGun = 2;
+    if (lostPrimary || lostDeagle) {
+      b.gun = b.sideGun;
+      b.knifeEquipped = false;
+      b.reload = 0;
+    }
+    b.armor = 0;
+  }
+  if (a === p) {
+    s.kills++;
+    s.ace = s.bomb && s.kills === 5;
+    s.killFx = s.ace ? 300 : 130;
+    sound(p, s.ace ? 14 : 13);
+  }
+  if (b === p) s.zoom = 0;
+  if (s.carrier === b.id) {
+    s.carrier = -1;
+    s.bx = b.x;
+    s.bz = b.z;
+  }
+  if (s.log.length === 4) s.log.shift();
+  s.log.push({
+    text: killText ?? logs[((a.id * 10 + b.id) * 4 + a.gun) * 2 + Number(head)],
+    ally: a.team === p.team,
+    expiry: s.tick + 500,
+  });
+}
 function shoot(a: Actor) {
   const g = a.gun,
-    r = a === p ? spread(a) : 0.025 + 0.008 * g;
+    r = a === p
+      ? spread(a)
+      : 0.025 + 0.008 * g +
+        Math.hypot(a.vx, a.vz) * (0.003 + (1 - botProfile().tracking) * 0.008);
   const yaw = a.yaw + (Math.random() - 0.5) * r * 2,
     pitch = a.pitch + (Math.random() - 0.5) * r * 2;
   const dx = Math.sin(yaw) * Math.cos(pitch),
@@ -359,44 +909,54 @@ function shoot(a: Actor) {
     );
   }
   if (target < 0) return;
-  const b = actors[target];
-  if (a.team === b.team || b.safe) return;
-  const absorb = head ? 0 : Math.min(b.armor, Math.floor(damage[g] * 0.22));
-  b.armor -= absorb;
-  b.hp = Math.max(0, b.hp - (head ? damage[g] * 4 : damage[g] - absorb));
-  b.tag = 48;
-  if (b === p) {
-    s.hurt = 32;
-    sound(p, 12);
+  damageTarget(a, actors[target], damage[g], head);
+}
+function knifeAttack(a: Actor) {
+  a.knifeCooldown = knifeStats.cooldownTicks;
+  a.knifeSwing = knifeStats.swingTicks;
+  a.safe = 0;
+  const fx = Math.sin(a.yaw), fz = -Math.cos(a.yaw),
+    originY = a.y + a.eye * 0.68;
+  let target: Actor | undefined,
+    nearest = knifeStats.range;
+  for (let i = 0; i < s.count; i++) {
+    const b = actors[i];
+    if (a === b || b.hp <= 0 || b.team === a.team || b.safe) continue;
+    const dx = b.x - a.x,
+      dz = b.z - a.z,
+      distance = Math.hypot(dx, dz);
+    if (distance > nearest || distance < 1e-8) continue;
+    const forward = (dx * fx + dz * fz) / distance;
+    if (forward < knifeStats.attackCos) continue;
+    const dy = b.y + b.eye * 0.55 - originY,
+      rayLength = Math.hypot(distance, dy);
+    if (Math.abs(dy) > 1.15) continue;
+    const obstruction = trace(
+      a.x,
+      originY,
+      a.z,
+      dx / rayLength,
+      dy / rayLength,
+      dz / rayLength,
+    );
+    if (obstruction < rayLength - 0.35) continue;
+    nearest = distance;
+    target = b;
   }
-  if (a === p) {
-    s.hit = 22;
-    s.head = head;
-    if (head) sound(a, 5);
-  }
-  if (b.hp) return;
-  b.dead = 320;
-  b.deaths++;
-  a.kills++;
-  // Only living opponents can be hit and bomb rounds have no respawns.
-  if (a === p) {
-    s.kills++;
-    s.ace = s.bomb && s.kills === 5;
-    s.killFx = s.ace ? 300 : 130;
-    sound(p, s.ace ? 14 : 13);
-  }
-  if (b === p) s.zoom = 0;
-  if (s.carrier === target) {
-    s.carrier = -1;
-    s.bx = b.x;
-    s.bz = b.z;
-  }
-  if (s.log.length === 4) s.log.shift();
-  s.log.push({
-    text: logs[((a.id * 10 + target) * 4 + g) * 2 + Number(head)],
-    ally: a.team === p.team,
-    expiry: s.tick + 500,
-  });
+  if (!target) return;
+  const dx = a.x - target.x,
+    dz = a.z - target.z,
+    distance = Math.hypot(dx, dz),
+    victimForward = (dx * Math.sin(target.yaw) - dz * Math.cos(target.yaw)) / distance,
+    backstab = victimForward <= knifeStats.backstabDot,
+    amount = backstab ? knifeStats.backstabDamage : knifeStats.slashDamage;
+  damageTarget(
+    a,
+    target,
+    amount,
+    false,
+    `${names[a.id]}   KNIFE  ›  ${names[target.id]}`,
+  );
 }
 const logs = Array.from(
   { length: 800 },
@@ -411,16 +971,10 @@ function axis(
   v: number,
   positive: string,
   negative: string,
-  ground: boolean,
 ) {
   const pos = input.keys.has(positive) || input.taps.has(positive),
     neg = input.keys.has(negative) || input.taps.has(negative),
     dir = +pos - +neg;
-  if (ground) {
-    if (pos && neg) return { v: 0, dir: 0 };
-    if (dir * v < -1e-8) return { v: 0, dir: 0 };
-    if (!dir) return { v: Math.abs(v) < 0.05 ? 0 : v * 0.76, dir };
-  }
   return { v, dir };
 }
 function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
@@ -428,17 +982,29 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
     slow = k.has("ShiftLeft") || k.has("ShiftRight"),
     low = k.has("ControlLeft") || k.has("ControlRight"),
     c = Math.cos(yaw), d = Math.sin(yaw),
-    side = axis(p.vx * c + p.vz * d, "KeyD", "KeyA", ground),
-    front = axis(p.vx * d - p.vz * c, "KeyW", "KeyS", ground);
+    side = axis(p.vx * c + p.vz * d, "KeyD", "KeyA"),
+    front = axis(p.vx * d - p.vz * c, "KeyW", "KeyS");
   if (commit) input.taps.clear();
-  const speed = (low ? 1.85 : slow ? 2.55 : 5.8) * (s.zoom ? 0.46 : 1),
-    scale = speed * (1 - 0.48 * Math.min(1, p.tag / 28)) /
-      (Math.hypot(side.dir, front.dir) || 1);
+  const speed = playerSpeed(),
+    scale = speed / (Math.hypot(side.dir, front.dir) || 1);
   function accelerate({ v, dir }: typeof side) {
-    if (ground && !dir) return v;
-    // Faster rise only. Keep slowdown, release friction and air control intact.
-    const gain = !ground ? 0.06 : Math.abs(v) < scale ? 0.82 : 0.65;
-    return v + (dir * scale - v) * gain;
+    const target = dir * scale;
+    if (!ground)
+      return v + (target - v) * movementTuning.airControlGain;
+    if (!dir)
+      return v * Math.exp(-movementTuning.releaseDecelerationRate * dt);
+    if (v * dir < 0) {
+      const brakeTime = Math.abs(v) / movementTuning.counterBrakeAcceleration;
+      if (brakeTime >= dt)
+        return v - Math.sign(v) * movementTuning.counterBrakeAcceleration * dt;
+      const accelerateTime = dt - brakeTime;
+      return target * (1 - Math.exp(
+        -movementTuning.counterAccelerationRate * accelerateTime,
+      ));
+    }
+    return target + (v - target) * Math.exp(
+      -movementTuning.groundAccelerationRate * dt,
+    );
   }
   // Acceleration on the held axis can outpace friction on the released one.
   const x = accelerate(side), z = accelerate(front),
@@ -528,7 +1094,8 @@ function player(locked: boolean, now?: number) {
     return;
   }
   if (input.slot) equip(input.slot);
-  if (input.zoom && p.gun === 1) s.zoom = (s.zoom + 1) % 3;
+  if (!p.knifeEquipped && input.zoom && p.gun === 1)
+    s.zoom = (s.zoom + 1) % 3;
   const low = k.has("ControlLeft") || k.has("ControlRight");
   p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
   latency?.read(s.tick);
@@ -544,54 +1111,204 @@ function player(locked: boolean, now?: number) {
   latency?.motion(s.tick, p.yaw, p.vx - oldX, p.vz - oldZ);
   // Landing consumes the buffered press in this tick, without integrating twice.
   if (jumpUntil >= s.tick) takeOff();
-  if (input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
+  if (!p.knifeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
     p.reload = 230;
     sound(p, 6);
   }
-  if (
+  if (p.knifeEquipped) {
+    if (input.shot && !p.knifeCooldown) knifeAttack(p);
+  } else if (
     (input.shot || (input.held && p.gun === 0)) &&
     !p.cool &&
     !p.reload &&
     p.ammo[p.gun]
   )
     shoot(p);
+  if (input.pickup) tryPickup(p);
+  if (input.drop) dropCurrentWeapon(p);
 }
-function bot(a: Actor) {
+export function updateBot(a: Actor) {
+  const profile = botProfile(),
+    now = s.tick;
   let nearest = Infinity,
     enemy = -1;
-  if ((s.tick + a.id) % 6 === 0) {
+  if ((now + a.id) % profile.scanTicks === 0) {
     for (let j = 0; j < s.count; j++) {
       const b = actors[j];
       if (b.team === a.team || b.hp <= 0 || b.safe) continue;
       const x = b.x - a.x,
         z = b.z - a.z,
-        y = b.eye + b.y - 0.24 - a.eye - a.y,
         d = x * x + z * z;
-      if (d < nearest && trace(a.x, a.y + a.eye, a.z, x, y, z) >= 1) {
+      if (d < nearest && canSee(a, b)) {
         enemy = j;
         nearest = d;
       }
     }
     if (enemy !== a.target) {
       a.target = enemy;
-      a.reaction = 40 + Math.floor(Math.random() * 50);
+      a.aimTarget = enemy;
+        a.aimHead = enemy >= 0 && Math.random() < profile.headChance;
+      a.reaction = Math.round(
+        profile.reactionSeconds * 128 * (0.82 + Math.random() * 0.36),
+      );
+      if (enemy >= 0) {
+        const target = actors[enemy],
+          x = target.x - a.x,
+          z = target.z - a.z;
+        a.aimYaw = Math.atan2(x, -z) +
+          (Math.random() * 2 - 1) * profile.initialError;
+        const aimAtHead = a.aimHead,
+          targetHeight = target.y + target.eye - (aimAtHead ? 0.08 : 0.32);
+        a.aimPitch = Math.atan2(
+          targetHeight - a.y - a.eye,
+          Math.hypot(x, z),
+        ) + (Math.random() * 2 - 1) * profile.initialError * 0.42;
+      }
     }
   }
-  const b = actors[a.target];
-  if (b && b.hp > 0) {
-    const x = b.x - a.x,
-      z = b.z - a.z;
-    a.yaw = Math.atan2(x, -z);
-    a.pitch = Math.atan2(
-      b.eye + b.y - 0.32 - a.eye - a.y,
-      Math.sqrt(x * x + z * z),
+  const b = actors[a.target],
+    personallyVisible = !!b && b.hp > 0 && canSee(a, b);
+  if (a.lastNoiseSerial < noiseSerial) {
+    for (const noise of botNoiseEvents) {
+      if (
+        noise.serial <= a.lastNoiseSerial ||
+        noise.actor === a.id ||
+        noise.team === a.team
+      )
+        continue;
+      const dx = noise.x - a.x,
+        dz = noise.z - a.z,
+        distance = Math.hypot(dx, dz),
+        radius = (noise.id < 4 ? 55 : noise.id === 4 || noise.id === 15 ? 20 : 28) *
+          profile.hearing;
+      if (distance > radius) continue;
+      a.heardTarget = noise.actor;
+      a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
+      a.heardX = noise.x + (Math.random() * 2 - 1) * a.heardError;
+      a.heardZ = noise.z + (Math.random() * 2 - 1) * a.heardError;
+      a.heardUntil = now + Math.round((1.2 + profile.awareness * 2.4) * 128);
+    }
+    a.lastNoiseSerial = noiseSerial;
+  }
+  let shared: EnemySighting | undefined;
+  const teamSightings = enemySightings[a.team];
+  if (!personallyVisible && teamSightings) {
+    let best = Infinity;
+    for (let j = 0; j < s.count; j++) {
+      if (actors[j].team === a.team) continue;
+      const sighting = teamSightings[j];
+      if (!sighting.visible && now * dt - sighting.lostAt > 2.5) continue;
+      const distance = (sighting.x - a.x) ** 2 + (sighting.z - a.z) ** 2;
+      if (distance < best) {
+        best = distance;
+        shared = sighting;
+      }
+    }
+  }
+  const investigateX = personallyVisible ? b!.x : shared?.x ??
+    (now < a.heardUntil ? a.heardX : undefined),
+    investigateZ = personallyVisible ? b!.z : shared?.z ??
+      (now < a.heardUntil ? a.heardZ : undefined),
+    bombObjective = s.bomb && !s.planted,
+    bombAttacker = bombObjective && a.team === 1,
+    investigating = investigateX !== undefined && investigateZ !== undefined &&
+      !(bombObjective && !personallyVisible && !shared);
+  if (investigating) {
+    const dx = investigateX! - a.x,
+      dz = investigateZ! - a.z,
+      distance = Math.hypot(dx, dz),
+      lead = personallyVisible ? (0.025 + profile.prediction * 0.17) : 0,
+      aimX = personallyVisible ? b!.x + b!.vx * lead : investigateX!,
+      aimZ = personallyVisible ? b!.z + b!.vz * lead : investigateZ!,
+      aimDx = aimX - a.x,
+      aimDz = aimZ - a.z,
+      targetHeight = personallyVisible && b
+        ? b.y + b.eye - (a.aimHead ? 0.08 : 0.32)
+        : a.y + 1.28,
+      movingError = personallyVisible && b
+        ? Math.hypot(b.vx, b.vz) * (1 - profile.tracking) * 0.014
+        : a.heardError * 0.008,
+      crouchError = personallyVisible && b && b.eye < 1.3
+        ? (1 - profile.awareness) * 0.075
+        : 0,
+      desiredYaw = Math.atan2(aimDx, -aimDz),
+      desiredPitch = Math.atan2(
+        targetHeight - a.y - a.eye,
+        Math.hypot(aimDx, aimDz),
+      ) + movingError * (Math.random() * 2 - 1) + crouchError;
+    a.aimYaw = approachAngle(
+      a.aimYaw,
+      desiredYaw,
+      profile.aimRate * dt,
     );
-    if (--a.reaction <= 0 && !a.cool && !a.reload && a.ammo[a.gun]) shoot(a);
-    if (!s.planted || a.team === 1) {
-      move(a, 0, 0, 0);
-      return;
+    a.aimPitch += clamp(
+      desiredPitch - a.aimPitch,
+      -profile.aimRate * dt * 0.72,
+      profile.aimRate * dt * 0.72,
+    );
+    a.yaw = a.aimYaw;
+    a.pitch = a.aimPitch;
+    if (a.reaction > 0) a.reaction--;
+    const yawError = Math.abs(angleDelta(a.yaw, desiredYaw)),
+      pitchError = Math.abs(a.pitch - desiredPitch),
+      aimReady = yawError <= profile.aimTolerance + movingError &&
+        pitchError <= profile.aimTolerance + crouchError,
+      canFire = personallyVisible && aimReady && !a.reaction && !a.cool &&
+        !a.reload && a.ammo[a.gun];
+    const threat = personallyVisible && targetFacing(a, b!),
+      recentShot = botNoiseEvents.some((noise) =>
+        noise.team !== a.team && noise.id < 4 && now - noise.tick <= 20 &&
+        Math.hypot(noise.x - a.x, noise.z - a.z) < 24 * profile.hearing,
+      ),
+      threatened = threat || recentShot;
+    if (canFire) shoot(a);
+    const nearEnemy = personallyVisible
+      ? distance < 13
+      : shared !== undefined && distance < 15 || now < a.heardUntil && distance < 12;
+    if (nearEnemy && profile.walk > 0 && now >= a.walkDecisionTick) {
+      a.walkDecisionTick = now + 20;
+      if (Math.random() < profile.walk * (threatened ? 0.68 : 0.42))
+        a.walkUntil = now + 32 + Math.round(profile.walk * 40);
+      else a.walkUntil = now;
     }
+    const walking = now < a.walkUntil,
+      wantsStrafe = profile.step > 0 && threatened && !a.reload &&
+        now >= a.strafeCooldown && Math.random() < profile.step * 0.055,
+      wantsCrouch = profile.crouch > 0 && threatened &&
+        now >= a.crouchUntil && Math.random() < profile.crouch * 0.025;
+    if (wantsStrafe) {
+      a.strafeUntil = now + 18 + Math.round(profile.step * 18);
+      a.strafeCooldown = now + 70 + Math.round((1 - profile.step) * 100);
+    }
+    if (wantsCrouch) a.crouchUntil = now + 30 + Math.round(profile.crouch * 45);
+    const crouching = now < a.crouchUntil,
+      previousEye = a.eye;
+    a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
+    const moving = now < a.strafeUntil;
+    if (moving) {
+      const sign = a.id % 2 ? 1 : -1,
+        speed = crouching
+          ? movementTuning.crouchSpeed
+          : walking
+            ? movementTuning.walkSpeed
+            : 3.5;
+      move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, speed);
+    } else if (s.planted && a.team !== 1) {
+      move(a, 0, 0, 0);
+    } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil)) {
+      move(a, dx, dz, walking ? 2.55 : 3.5);
+    } else {
+      move(a, 0, 0, 0);
+    }
+    if (Math.abs(previousEye - a.eye) < 1e-5 && !crouching && profile.crouch === 0)
+      a.eye = 1.6;
+    return;
   }
+  if (a.aimTarget !== -1) {
+    a.aimTarget = -1;
+    a.target = -1;
+  }
+  if (s.bomb && updateBotPickup(a)) return;
   let [x, z] = patrol[a.goal];
   if (s.bomb) {
     if (s.planted || (s.carrier < 0 && a.team === 1)) {
@@ -627,13 +1344,42 @@ function bot(a: Actor) {
   x -= a.x;
   z -= a.z;
   if (!b) a.yaw = Math.atan2(x, -z);
-  move(a, x, z, x * x + z * z < 0.002 ? 0 : 3.5);
+  const heardNearby = now < a.heardUntil &&
+    Math.hypot(a.heardX - a.x, a.heardZ - a.z) < 12,
+    patrolSpeed = !bombAttacker && (heardNearby || shared !== undefined)
+      ? movementTuning.walkSpeed
+      : 3.5;
+  a.eye += (1.6 - a.eye) * 0.22;
+  move(a, x, z, x * x + z * z < 0.002 ? 0 : patrolSpeed);
+}
+function angleDelta(from: number, to: number) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+function approachAngle(from: number, to: number, amount: number) {
+  return from + clamp(angleDelta(from, to), -amount, amount);
+}
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+function targetFacing(observer: Actor, target: Actor) {
+  const dx = observer.x - target.x,
+    dz = observer.z - target.z,
+    distance = Math.hypot(dx, dz) || 1,
+    facing = (dx * Math.sin(target.yaw) - dz * Math.cos(target.yaw)) / distance;
+  return facing > 0.68;
 }
 function win(team: number) {
+  if (!s.bomb || s.winner || s.matchWinner) return;
   s.winner = team;
   s.end = 410;
-  if (team === 1) s.t++;
-  else s.ct++;
+  if (team === 1) {
+    s.t++;
+    if (s.t >= 10) s.matchWinner = 1;
+  } else {
+    s.ct++;
+    if (s.ct >= 10) s.matchWinner = 2;
+  }
+  s.buyTicks = 0;
 }
 function objective(planter: number) {
   let t = 0,
@@ -684,11 +1430,24 @@ function objective(planter: number) {
 }
 export function tick(now?: number) {
   s.tick++;
+  updateDroppedWeapons();
   while (s.log.length && s.log[0].expiry <= s.tick) s.log.shift();
   if (s.killFx) s.killFx--;
   if (s.end) {
-    if (--s.end === 0) round();
+    if (--s.end === 0 && !s.matchWinner) round();
+    updateEnemySightings();
     return;
+  }
+  if (s.matchWinner) {
+    updateEnemySightings();
+    return;
+  }
+  if (s.bomb && s.buyTicks > 0) {
+    s.buyTicks--;
+    if (s.buyTicks > 0) {
+      updateEnemySightings();
+      return;
+    }
   }
   if (s.hit) s.hit--;
   if (s.hurt) s.hurt--;
@@ -702,6 +1461,8 @@ export function tick(now?: number) {
     }
     if (a.tag) a.tag--;
     if (a.cool) a.cool--;
+    if (a.knifeCooldown) a.knifeCooldown--;
+    if (a.knifeSwing) a.knifeSwing--;
     if (a.safe) a.safe--;
     if (a.flash) a.flash--;
     a.bloom = Math.max(0, a.bloom - (a.gun === 3 ? 0.00085 : 0.0012));
@@ -719,8 +1480,9 @@ export function tick(now?: number) {
     if (i === 0) {
       player(locked, now);
       input.slot = 0;
-      input.shot = input.jump = input.zoom = input.reload = false;
-    } else if (!locked) bot(a);
+      input.shot = input.jump = input.zoom = input.reload = input.pickup = input.drop = false;
+    } else if (!locked) updateBot(a);
   }
   if (s.bomb) objective(planter);
+  updateEnemySightings();
 }

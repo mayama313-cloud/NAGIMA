@@ -1,7 +1,15 @@
 ﻿import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { walls, platforms, floorAt } from "./world.ts";
-import { cameraPosition, actors, p, state as s, input } from "./game.ts";
+import {
+  cameraPosition,
+  actors,
+  p,
+  state as s,
+  input,
+  knifeStats,
+  droppedWeapons,
+} from "./game.ts";
 
 const renderer = new T.WebGLRenderer({
   antialias: true,
@@ -305,6 +313,47 @@ const weapons = [0, 1, 2, 3].map((g) => {
   hands.add(root);
   return { root, flash };
 });
+const knife = new T.Group();
+box(knife, 0, 0.012, -0.22, 0.052, 0.025, 0.42, 0xd9e1d4);
+box(knife, 0, 0, 0.015, 0.16, 0.045, 0.045, gold);
+box(knife, 0, 0, 0.13, 0.07, 0.055, 0.22, steel);
+hands.add(knife);
+const droppedModels = new Map<number, T.Group>();
+function droppedModel(gun: number) {
+  const root = new T.Group(),
+    long = gun < 2,
+    length = long ? 0.76 : 0.38,
+    body = gun === 3 ? 0xabada4 : gun === 1 ? 0x344c58 : 0x25323c;
+  box(root, 0, 0.04, 0, 0.11, 0.085, length, body);
+  box(root, 0, 0.09, -length * 0.08, 0.045, 0.045, length * 0.78, steel);
+  box(root, 0, -0.045, length * 0.12, 0.09, 0.15, 0.13, 0x493e36);
+  box(root, 0, -0.012, length * 0.32, 0.12, 0.13, 0.19, steel);
+  if (long) {
+    box(root, 0, -0.05, -length * 0.24, 0.13, 0.12, 0.19, gun === 0 ? 0x9a4725 : blue);
+    if (gun === 1) box(root, 0, 0.14, 0, 0.07, 0.07, 0.3, gold);
+  }
+  return root;
+}
+function syncDroppedWeapons(title: boolean) {
+  const active = new Set<number>();
+  if (!title)
+    for (const drop of droppedWeapons) {
+      let root = droppedModels.get(drop.id);
+      if (!root) {
+        root = droppedModel(drop.gun);
+        droppedModels.set(drop.id, root);
+        world.add(root);
+      }
+      active.add(drop.id);
+      root.position.set(drop.x, drop.y + 0.12, drop.z);
+      root.rotation.y = (drop.id % 7) * 0.43;
+    }
+  for (const [id, root] of droppedModels)
+    if (!active.has(id)) {
+      world.remove(root);
+      droppedModels.delete(id);
+    }
+}
 export function resize() {
   renderer.setSize(innerWidth, innerHeight);
   cam.aspect = innerWidth / innerHeight;
@@ -312,6 +361,7 @@ export function resize() {
 }
 resize();
 export function draw(title: boolean, seconds: number) {
+  syncDroppedWeapons(title);
   const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
   if (cam.fov !== fov) {
     cam.fov = fov;
@@ -352,7 +402,8 @@ export function draw(title: boolean, seconds: number) {
   }
   for (let i = 0; i < 4; i++) {
     const v = weapons[i];
-    v.root.visible = !title && p.hp > 0 && p.gun === i && !s.zoom;
+    v.root.visible =
+      !title && p.hp > 0 && !p.knifeEquipped && p.gun === i && !s.zoom;
     if (!v.root.visible) continue;
     const r = Math.sin((p.reload * Math.PI) / 230);
     v.root.position.set(
@@ -362,6 +413,14 @@ export function draw(title: boolean, seconds: number) {
     );
     v.root.rotation.set(0.06 + p.flash * 0.011, 0.18, r * 0.85);
     v.flash.visible = p.flash > 3;
+  }
+  knife.visible = !title && p.hp > 0 && p.knifeEquipped;
+  if (knife.visible) {
+    const swing = p.knifeSwing
+      ? 1 - p.knifeSwing / knifeStats.swingTicks
+      : 0;
+    knife.position.set(0.25 - swing * 0.28, -0.19, -0.43);
+    knife.rotation.set(0.08, -0.12 + swing * 0.2, 0.08 + Math.sin(swing * Math.PI) * 1.15);
   }
   renderer.render(world, cam);
 }

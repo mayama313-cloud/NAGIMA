@@ -36,6 +36,7 @@ class E {
   constructor() {
     this.children = [];
     this.style = {};
+    this.attributes = {};
     this.classList = { toggle() {} };
     this.nextElementSibling = {};
     this.selectedIndex = 0;
@@ -60,6 +61,12 @@ class E {
   }
   get valueAsNumber() {
     return +this.value;
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+  }
+  getAttribute(name) {
+    return this.attributes[name] ?? null;
   }
 }
 function parse(html) {
@@ -175,7 +182,8 @@ Object.assign(globalThis, {
 });
 await import("../src/main.ts");
 await new Promise((r) => setImmediate(r));
-const { p, input, state: s, tick } = await import("../src/game.ts");
+const game = await import("../src/game.ts"),
+  { p, input, state: s, tick } = game;
 const { cross, initSettings, action } = await import("../src/settings.ts");
 const e = elements;
 assert.equal(
@@ -227,7 +235,23 @@ assert.ok(p.vz < 0);
 ev("keydown", { code: "KeyS" });
 ev("keyup", { code: "KeyS" });
 tick();
-assert.equal(p.vz, 0);
+assert.ok(p.vz < 0 && p.vz > -0.3);
+assert.equal(action("Digit3"), "Digit3");
+const knifeAmmo = p.ammo[p.gun];
+ev("keydown", { code: "Digit3" });
+tick();
+assert.equal(p.knifeEquipped, true);
+ev("keyup", { code: "Digit3" });
+ev("mousedown", { button: 0 });
+tick();
+assert.ok(p.knifeSwing > 0);
+assert.equal(p.ammo[p.gun], knifeAmmo);
+ev("mouseup", { button: 0 });
+ev("keydown", { code: "Digit1" });
+tick();
+assert.equal(p.knifeEquipped, false);
+assert.equal(p.gun, s.primary);
+ev("keyup", { code: "Digit1" });
 ev("wheel", { deltaY: 1, timeStamp: 1 });
 tick();
 assert.equal(p.gun, 2);
@@ -264,6 +288,40 @@ s.log.push(
 );
 raf(100);
 assert.deepEqual(feed, [["ally", 39, "#65b8ff"], ["enemy", 68, "#ff7777"]]);
+const { enemySightings } = await import("../src/game.ts");
+calls.length = 0;
+s.tick = 128;
+enemySightings[p.team][1].visible = true;
+enemySightings[p.team][1].x = 2;
+enemySightings[p.team][1].z = 3;
+enemySightings[p.team][2].visible = false;
+enemySightings[p.team][2].x = -1;
+enemySightings[p.team][2].z = 4;
+enemySightings[p.team][2].lostAt = 0;
+raf(200);
+assert.ok(
+  calls.some(
+    (call) => call[0] === "fillRect" && call[1] === 95 && call[2] === 125 &&
+      call[3] === 4 && call[4] === 4,
+  ),
+);
+assert.ok(
+  calls.some(
+    (call) => call[0] === "arc" && call[1] === 88 && call[2] === 130 &&
+      call[3] === 2.5,
+  ),
+);
+assert.equal(e["bot-level-3"].getAttribute("aria-pressed"), "true");
+for (let level = 1; level <= 5; level++) {
+  e["bot-level-" + level].onclick();
+  assert.equal(game.botDifficulty, level);
+  assert.equal(
+    e["bot-level-label"].textContent,
+    "LEVEL " + level + "　" + ["初心者", "初級者", "中級者", "上級者", "最上級者"][level - 1],
+  );
+  assert.equal(saved, String(level));
+}
+e["bot-level-3"].onclick();
 console.log(
   "PASS simulated DOM, controls, persistence, canvas, 15 audio requests, spatial audio graph",
 );

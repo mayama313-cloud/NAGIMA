@@ -10,12 +10,15 @@ const labels: Record<string, string> = {
   ControlLeft: "しゃがみ",
   ShiftLeft: "歩き",
   KeyR: "リロード",
+  KeyF: "武器を拾う",
+  KeyG: "武器をドロップ",
   Mouse0: "射撃",
   Mouse2: "AWP ズーム",
   WheelUp: "前の武器",
   WheelDown: "次の武器",
   Digit1: "メイン武器",
   Digit2: "サブ武器",
+  Digit3: "ナイフ",
   KeyE: "設置 / 解除",
   KeyB: "装備",
   KeyP: "設定",
@@ -184,8 +187,11 @@ function render() {
       "ShiftLeft",
       "ControlLeft",
       "KeyR",
+      "KeyF",
+      "KeyG",
       "KeyE",
       "KeyB",
+      "Digit3",
     ]
       .map((k) => display(bindings[0][k]) + " " + labels[k])
       .join("　") + "　Esc 設定";
