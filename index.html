@@ -89,18 +89,33 @@
             step=".01"
           /><output>0.45</output></label
         >
+        <h3>クロスヘア</h3>
+        <div id="reticle"></div>
+        <h3>操作設定</h3>
+        <p>
+          ボタンを選び、キー・クリック・ホイールを入力。重複時は交換します。復帰装備は死亡中のみ有効です。
+        </p>
+        <div id="capture" hidden>
+          キー・クリック・ホイールを入力　／　Esc で取消
+        </div>
+        <div id="keys"></div>
+        <button id="resetKeys">キーを初期化</button>
         <h3>音源管理</h3>
         <div class="row">
           <button id="auto">自動</button><button id="free">フリー音源</button
           ><button id="synth">合成</button>
         </div>
         <div id="status"></div>
-        <select id="track"></select>
-        <div class="row">
-          <button id="generate">生成 / キャッシュ使用</button
-          ><button id="redo">再生成</button>
+        <div id="generation">
+          <select id="track"></select>
+          <div class="row">
+            <button id="generate">生成 / キャッシュ使用</button
+            ><button id="redo">再生成</button>
+          </div>
+          <p>生成・再生成は API クレジットを消費します。</p>
         </div>
-        <p>生成・再生成は API クレジットを消費します。</p>
+        <p id="storage"></p>
+        <button id="reset">すべての設定を初期化</button>
         <div id="creditSlot"></div>
         <button id="back" class="yellow">戻る</button>
       </section>
@@ -111,10 +126,7 @@
             <div id="credits"></div>
           </details>
         </div>
-        <div>
-          WASD 移動　 SPACE ジャンプ　 SHIFT 歩く　 CTRL しゃがむ　 R 装填　 E
-          設置 / 解除　 B 装備　 ESC 設定
-        </div>
+        <div id="guide"></div>
       </footer>
     </main>
     <script type="module" src="/src/main.ts"></script>

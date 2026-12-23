@@ -1,6 +1,6 @@
 ﻿import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { walls } from "./world.ts";
+import { walls, platforms, floorAt } from "./world.ts";
 import { actors, p, state as s, input } from "./game.ts";
 
 const renderer = new T.WebGLRenderer({
@@ -163,6 +163,23 @@ for (const side of [-1, 1]) {
   const x = side * 15,
     col = side < 0 ? red : blue,
     label = side < 0 ? "A" : "B";
+  box(world, side * 15, 1.2, -17, 6, 2.4, 4, steel);
+  for (const b of platforms)
+    box(world, side * b.x, b.h / 2, -17, b.w, b.h, 4, steel);
+  const ramp = new T.BoxGeometry(6, 2.4, 4);
+  const pos = ramp.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setY(i, pos.getY(i) > 0 ? (3 + side * pos.getX(i)) * 0.4 : 0);
+  }
+  ramp.computeVertexNormals();
+  const slope = new T.Mesh(
+    ramp,
+    new T.MeshStandardMaterial({ color: steel, flatShading: true }),
+  );
+  slope.position.set(side * 9, 0, -17);
+  world.add(slope);
+  sign(label + " / HEAVEN", side * 15, 1.2, -14.95, 4, "#ffcd64");
+  sign(label + " / LONG", side * 17, 2, 13.06, 1.9, "#fff2cf");
   for (const j of [-3, 3]) {
     box(world, x + j, 0.012, -9, 0.14, 0.02, 6, col);
     box(world, x, 0.012, -9 + j, 6, 0.02, 0.14, col);
@@ -173,7 +190,7 @@ for (const side of [-1, 1]) {
       label,
       side * 7,
       2.3,
-      j === 1 ? -9.88 : -16.12,
+      j === 1 ? -9.88 : -14.12,
       5,
       side < 0 ? "#b52e15" : "#065a69",
       j === 1 ? 0 : Math.PI,
@@ -184,7 +201,7 @@ for (const side of [-1, 1]) {
   for (let i = -20; i < 22; i += 2)
     box(world, side * 3.5, 0.008, i, 0.11, 0.01, 1.28, gold);
 }
-sign("MID", 0, 0.6, 1.03, 1.7, "white");
+sign("MID", -1, 1.9, 1.58, 2.5, "white");
 for (let i = 0; i < 42; i++) {
   const x = ((i * 13) % 61) - 30,
     h = 5 + ((i * 31) % 16);
@@ -207,10 +224,10 @@ for (const x of [-21, 12, 32]) {
   box(world, x, 17.1, z, 25, 0.11, 0.18, red);
 }
 for (const x of [-11, 20]) {
-  box(world, x, 6, -19, 0.16, 12, 0.16, steel);
-  box(world, x, 12, -19, 2, 0.45, 0.5, steel);
+  box(world, x, 6, -22.1, 0.16, 12, 0.16, steel);
+  box(world, x, 12, -22.1, 2, 0.45, 0.5, steel);
   for (let j = -0.8; j < 1; j += 0.4)
-    box(world, x + j, 12, -18.73, 0.28, 0.28, 0.06, white);
+    box(world, x + j, 12, -21.83, 0.28, 0.28, 0.06, white);
 }
 const harbor = new T.Mesh(
   mergeGeometries(parts),
@@ -310,7 +327,7 @@ export function draw(title: boolean) {
   }
   sky.position.copy(cam.position);
   bomb.visible = !title && s.bomb && s.carrier < 0;
-  bomb.position.set(s.bx, 0, s.bz);
+  bomb.position.set(s.bx, floorAt(s.bx, s.bz), s.bz);
   for (let i = 1; i < 10; i++) {
     const a = actors[i],
       b = bots[i];

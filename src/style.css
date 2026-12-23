@@ -294,3 +294,71 @@ output {
     display: none;
   }
 }
+
+#settings {
+  z-index: 4;
+  width: min(560px, 90vw);
+  scrollbar-color: #977b50 #10232a;
+}
+#settings h3 {
+  color: #ffca66;
+  border-top: 1px solid #ffffff30;
+  padding-top: 16px;
+}
+#preview {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 130px;
+  background: linear-gradient(90deg, #405e65 50%, #736753 50%);
+  object-fit: contain;
+}
+#keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 14px;
+  margin-bottom: 14px;
+}
+#keys div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+#settings button {
+  padding: 9px;
+  font-size: 12px;
+}
+#keys button {
+  min-width: 94px;
+}
+#settings label select {
+  width: 140px;
+  margin: 0;
+}
+#settings input[type="range"] {
+  width: 50%;
+}
+#settings p {
+  line-height: 1.65;
+  color: #bbced3;
+}
+#back {
+  margin-top: 14px;
+}
+@media (max-width: 580px) {
+  #keys {
+    grid-template-columns: 1fr;
+  }
+}
+
+#capture {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  background: #08151bea;
+  color: #ffca66;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+}

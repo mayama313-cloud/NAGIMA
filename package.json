@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "audio": "node --env-file-if-exists=.env generate.mjs",
     "dev": "vite --configLoader native",
     "build": "node node_modules/typescript/bin/tsc --noEmit && vite build --configLoader native",
     "preview": "vite preview --configLoader native",
-    "test": "node --test --test-isolation=none tests/*.test.mjs"
+    "test": "node --test --test-isolation=none tests/*.test.mjs && node tests/client.mjs"
   },
   "dependencies": {
     "three": "0.180.0",

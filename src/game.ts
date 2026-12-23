@@ -1,4 +1,4 @@
-import { blocked, next, px, pz, ray, trace } from "./world.ts";
+import { floorAt, blocked, next, px, pz, ray, trace } from "./world.ts";
 export const dt = 1 / 128,
   guns = ["AK", "AWP", "Pistol", "Deagle"],
   cap = [30, 5, 20, 7],
@@ -17,8 +17,22 @@ export const names = [
   "Rin",
   "Toma",
 ];
-const spawnX = [-16, 16, -16, 16, 0, 0, -12, 12, -20, 20, 0, 0],
-  spawnZ = [-18, -18, 18, 18, -19, 19, 0, 0, 9, 9, -5, 5];
+const patrol = [
+  [-15, -9],
+  [15, -9],
+  [-20, 9],
+  [20, 9],
+  [0, 6],
+  [0, -10],
+  [-15, -17],
+  [15, -17],
+  [-13, 16],
+  [13, 16],
+];
+const spawns: { x: number; z: number }[] = [];
+for (let x = -20.5; x <= 21; x += 2)
+  for (let z = -20.5; z <= 21; z += 2)
+    if (!blocked(x, z, 0, 0.48) && !floorAt(x, z)) spawns.push({ x, z });
 const pattern = [0, 1, -1, 2, 3, 4, 4, -2, -5, -6, -5, -3, 1, 4, 6];
 class Actor {
   id: number;
@@ -51,6 +65,8 @@ class Actor {
   use = 0;
   flash = 0;
   safe = 0;
+  tag = 0;
+  approach = false;
   constructor(i: number) {
     this.id = i;
   }
@@ -98,6 +114,9 @@ export const state = {
   end: 0,
   winner: 0,
   tick: 0,
+  kills: 0,
+  killFx: 0,
+  ace: false,
   hit: 0,
   hurt: 0,
   head: false,
@@ -109,16 +128,25 @@ export const state = {
     _y: number,
     _z: number,
     _self: boolean,
+    _ally = false,
   ) => {},
 };
 const s = state;
 function sound(a: Actor, id: number) {
-  s.sound(id, a.x, a.y + a.eye, a.z, a === p);
+  s.sound(
+    id,
+    a.x,
+    a.y + (id === 4 || id === 15 ? 0.08 : a.eye),
+    a.z,
+    a === p,
+    a.team === p.team,
+  );
 }
 export function equip(slot: number) {
   const g = slot === 1 ? s.primary : s.side;
   if (g !== p.gun) {
     p.gun = g;
+    sound(p, 9);
     p.cool = Math.max(32, p.cool);
     p.reload = p.bloom = p.burst = s.zoom = 0;
   }
@@ -129,26 +157,58 @@ function spawn(a: Actor) {
     a.z = a.team === 1 ? 20 : -20;
   } else {
     let best = -1;
-    for (let i = 0; i < spawnX.length; i++) {
-      let score = 90 + Math.random() * 5;
+    for (const { x, z } of spawns) {
+      let min = 60;
       for (let j = 0; j < s.count; j++) {
         const b = actors[j];
-        if (a === b || b.hp <= 0) continue;
-        const dx = b.x - spawnX[i],
-          dz = b.z - spawnZ[i];
-        score = Math.min(
-          score,
-          Math.sqrt(dx * dx + dz * dz) +
-            (trace(spawnX[i], 1.5, spawnZ[i], dx, 0, dz) < 1 ? 16 : 0),
-        );
+        if (a === b || !b.hp) continue;
+        const dx = x - b.x,
+          dz = z - b.z,
+          d = Math.hypot(dx, dz),
+          eye = b.y + b.eye;
+        // Reject exposed shoulders as well as the centre, regardless of facing.
+        if (
+          d < 9 ||
+          trace(b.x, eye, b.z, dx, 1.6 - eye, dz) >= 1 ||
+          trace(b.x, eye, b.z, dx, 1.8 - eye, dz) >= 1 ||
+          trace(
+            b.x,
+            eye,
+            b.z,
+            dx + (0.32 * dz) / d,
+            1.5 - eye,
+            dz - (0.32 * dx) / d,
+          ) >= 1 ||
+          trace(
+            b.x,
+            eye,
+            b.z,
+            dx - (0.32 * dz) / d,
+            1.5 - eye,
+            dz + (0.32 * dx) / d,
+          ) >= 1
+        ) {
+          min = 0;
+          break;
+        }
+        min = Math.min(min, d);
       }
+      if (!min) continue;
+      const score = min + Math.random() * 4;
       if (score > best) {
-        a.x = spawnX[i];
-        a.z = spawnZ[i];
+        a.x = x;
+        a.z = z;
         best = score;
       }
     }
+    if (best < 0) {
+      a.hp = 0;
+      a.dead = 32;
+      return;
+    }
   }
+  a.tag = 0;
+  a.approach = s.bomb && a.team === 1 && a !== p;
   a.hp = 100;
   a.armor = 50;
   a.eye = 1.6;
@@ -168,7 +228,7 @@ function spawn(a: Actor) {
     a.burst =
       0;
   a.target = a.path = -1;
-  a.goal = Math.floor(Math.random() * 8);
+  a.goal = Math.floor(Math.random() * patrol.length);
   a.safe = s.bomb ? 0 : 128;
   a.gun = a === p ? s.primary : a.id % 4;
   a.ammo.set(cap);
@@ -178,7 +238,8 @@ function spawn(a: Actor) {
   }
 }
 function round() {
-  s.end = s.winner = 0;
+  s.end = s.winner = s.kills = s.killFx = 0;
+  s.ace = false;
   s.time = 105 * 128;
   s.planted = false;
   s.site = Math.random() < 0.5 ? -15 : 15;
@@ -204,7 +265,7 @@ export function spread(a: Actor) {
     (a.gun === 1 && (a !== p || !s.zoom) ? 0.14 : 0) +
     v * (a.gun === 2 ? 0.002 : a.gun === 0 ? 0.009 : 0.006) +
     a.bloom +
-    (a.y > 0 ? 0.09 : 0)
+    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.09 : 0)
   );
 }
 function shoot(a: Actor) {
@@ -276,7 +337,11 @@ function shoot(a: Actor) {
   const absorb = head ? 0 : Math.min(b.armor, Math.floor(damage[g] * 0.22));
   b.armor -= absorb;
   b.hp = Math.max(0, b.hp - (head ? damage[g] * 4 : damage[g] - absorb));
-  if (b === p) s.hurt = 32;
+  b.tag = 48;
+  if (b === p) {
+    s.hurt = 32;
+    sound(p, 12);
+  }
   if (a === p) {
     s.hit = 22;
     s.head = head;
@@ -286,6 +351,13 @@ function shoot(a: Actor) {
   b.dead = 320;
   b.deaths++;
   a.kills++;
+  // Only living opponents can be hit and bomb rounds have no respawns.
+  if (a === p) {
+    s.kills++;
+    s.ace = s.bomb && s.kills === 5;
+    s.killFx = s.ace ? 300 : 130;
+    sound(p, s.ace ? 14 : 13);
+  }
   if (b === p) s.zoom = 0;
   if (s.carrier === target) {
     s.carrier = -1;
@@ -308,25 +380,44 @@ const logs = Array.from(
     (i % 2 ? " ◇ " : "  ›  ") +
     names[(i >> 3) % 10],
 );
+function accelerate(v: number, target: number, f: number) {
+  if (v * target < 0 && f === 0.24)
+    return Math.sign(v) * Math.max(0, Math.abs(v) - 1.6);
+  return v + (target - v) * f;
+}
 function move(a: Actor, x: number, z: number, v: number, silent = false) {
-  const scale = v / (Math.sqrt(x * x + z * z) || 1);
-  if (x * a.vx < 0) a.vx = 0;
-  if (z * a.vz < 0) a.vz = 0;
-  const f = a === p ? (a.y > 0 ? 0.06 : 0.24) : 1;
-  a.vx += (x * scale - a.vx) * f;
-  a.vz += (z * scale - a.vz) * f;
+  const ground = floorAt(a.x, a.z),
+    grounded = a.y <= ground + 0.001 && a.vy <= 0;
+  const scale =
+    (v * (1 - 0.48 * Math.min(1, a.tag / 28))) / (Math.hypot(x, z) || 1);
+  // Brake in camera space so turning does not change diagonal stopping time.
+  const c = Math.cos(a.yaw),
+    d = Math.sin(a.yaw),
+    f = a !== p ? 1 : grounded ? 0.24 : 0.06;
+  const lateral = accelerate(a.vx * c + a.vz * d, (x * c + z * d) * scale, f);
+  const forward = accelerate(a.vx * d - a.vz * c, (x * d - z * c) * scale, f);
+  a.vx = lateral * c + forward * d;
+  a.vz = lateral * d - forward * c;
+  if (Math.hypot(a.vx, a.vz) < 1e-8) a.vx = a.vz = 0;
   const nx = a.x + a.vx * dt,
     nz = a.z + a.vz * dt;
-  if (!blocked(nx, a.z, a.y)) a.x = nx;
+  if (!blocked(nx, a.z, a.y) && floorAt(nx, a.z) <= a.y + 0.22) a.x = nx;
   else a.vx = 0;
-  if (!blocked(a.x, nz, a.y)) a.z = nz;
+  if (!blocked(a.x, nz, a.y) && floorAt(a.x, nz) <= a.y + 0.22) a.z = nz;
   else a.vz = 0;
-  if (
-    !silent &&
-    a.y === 0 &&
-    (a.step += Math.sqrt(a.vx * a.vx + a.vz * a.vz) * dt) > 2.15
-  ) {
-    sound(a, 4);
+  const floor = floorAt(a.x, a.z);
+  if (grounded && Math.abs(ground - floor) <= 0.22) a.y = floor;
+  else {
+    a.vy -= 18 * dt;
+    a.y += a.vy * dt;
+    if (a.y <= floor) {
+      if (a.vy < -3) sound(a, 10);
+      a.vy = 0;
+      a.y = floor;
+    }
+  }
+  if (a.y === floor && (a.step += Math.hypot(a.vx, a.vz) * dt) > 2.15) {
+    if (!silent) sound(a, floor > 0 ? 15 : 4);
     a.step = 0;
   }
 }
@@ -345,10 +436,23 @@ function player() {
   const slow = k.has("ShiftLeft") || k.has("ShiftRight"),
     low = k.has("ControlLeft") || k.has("ControlRight");
   p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
-  if (input.jump && p.y === 0) p.vy = 5.8;
-  p.vy -= 18 * dt;
-  p.y = Math.max(0, p.y + p.vy * dt);
-  if (!p.y) p.vy = 0;
+  if (input.jump && p.y === floorAt(p.x, p.z)) {
+    p.vy = 5.8;
+    sound(p, 11);
+  }
+  // Opposing held keys also brake when the first key has not yet been released.
+  if (
+    p.y === floorAt(p.x, p.z) &&
+    ((!x && k.has("KeyD")) || (!z && k.has("KeyW")))
+  ) {
+    const side = p.vx * c + p.vz * d,
+      front = p.vx * d - p.vz * c;
+    const cut = (v: number) => Math.sign(v) * Math.min(1.6, Math.abs(v));
+    const sx = !x && k.has("KeyD") ? cut(side) : 0,
+      sz = !z && k.has("KeyW") ? cut(front) : 0;
+    p.vx -= c * sx + d * sz;
+    p.vz -= d * sx - c * sz;
+  }
   move(
     p,
     x * c + z * d,
@@ -379,9 +483,9 @@ function bot(a: Actor) {
       if (b.team === a.team || b.hp <= 0 || b.safe) continue;
       const x = b.x - a.x,
         z = b.z - a.z,
-        y = b.eye + b.y - 0.24 - a.eye,
+        y = b.eye + b.y - 0.24 - a.eye - a.y,
         d = x * x + z * z;
-      if (d < nearest && trace(a.x, a.eye, a.z, x, y, z) >= 1) {
+      if (d < nearest && trace(a.x, a.y + a.eye, a.z, x, y, z) >= 1) {
         enemy = j;
         nearest = d;
       }
@@ -396,15 +500,17 @@ function bot(a: Actor) {
     const x = b.x - a.x,
       z = b.z - a.z;
     a.yaw = Math.atan2(x, -z);
-    a.pitch = Math.atan2(b.eye + b.y - 0.32 - a.eye, Math.sqrt(x * x + z * z));
+    a.pitch = Math.atan2(
+      b.eye + b.y - 0.32 - a.eye - a.y,
+      Math.sqrt(x * x + z * z),
+    );
     if (--a.reaction <= 0 && !a.cool && !a.reload && a.ammo[a.gun]) shoot(a);
     if (!s.planted || a.team === 1) {
       move(a, 0, 0, 0);
       return;
     }
   }
-  let x = spawnX[a.goal],
-    z = spawnZ[a.goal];
+  let [x, z] = patrol[a.goal];
   if (s.bomb) {
     if (s.planted || (s.carrier < 0 && a.team === 1)) {
       x = s.bx;
@@ -412,12 +518,21 @@ function bot(a: Actor) {
     } else if (a.team === 1) {
       x = s.site + (s.carrier === a.id ? 0 : (a.id % 3) - 1);
       z = -9;
+      if (a.approach) {
+        const lane = a.id % 3;
+        x = Math.sign(s.site) * [20, 14, 6][lane];
+        z = lane === 2 ? -5 : 3;
+        if (Math.hypot(a.x - x, a.z - z) < 0.8) a.approach = false;
+      }
     } else {
       x = a.id % 2 ? 15 : -15;
-      z = -9 + (a.id % 3);
+      z = a.id % 5 < 2 ? -17 : -9 + (a.id % 3);
     }
-  } else if (Math.abs(x - a.x) + Math.abs(z - a.z) < 1)
-    a.goal = Math.floor(Math.random() * 8);
+  } else if (Math.abs(x - a.x) + Math.abs(z - a.z) < 1) {
+    a.goal = Math.floor(Math.random() * patrol.length);
+    a.path = -1;
+    [x, z] = patrol[a.goal];
+  }
   if (
     a.path < 0 ||
     Math.abs(px(a.path) - a.x) + Math.abs(pz(a.path) - a.z) < 0.09
@@ -446,14 +561,28 @@ function objective() {
     if (!a.hp) continue;
     if (a.team === 1) t++;
     else ct++;
-    const close = (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 < 4;
+    const close =
+      (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 < 4 &&
+      Math.abs(a.y - floorAt(s.bx, s.bz)) < 1 &&
+      trace(
+        a.x,
+        a.y + 0.7,
+        a.z,
+        s.bx - a.x,
+        floorAt(s.bx, s.bz) - a.y - 0.5,
+        s.bz - a.z,
+      ) >= 1;
     if (!s.planted && s.carrier < 0 && a.team === 1 && close) s.carrier = i;
     const can = s.planted
       ? a.team === 2 && close
       : s.carrier === i &&
         Math.abs(Math.abs(a.x) - 15) < 3 &&
         Math.abs(a.z + 9) < 3;
-    if (can && a.y === 0 && (i !== 0 || input.keys.has("KeyE"))) {
+    if (
+      can &&
+      a.y === floorAt(a.x, a.z) &&
+      (i !== 0 || input.keys.has("KeyE"))
+    ) {
       if (++a.use >= (s.planted ? 640 : 384)) {
         if (s.planted) {
           win(2);
@@ -475,6 +604,7 @@ function objective() {
 }
 export function tick() {
   s.tick++;
+  if (s.killFx) s.killFx--;
   if (s.end) {
     if (--s.end === 0) round();
     return;
@@ -488,6 +618,7 @@ export function tick() {
       if (!s.bomb && --a.dead === 0) spawn(a);
       continue;
     }
+    if (a.tag) a.tag--;
     if (a.cool) a.cool--;
     if (a.safe) a.safe--;
     if (a.flash) a.flash--;

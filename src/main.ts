@@ -13,8 +13,16 @@ import {
   names,
 } from "./game.ts";
 import { draw, resize } from "./view.ts";
-import { walls } from "./world.ts";
-import { listen, music, selectAudio, titles, unlock, volume } from "./audio.ts";
+import {
+  cross,
+  initSettings,
+  source,
+  action,
+  keyName,
+  cancelCapture,
+} from "./settings.ts";
+import { walls, area } from "./world.ts";
+import { listen, music, selectAudio, titles, unlock } from "./audio.ts";
 const el = (id: string) => document.getElementById(id)!;
 const menu = document.querySelector("main")!,
   home = el("home"),
@@ -40,6 +48,7 @@ function size() {
 size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
+  cancelCapture();
   home.hidden = show;
   settings.hidden = !show;
   el(show ? "creditSlot" : "footSlot").append(credits);
@@ -63,17 +72,8 @@ el("ffa").onclick = () => choose(false, team);
 el("bomb").onclick = () => choose(true, team);
 el("t").onclick = () => choose(true, 1);
 el("ct").onclick = () => choose(true, 2);
-for (const id of ["sens", "mult", "vol"]) {
-  const slider = el(id) as HTMLInputElement;
-  slider.oninput = () => {
-    const n = slider.valueAsNumber;
-    slider.nextElementSibling!.textContent = slider.value;
-    if (id === "vol") volume(n);
-    else if (id === "sens") input.sens = n;
-    else input.mult = n;
-  };
-}
 for (const name of titles) track.add(new Option(name));
+initSettings();
 for (const mode of ["auto", "free", "synth", "generate", "redo"]) {
   const button = el(mode) as HTMLButtonElement;
   button.onclick = async () => {
@@ -86,6 +86,7 @@ for (const mode of ["auto", "free", "synth", "generate", "redo"]) {
       )
     )
       return;
+    source(paid ? "auto" : mode);
     button.disabled = true;
     const label = button.textContent;
     button.textContent = "処理中…";
@@ -126,6 +127,8 @@ document.addEventListener("pointerlockchange", () => {
   menu.hidden = running;
   music(!running);
   if (running) {
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
     const first = primary.selectedIndex,
       second = side.selectedIndex + 2;
     const replace = first !== s.primary || second !== s.side;
@@ -153,24 +156,34 @@ document.addEventListener("pointerlockchange", () => {
 window.addEventListener("blur", () => {
   if (running) pause(false);
 });
-document.addEventListener("keydown", (e) => {
-  if (!running) {
-    if (e.code === "Escape") options(false);
-    return;
-  }
-  e.preventDefault();
-  if (e.repeat) return;
+const pulses = new Set<string>();
+function press(code: string) {
   if (!p.hp) {
-    if (e.code === "Digit1" || e.code === "Digit2")
-      s.primary = primary.selectedIndex = Number(e.code === "Digit2");
-    if (e.code === "Digit3" || e.code === "Digit4") {
-      side.selectedIndex = Number(e.code === "Digit4");
-      s.side = 2 + side.selectedIndex;
+    const choice = action(code, true);
+    if (choice) {
+      const i = Number(choice.slice(5)) - 1;
+      if (i < 2) s.primary = primary.selectedIndex = i;
+      else {
+        s.side = i;
+        side.selectedIndex = i - 2;
+      }
+      return;
     }
-    if (e.code.startsWith("Digit")) return;
   }
-  input.keys.add(e.code);
-  switch (e.code) {
+  const key = action(code);
+  if (!key) return;
+  input.keys.add(key);
+  switch (key) {
+    case "Mouse0":
+      input.held = input.shot = true;
+      break;
+    case "Mouse2":
+      input.zoom = true;
+      break;
+    case "WheelUp":
+    case "WheelDown":
+      input.slot = p.gun < 2 ? 2 : 1;
+      break;
     case "Digit1":
       input.slot = 1;
       break;
@@ -186,12 +199,44 @@ document.addEventListener("keydown", (e) => {
     case "KeyB":
       pause(true);
       break;
-    case "Escape":
+    case "KeyP":
       pause(false);
       break;
   }
+}
+function release(code: string) {
+  const key = action(code);
+  input.keys.delete(key);
+  if (key === "Mouse0") input.held = false;
+}
+function active(e: Event) {
+  return (
+    running &&
+    document.pointerLockElement === document.body &&
+    !(
+      e.target instanceof Element &&
+      e.target.closest("input,textarea,select,[contenteditable=true]")
+    )
+  );
+}
+document.addEventListener("keydown", (e) => {
+  if (!running) {
+    if (e.code === "Escape") options(false);
+    return;
+  }
+  if (!active(e)) return;
+  e.preventDefault();
+  if (!e.repeat) {
+    if (e.code === "Escape") pause(false);
+    else press(e.code);
+  }
 });
-document.addEventListener("keyup", (e) => input.keys.delete(e.code));
+document.addEventListener("keyup", (e) => {
+  if (active(e)) {
+    e.preventDefault();
+    release(e.code);
+  }
+});
 document.addEventListener(
   "onpointerrawupdate" in window ? "pointerrawupdate" : "mousemove",
   (e) => {
@@ -202,17 +247,32 @@ document.addEventListener(
   },
 );
 document.addEventListener("mousedown", (e) => {
-  if (!running) return;
-  if (e.button === 0) input.held = input.shot = true;
-  if (e.button === 2) input.zoom = true;
+  if (active(e)) {
+    e.preventDefault();
+    press("Mouse" + e.button);
+  }
 });
 document.addEventListener("mouseup", (e) => {
-  if (!e.button) input.held = false;
+  if (running) release("Mouse" + e.button);
 });
-document.addEventListener("contextmenu", (e) => e.preventDefault());
-document.addEventListener("wheel", () => {
-  if (running) input.slot = p.gun < 2 ? 2 : 1;
-});
+for (const name of ["contextmenu", "auxclick"])
+  document.addEventListener(name, (e) => {
+    if (active(e)) e.preventDefault();
+  });
+let lastWheel = -Infinity;
+document.addEventListener(
+  "wheel",
+  (e) => {
+    if (!active(e)) return;
+    e.preventDefault();
+    if (!e.deltaY || e.timeStamp - lastWheel < 125) return;
+    lastWheel = e.timeStamp;
+    const code = e.deltaY < 0 ? "WheelUp" : "WheelDown";
+    press(code);
+    pulses.add(code);
+  },
+  { passive: false },
+);
 const nums = Array.from({ length: 5000 }, (_, i) => String(i)),
   clock = nums.map(
     (_, i) => Math.floor(i / 60) + ":" + String(i % 60).padStart(2, "0"),
@@ -248,6 +308,9 @@ map.width = map.height = 144;
 const plan = map.getContext("2d")!;
 plan.fillStyle = "#09161dc9";
 plan.fillRect(0, 0, 144, 144);
+plan.fillStyle = "#527379";
+for (const side of [-1, 1])
+  plan.fillRect(72 + (side < 0 ? -21.6 : 6) * 3, 15, 46.8, 12);
 plan.fillStyle = "#7d8c91";
 for (const b of walls)
   plan.fillRect(
@@ -304,7 +367,49 @@ function overlay() {
   text(nums[cap[p.gun]], w - 70, h - 46);
   text(rates[fps], 20, 28);
   text(ticks[tps], 102, 28, gold);
-  if (!s.zoom) radar();
+  if (!s.zoom) {
+    radar();
+    text(area(p.x, p.z), 91, 208, white, small, "center");
+  }
+  if (s.bomb) text(s.kills + " KILLS", x + 170, 48, gold);
+  if (s.killFx) {
+    const ace = s.ace,
+      t = 1 - s.killFx / (ace ? 300 : 130);
+    c.save();
+    c.translate(x, h * (ace ? 0.32 : 0.78));
+    c.globalAlpha = Math.min(1, (1 - t) * 5);
+    const r = (ace ? 66 : 32) + 14 * Math.exp(-t * 18);
+    c.lineWidth = 2;
+    c.strokeStyle = ace ? gold : "#78ffdb";
+    c.fillStyle = "#071923e0";
+    c.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      c.lineTo(Math.sin(a) * r, Math.cos(a) * r);
+    }
+    c.closePath();
+    c.fill();
+    c.stroke();
+    for (const dir of [-1, 1]) {
+      for (let i = 0; i < (ace ? 5 : 2); i++) {
+        const start = r + 6 + i * 10;
+        c.beginPath();
+        c.moveTo(dir * start, 9);
+        c.lineTo(dir * (start + 9), -9);
+        c.stroke();
+      }
+    }
+    text(
+      ace ? "ACE" : String(s.kills),
+      0,
+      5,
+      ace ? gold : white,
+      large,
+      "center",
+    );
+    text(ace ? "全員撃破" : "KILL", 0, ace ? 29 : 21, white, small, "center");
+    c.restore();
+  }
   if (s.bomb) {
     text(nums[s.t], x - 124, 47, gold, large);
     text(nums[s.ct], x + 100, 47, "#71dded", large);
@@ -318,7 +423,7 @@ function overlay() {
     );
     text(
       s.planted
-        ? "C4 設置済み　E 長押しで解除"
+        ? "C4 設置済み　" + keyName("KeyE") + " 長押しで解除"
         : s.carrier < 0
           ? "C4 回収"
           : carriers[s.carrier],
@@ -329,7 +434,14 @@ function overlay() {
       "center",
     );
     if (s.carrier === 0)
-      text("A / B 内で E 長押し", x, 105, white, small, "center");
+      text(
+        "A / B 内で " + keyName("KeyE") + " 長押し",
+        x,
+        105,
+        white,
+        small,
+        "center",
+      );
     if (p.use) {
       c.fillStyle = gold;
       c.fillRect(x - 80, y + 56, (160 * p.use) / (s.planted ? 640 : 384), 5);
@@ -368,7 +480,7 @@ function overlay() {
       c.fillStyle = "#091518dc";
       c.fillRect(x - 216, y - 18, 432, 76);
       text(
-        "次の装備　 1 AK　 2 AWP　 3 Pistol　 4 Deagle",
+        guns.map((g, i) => keyName("Digit" + (i + 1), 1) + " " + g).join("　"),
         x,
         y + 8,
         white,
@@ -386,12 +498,7 @@ function overlay() {
     c.fillRect(0, y, w, 1);
     c.fillRect(x, 0, 1, h);
   } else {
-    const gap = 4 + spread(p) * h * 0.58;
-    c.fillStyle = "#78ffdb";
-    c.fillRect(x - gap - 9, y - 1, 9, 2);
-    c.fillRect(x + gap, y - 1, 9, 2);
-    c.fillRect(x - 1, y - gap - 9, 2, 9);
-    c.fillRect(x - 1, y + gap, 2, 9);
+    cross(c, x, y, spread(p) * h * 0.58);
   }
   if (s.hit) {
     c.fillStyle = s.head ? gold : white;
@@ -406,6 +513,8 @@ function simulate() {
   last = now;
   while (acc >= 7.8125) {
     tick();
+    for (const code of pulses) release(code);
+    pulses.clear();
     steps++;
     acc -= 7.8125;
   }

@@ -29,11 +29,17 @@ npm.cmd run dev
 
 Stable Audio を使う場合は、プロジェクト直下で `notepad.exe .env` を開き、`STABILITY_API_KEY=` の右側にキーを貼り付けて保存します。.env.txt になっていないことを確認してください。キーを VITE_ で始まる変数に入れたり共有したりしないでください。PowerShell で Ctrl+C、続いて `npm.cmd run dev` で再起動します。
 
-設定で音を1つ選び「生成 / キャッシュ使用」を押すと、その音が未生成の場合だけ API を呼び出します。「再生成」はキャッシュがあっても送信します。生成にはクレジットが必要です。出力先は public/audio/generated、フリー版は public/audio/free です。API はローカル専用です。静的ファイルだけを配信する場合は API が動作しないため、開発サーバーか `npm.cmd run preview` を使用してください。
+設定で音を1つ選び「生成 / キャッシュ使用」を押すと、その音が未生成の場合だけ API を呼び出します。「再生成」はキャッシュがあっても送信します。生成にはクレジットが必要です。出力先は public/audio/generated、フリー版は public/audio/free です。API はローカル専用です。生成ボタンは 127.0.0.1 の開発サーバー限定です。`npm.cmd run audio` は未生成の効果音を順に生成し、エラーが出れば中止します。BGM は対象外です。生成後は再ビルドしてください。
+
+## Cloudflare Pages
+
+Node.js 22.13 以降（ローカル検証は 26）で、ルートから `npm run build` を実行し、出力先を `dist` にします。生成済み MP3 をリポジトリに含めてください。ビルド・公開環境に API キーや Functions は不要です。静的配信ではビルド時に列挙した音源を直接読み込みます。フリー音源が未同梱なら合成音を使います。wrangler.jsonc は Workers 用の既存設定です。Pages を使う場合は Pages 側で出力先を指定してください。
+
+設定はオリジンごとに localStorage に保存します。操作設定は重複時に交換し、復帰装備だけは死亡時専用の割り当てです。ホイールは1回の入力として扱うため、長押し操作にはキーやマウスボタンを推奨します。Esc はマウスロック解除に使えます。ゲーム中はキャンセル可能な既定動作を抑制しますが、Ctrl+W、Alt+F4 などブラウザ・OS が先に処理する操作は保証できません。
 
 ## 検証
 
-- `npm.cmd test` で戦闘シミュレーションと模擬 HTTP 応答のテストを実行します。実際の課金リクエストはありません。
+- `npm.cmd test` で戦闘シミュレーション、模擬 HTTP 応答、模擬 DOM と音声グラフのテストを実行します。実際の課金リクエストはありません。
 - `npm.cmd run build` で型検査と本番ビルドを実行します。
 - ゲーム時間は 1/128 秒単位で更新します。長時間の停止後は追いつき処理を125ミリ秒までに制限します。ブラウザのタイマー遅延や GPU 負荷によって実効レートは変動します。
 - 実装の参照先は [Stable Audio Playground](https://platform.stability.ai/playground) と [フリー音源の配布元一覧](https://github.com/Mcamento8/open-game-sfx-index/blob/main/SOURCES.md) です。

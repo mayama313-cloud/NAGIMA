@@ -2,6 +2,6 @@ node_modules/
 dist/
 .env
 .env.*
-public/audio/
+public/audio/**/*.tmp
 *.log
 test-*.png

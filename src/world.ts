@@ -11,17 +11,91 @@ function wall(x: number, z: number, w: number, d: number, h = 5) {
 for (const s of [-1, 1]) {
   wall(23 * s, 0, 2, 48, 7);
   wall(0, 23 * s, 44, 2, 7);
-  wall(7 * s, -13, 6, 6, 6);
-  wall(7 * s, -2, 6, 8, 7);
+  // Warehouse islands split mid, short, main and the outer quay.
   wall(7 * s, 11, 6, 10, 6);
-  wall(18 * s, 4, 8, 3);
-  wall(13 * s, 12, 3, 3, 2.6);
-  wall(19 * s, -13, 3, 3, 2.5);
-  wall(12 * s, -5, 3, 3, 2.5);
-  wall(2 * s, 9 * s, 2, 3, 2.2);
-  wall(9 * s, 18 * s, 4, 2, 2);
+  wall(7 * s, 0, 6, 6, 6);
+  wall(7 * s, -12, 6, 4, 6);
+  wall(17 * s, 6, 2, 14, 4);
+  wall(12 * s, 11, 4, 3, 2.5);
+  wall(11 * s, 1, 2, 4, 2.5);
+  wall(15 * s, -3, 4, 2, 2.5);
+  wall(19 * s, -10, 2, 4, 2.4);
+  wall(12 * s, -11, 2, 2, 1.15);
+  wall(20 * s, 16, 4, 2, 3);
+  wall(3 * s, -7, 2, 4, 3);
+  wall(9 * s, 19, 2, 2, 2.5);
+  wall(15 * s, -21, 4, 2, 3);
 }
-wall(0, 0, 2, 2, 1.15);
+wall(0, 9, 6, 2, 4);
+wall(0, -15, 10, 2, 5);
+wall(-1, 0, 4, 3, 3);
+wall(2, 4, 2, 2, 1.15);
+export function area(x: number, z: number) {
+  const u = Math.abs(x),
+    side = x < 0 ? "A " : "B ";
+  if (z > 17 && u < 7) return "T SPAWN";
+  if (z < -17 && u < 6) return "CT SPAWN";
+  if (u < 4) return "MID";
+  if (z <= -15) return side + (floorAt(x, z) > 0 ? "HEAVEN" : "LINK");
+  if (z <= -6 && z >= -12 && u >= 12 && u <= 18) return side + "SITE";
+  if (u >= 18) return side + "LONG";
+  if (z < -3) return side + "SHORT";
+  return side + "MAIN";
+}
+// Continuous inner ramp and twelve outer steps on each loading platform.
+// A leap from Heaven can reach the tops of the low cargo crates.
+const crates = walls.filter((b) => b.h < 3);
+export function floorAt(x: number, z: number) {
+  for (const b of crates) {
+    if (
+      Math.abs(x - b.x) < b.w / 2 + 0.34 &&
+      Math.abs(z - b.z) < b.d / 2 + 0.34
+    )
+      return b.h;
+  }
+  const u = Math.abs(x);
+  if (z < -19 || z > -15 || u <= 6 || u >= 21.6) return 0;
+  if (u < 12) return (u - 6) * 0.4;
+  return u <= 18 ? 2.4 : Math.ceil((21.6 - u) / 0.3) * 0.2;
+}
+export const platforms = Array.from({ length: 12 }, (_, i) => ({
+  x: 18 + (i + 0.5) * 0.3,
+  w: 0.3,
+  h: (12 - i) * 0.2,
+}));
+function terrainRay(
+  x: number,
+  y: number,
+  z: number,
+  dx: number,
+  dy: number,
+  dz: number,
+) {
+  let t = Infinity;
+  for (const side of [-1, 1]) {
+    if (ray(x, y, z, dx, dy, dz, 14 * side, 1.2, -17, 8, 1.2, 2) === Infinity)
+      continue;
+    t = Math.min(t, ray(x, y, z, dx, dy, dz, 15 * side, 1.2, -17, 3, 1.2, 2));
+    for (const b of platforms)
+      t = Math.min(
+        t,
+        ray(x, y, z, dx, dy, dz, b.x * side, b.h / 2, -17, b.w / 2, b.h / 2, 2),
+      );
+    // Intersect the ramp bounding box, clipped by its inclined top plane.
+    const entry = ray(x, y, z, dx, dy, dz, 9 * side, 1.2, -17, 3, 1.2, 2);
+    if (!Number.isFinite(entry)) continue;
+    const above = y - 0.4 * (side * x - 6),
+      slope = dy - 0.4 * side * dx;
+    if (above + slope * entry <= 0) t = Math.min(t, entry);
+    else if (slope < 0) {
+      const k = -above / slope,
+        u = side * (x + k * dx);
+      if (u >= 6 && u <= 12 && Math.abs(z + k * dz + 17) <= 2)
+        t = Math.min(t, k);
+    }
+  }
+  return t;
+}
 export function blocked(x: number, z: number, y = 0, r = 0.34) {
   for (let i = 0; i < walls.length; i++) {
     const b = walls[i];
@@ -75,7 +149,7 @@ export function trace(
       ray(x, y, z, dx, dy, dz, b.x, b.h / 2, b.z, b.w / 2, b.h / 2, b.d / 2),
     );
   }
-  return t;
+  return Math.min(t, terrainRay(x, y, z, dx, dy, dz));
 }
 // One shared next-hop table for all destinations on a metre grid.
 const N = 44,
@@ -86,6 +160,7 @@ const N = 44,
 export const px = (i: number) => (i % N) - 21.5,
   pz = (i: number) => Math.floor(i / N) - 21.5;
 for (let i = 0; i < L; i++) open[i] = +!blocked(px(i), pz(i));
+const heights = Array.from(open, (_, i) => floorAt(px(i), pz(i)));
 const offsets = [1, -1, N, -N];
 for (let goal = 0; goal < L; goal++) {
   if (!open[goal]) continue;
@@ -96,7 +171,12 @@ for (let goal = 0; goal < L; goal++) {
     const a = queue[j];
     for (let k = 0; k < 4; k++) {
       const b = a + offsets[k];
-      if (!open[b] || routes[base + b] >= 0 || Math.abs(px(a) - px(b)) > 1)
+      if (
+        !open[b] ||
+        Math.abs(heights[a] - heights[b]) > (k < 2 ? 0.81 : 0.21) ||
+        routes[base + b] >= 0 ||
+        Math.abs(px(a) - px(b)) > 1
+      )
         continue;
       routes[base + b] = a;
       queue[end++] = b;

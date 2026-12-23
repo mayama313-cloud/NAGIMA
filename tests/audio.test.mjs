@@ -51,7 +51,7 @@ test("proxy origin guard, cache, 402 CC0 fallback and offline synthesis (mock HT
       });
     };
     assert.equal(await call("/generate/0", "https://example.org"), 403);
-    assert.equal(await call("/generate/9"), 400);
+    assert.equal(await call("/generate/16"), 400);
     assert.equal((await call("/generate/0")).source, "generated");
     assert.equal((await call("/generate/0")).source, "generated");
     assert.equal(hits, 1);

@@ -37,7 +37,11 @@ test("raw spike rejection, per tick accumulation and counter strafe", () => {
   input.keys.clear();
   input.keys.add("KeyA");
   tick();
-  assert.ok(p.vx < 0);
+  assert.ok(p.vx > 0 && p.vx < 4.2);
+  run(3);
+  assert.equal(p.vx, 0);
+  tick();
+  assert.ok(p.vx < 0 && p.vx > -1.5);
 });
 test("AK lethal head hit, body survives, wall blocks", () => {
   let b = duel();

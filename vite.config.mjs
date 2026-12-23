@@ -1,17 +1,25 @@
-﻿import { loadEnv } from "vite";
+import { existsSync, readFileSync } from "node:fs";
+import { loadEnv } from "vite";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { setTimeout as sleep } from "node:timers/promises";
-const prompts = [
-  "Single sharp assault rifle gunshot",
-  "Single booming bolt action sniper shot",
-  "Single short pistol gunshot",
-  "Single heavy magnum gunshot",
+export const prompts = [
+  "One AK assault rifle shot, dry metallic crack with tight low punch",
+  "One powerful bolt action sniper shot, thunderous bass, long outdoor echo",
+  "One light 9mm pistol shot, sharp short snap",
+  "One heavy magnum pistol shot, deep bark and metallic slide",
   "Single boot footstep on concrete",
   "Short metallic arcade hit confirmation ping",
   "Rifle magazine replacement and bolt click",
   "Single short electronic timer beep",
   "Loopable minimal atmospheric electronic instrumental, distant harbor bells, low pulse, 90 BPM",
+  "Short metal weapon draw and safety switch click",
+  "One heavy boot landing on concrete with gear rattle",
+  "Brief cloth swish and boot push off for jump",
+  "Short muffled ballistic vest impact",
+  "Clean bright rising two note elimination chime",
+  "Triumphant five note crystalline victory fanfare",
+  "One boot step on hollow steel loading dock",
 ];
 const packs = [
   ["impact-sounds", "87b4ddecda-1677589768"],
@@ -55,6 +63,7 @@ async function download(pack) {
   });
 }
 async function free(i) {
+  if (i > 8) throw Error("No CC0 mapping");
   const pack = i < 7 ? 0 : i - 7 + 1;
   if (!downloads.has(pack))
     downloads.set(
@@ -80,7 +89,7 @@ async function free(i) {
     },
   };
 }
-async function stable(i, key) {
+export async function stable(i, key) {
   const body = new FormData(),
     base = "https://api.stability.ai/v2beta/audio/";
   const headers = { Authorization: "Bearer " + key, Accept: "audio/*" };
@@ -91,7 +100,7 @@ async function stable(i, key) {
         ? ""
         : ", isolated dry game sound effect, immediate onset, no music"),
     model: "stable-audio-3",
-    duration: i === 8 ? "30" : "2",
+    duration: i === 8 ? "30" : i === 14 ? "4" : "2",
     steps: "8",
     cfg_scale: "1",
     output_format: "mp3",
@@ -105,7 +114,11 @@ async function stable(i, key) {
     signal,
     redirect: "error",
   });
-  if (!r.ok) throw Error("Stable HTTP " + r.status);
+  if (!r.ok) {
+    const detail = (await r.text()).replaceAll(key, "[redacted]").slice(0, 300);
+    if (process.env.AUDIO_DIAGNOSTICS === "1") console.error(detail);
+    throw Error("Stable HTTP " + r.status);
+  }
   if (!r.headers.get("content-type")?.startsWith("audio/")) {
     const { id } = await r.json();
     if (typeof id !== "string" || !/^[\w-]+$/.test(id))
@@ -179,7 +192,11 @@ function install(server) {
     loadEnv("development", process.cwd(), "STABILITY_API_KEY")
       .STABILITY_API_KEY;
   server.middlewares.use("/audio", async (req, res, next) => {
-    if (!/^\/(generated\/[0-8]\.mp3|free\/[0-8]\.ogg)$/.test(req.url))
+    if (
+      !/^\/(generated\/(?:[0-9]|1[0-5])\.mp3|free\/(?:[0-9]|1[0-5])\.ogg)$/.test(
+        req.url,
+      )
+    )
       return next();
     try {
       const data = await readFile(root + req.url.slice(1));
@@ -204,7 +221,9 @@ function install(server) {
       res.writeHead(403).end();
       return;
     }
-    const match = /^\/(auto|free|generate|redo)\/([0-8])$/.exec(req.url);
+    const match = /^\/(auto|free|generate|redo)\/((?:[0-9]|1[0-5]))$/.exec(
+      req.url,
+    );
     if (!match) {
       res.writeHead(400).end();
       return;
@@ -252,6 +271,38 @@ export default {
     },
     {
       name: "local-audio",
+      resolveId(id) {
+        if (id === "virtual:audio-files") return "\0" + id;
+      },
+      load(id) {
+        if (id === "\0virtual:audio-files")
+          return (
+            "export const local=" +
+            !!this.meta.watchMode +
+            "; export default " +
+            JSON.stringify(
+              prompts.map((_, i) => {
+                const generated = "audio/generated/" + i + ".mp3",
+                  free = "audio/free/" + i + ".ogg";
+                return {
+                  generated: existsSync("public/" + generated)
+                    ? "/" + generated
+                    : "",
+                  free:
+                    existsSync("public/" + free) &&
+                    existsSync("public/" + free + ".json")
+                      ? "/" + free
+                      : "",
+                  credit: existsSync("public/" + free + ".json")
+                    ? JSON.parse(
+                        readFileSync("public/" + free + ".json", "utf8"),
+                      )
+                    : null,
+                };
+              }),
+            )
+          );
+      },
       configureServer: install,
       configurePreviewServer: install,
     },
