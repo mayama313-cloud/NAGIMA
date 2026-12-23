@@ -96,43 +96,6 @@ const nodes = Array.from({ length: 48 }, () => {
 });
 let foot = 1;
 s.sound = (id, x, y, z, self, ally) => {
-  if (ctx.state !== "running") return;
-  const now = ctx.currentTime;
-  const n =
-    nodes.find((v) => v.until <= now) ??
-    nodes.reduce((a, b) => (a.until < b.until ? a : b));
-  n.source?.stop();
-  const src = ctx.createBufferSource();
-  n.source = src;
-  src.buffer = bank[id];
-  const step = id === 4 || id === 15,
-    gun = id < 4;
-  const ear = viewActor();
-  const horizontalDistance = self ? 0 : Math.hypot(ear.x - x, ear.z - z);
-  // Gunshots carry across the map. Every other remote sound is inaudible
-  // beyond the same 24-unit radius used by bot hearing.
-  if (!self && !gun && horizontalDistance > 24) return;
-  const distance = self
-    ? 0
-    : Math.hypot(ear.x - x, ear.y + ear.eye - y, ear.z - z);
-  const distanceGain = gun
-    ? 1 / (1 + distance * 0.035)
-    : Math.max(0, 1 - (horizontalDistance / 24) ** 2);
-  const pitch = step
-    ? (foot = -foot) * 0.05
-    : gun
-      ? (Math.random() - 0.5) * 0.065
-      : 0;
-  src.playbackRate.value = (1 + pitch) * (ally && step && !self ? 1.12 : 1);
-  const baseGain = gun
-    ? self
-      ? 0.44
-      : 0.65
-    : step
-      ? self
-        ? 0.48
-        : 1.1
-      : 0.78;
   s.sound = (id, x, y, z, self, ally) => {
   if (ctx.state !== "running") return;
 
@@ -220,6 +183,7 @@ s.sound = (id, x, y, z, self, ally) => {
   src.start();
   n.started = true;
 };
+  
 };
 export function listen() {
   const l = ctx.listener,
@@ -238,25 +202,16 @@ let bg: AudioBufferSourceNode | undefined,
   menu = true;
 export function music(on: boolean) {
   menu = on;
-
   if (bg) {
-    const old = bg;
+    bg.stop();
     bg = undefined;
-
-    try {
-      old.stop();
-    } catch {
-      // 既に停止済みの場合は無視。
-    }
   }
-
   if (on && ctx.state === "running") {
-    const src = ctx.createBufferSource();
-    bg = src;
-    src.buffer = bank[8];
-    src.loop = true;
-    src.connect(main);
-    src.start();
+    bg = ctx.createBufferSource();
+    bg.buffer = bank[8];
+    bg.loop = true;
+    bg.connect(main);
+    bg.start();
   }
 }
 export function unlock() {
