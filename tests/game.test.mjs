@@ -8,6 +8,8 @@ import {
   start,
   tick,
   mouse,
+  cameraPosition,
+  dt,
 } from "../src/game.ts";
 import { blocked, trace } from "../src/world.ts";
 const run = (n) => {
@@ -37,11 +39,41 @@ test("raw spike rejection, per tick accumulation and counter strafe", () => {
   input.keys.clear();
   input.keys.add("KeyA");
   tick();
-  assert.ok(p.vx > 0 && p.vx < 4.2);
-  run(3);
+  assert.equal(p.vx, 0);
+  run(6);
   assert.equal(p.vx, 0);
   tick();
-  assert.ok(p.vx < 0 && p.vx > -1.5);
+  assert.ok(p.vx < -3 && p.vx >= -5.8);
+});
+test("fractional camera motion, short coast and single tick counter tap", () => {
+  duel();
+  s.count = 1;
+  input.keys.add("KeyD");
+  const preview = cameraPosition(dt / 2, p.yaw);
+  assert.ok(preview.x > 0);
+  assert.equal(p.x, 0);
+  tick();
+  assert.equal(p.x, preview.x * 2);
+  assert.ok(p.vx > 3);
+  run(12);
+  input.keys.clear();
+  const released = p.x;
+  run(5);
+  assert.ok(p.x > released && p.vx > 0 && p.vx < 2);
+  const coast = p.x;
+  input.keys.add("KeyA");
+  tick();
+  input.keys.clear();
+  run(10);
+  assert.equal(p.vx, 0);
+  assert.equal(p.x, coast);
+  input.keys.add("KeyD");
+  run(12);
+  input.keys.clear();
+  const start = p.x;
+  run(24);
+  assert.equal(p.vx, 0);
+  assert.ok(p.x > start && p.x - start < 0.15);
 });
 test("AK lethal head hit, body survives, wall blocks", () => {
   let b = duel();

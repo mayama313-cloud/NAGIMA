@@ -43,6 +43,19 @@ test("run is audible, walk and crouch silent, tagging recovers", () => {
     assert.ok(Math.abs(-p.vz - speed) < 0.01);
   }
 });
+test("leaving a diagonal keeps momentum within run speed and brakes per axis", () => {
+  solo();
+  input.keys.add("KeyD");
+  input.keys.add("KeyW");
+  run(24);
+  input.keys.delete("KeyW");
+  tick();
+  assert.ok(p.vz < 0 && Math.hypot(p.vx, p.vz) <= 5.8 + 1e-8);
+  input.keys.add("KeyS");
+  tick();
+  assert.equal(p.vz, 0);
+  assert.ok(p.vx > 5);
+});
 test("diagonal and forward braking at arbitrary yaw, no speed overshoot", () => {
   for (const keys of [["KeyW"], ["KeyW", "KeyD"]]) {
     solo();
@@ -53,18 +66,13 @@ test("diagonal and forward braking at arbitrary yaw, no speed overshoot", () => 
     input.keys.clear();
     input.keys.add("KeyS");
     if (keys.length === 2) input.keys.add("KeyA");
-    let speed = 6;
-    for (let i = 0; i < 4; i++) {
-      tick();
-      const v = Math.hypot(p.vx, p.vz);
-      assert.ok(v < speed);
-      speed = v;
-      if (!v) break;
-    }
-    assert.equal(speed, 0);
-    assert.equal(spread(p), 0.001);
     tick();
-    assert.ok(Math.hypot(p.vx, p.vz) < 1.5 && p.vz > 0);
+    assert.equal(Math.hypot(p.vx, p.vz), 0);
+    assert.equal(spread(p), 0.001);
+    run(6);
+    assert.equal(Math.hypot(p.vx, p.vz), 0);
+    tick();
+    assert.ok(Math.hypot(p.vx, p.vz) <= 5.8 && p.vz > 0);
   }
 });
 test("both sites, all spawn lines, ramps, stairs and bot navigation", () => {

@@ -1,7 +1,7 @@
 ﻿import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { walls, platforms, floorAt } from "./world.ts";
-import { actors, p, state as s, input } from "./game.ts";
+import { cameraPosition, actors, p, state as s, input } from "./game.ts";
 
 const renderer = new T.WebGLRenderer({
   antialias: true,
@@ -307,7 +307,7 @@ export function resize() {
   cam.updateProjectionMatrix();
 }
 resize();
-export function draw(title: boolean) {
+export function draw(title: boolean, seconds: number) {
   const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
   if (cam.fov !== fov) {
     cam.fov = fov;
@@ -318,7 +318,8 @@ export function draw(title: boolean) {
     cam.rotation.set(0.024, -0.13, 0);
   } else {
     const gain = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
-    cam.position.set(p.x, p.y + (p.hp ? p.eye : 0.43), p.z);
+    const pos = cameraPosition(seconds, p.yaw + input.mx * gain);
+    cam.position.set(pos.x, p.y + (p.hp ? p.eye : 0.43), pos.z);
     cam.rotation.set(
       Math.max(-1.53, Math.min(1.53, p.pitch - input.my * gain)),
       -p.yaw - input.mx * gain,

@@ -42,17 +42,24 @@ export function area(x: number, z: number) {
   if (z < -3) return side + "SHORT";
   return side + "MAIN";
 }
-// Continuous inner ramp and twelve outer steps on each loading platform.
-// A leap from Heaven can reach the tops of the low cargo crates.
-const crates = walls.filter((b) => b.h < 3);
-export function floorAt(x: number, z: number) {
-  for (const b of crates) {
-    if (
-      Math.abs(x - b.x) < b.w / 2 + 0.34 &&
-      Math.abs(z - b.z) < b.d / 2 + 0.34
-    )
-      return b.h;
+export const actorRadius = 0.34;
+function overlaps(b: (typeof walls)[number], x: number, z: number, r: number) {
+  return Math.abs(x - b.x) < b.w / 2 + r && Math.abs(z - b.z) < b.d / 2 + r;
+}
+
+// Side collisions and landings must use exactly the same footprint, even
+// where several expanded wall bounds meet. Only the highest top supports us.
+function wallTop(x: number, z: number, r: number) {
+  let top = 0;
+  for (const b of walls) {
+    if (b.h > top && overlaps(b, x, z, r)) top = b.h;
   }
+  return top;
+}
+export function floorAt(x: number, z: number) {
+  return Math.max(wallTop(x, z, actorRadius), terrainHeight(x, z));
+}
+function terrainHeight(x: number, z: number) {
   const u = Math.abs(x);
   if (z < -19 || z > -15 || u <= 6 || u >= 21.6) return 0;
   if (u < 12) return (u - 6) * 0.4;
@@ -96,17 +103,12 @@ function terrainRay(
   }
   return t;
 }
-export function blocked(x: number, z: number, y = 0, r = 0.34) {
-  for (let i = 0; i < walls.length; i++) {
-    const b = walls[i];
-    if (
-      y < b.h &&
-      Math.abs(x - b.x) < b.w / 2 + r &&
-      Math.abs(z - b.z) < b.d / 2 + r
-    )
-      return true;
-  }
-  return false;
+export function blocked(x: number, z: number, y = 0, r = actorRadius) {
+  return wallTop(x, z, r) > y;
+}
+// Steps can be climbed from below. Vertical wall faces require clearing the top.
+export function canMoveTo(x: number, z: number, y: number) {
+  return !blocked(x, z, y) && terrainHeight(x, z) <= y + 0.22;
 }
 export function ray(
   x: number,

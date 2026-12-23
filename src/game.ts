@@ -1,4 +1,13 @@
-import { floorAt, blocked, next, px, pz, ray, trace } from "./world.ts";
+import {
+  floorAt,
+  blocked,
+  canMoveTo,
+  next,
+  px,
+  pz,
+  ray,
+  trace,
+} from "./world.ts";
 export const dt = 1 / 128,
   guns = ["AK", "AWP", "Pistol", "Deagle"],
   cap = [30, 5, 20, 7],
@@ -75,6 +84,7 @@ export const actors = Array.from({ length: 10 }, (_, i) => new Actor(i)),
   p = actors[0];
 export const input = {
   keys: new Set<string>(),
+  taps: new Set<string>(),
   mx: 0,
   my: 0,
   held: false,
@@ -88,6 +98,8 @@ export const input = {
 };
 export function clear() {
   input.keys.clear();
+  input.taps.clear();
+  lateralBrake = forwardBrake = 0;
   input.mx = input.my = input.slot = 0;
   input.held = input.shot = input.zoom = input.jump = input.reload = false;
 }
@@ -380,30 +392,84 @@ const logs = Array.from(
     (i % 2 ? " ◇ " : "  ›  ") +
     names[(i >> 3) % 10],
 );
-function accelerate(v: number, target: number, f: number) {
-  if (v * target < 0 && f === 0.24)
-    return Math.sign(v) * Math.max(0, Math.abs(v) - 1.6);
-  return v + (target - v) * f;
+// A short opposite tap stops on the first tick. Holding it starts a reversal.
+const brakeTicks = 7;
+let lateralBrake = 0, forwardBrake = 0;
+function axis(
+  v: number,
+  positive: string,
+  negative: string,
+  brake: number,
+  ground: boolean,
+) {
+  const pos = input.keys.has(positive) || input.taps.has(positive),
+    neg = input.keys.has(negative) || input.taps.has(negative),
+    dir = +pos - +neg;
+  if (ground) {
+    if (pos && neg) return { v: 0, dir: 0, brake: 0 };
+    if (dir * v < -1e-8) return { v: 0, dir: 0, brake: dir * (brakeTicks - 1) };
+    if (dir * brake > 0) return { v: 0, dir: 0, brake: brake - dir };
+    if (!dir) return { v: Math.abs(v) < 0.05 ? 0 : v * 0.76, dir, brake: 0 };
+  }
+  return { v, dir, brake: 0 };
 }
-function move(a: Actor, x: number, z: number, v: number, silent = false) {
+function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
+  const k = input.keys,
+    slow = k.has("ShiftLeft") || k.has("ShiftRight"),
+    low = k.has("ControlLeft") || k.has("ControlRight"),
+    c = Math.cos(yaw), d = Math.sin(yaw),
+    side = axis(p.vx * c + p.vz * d, "KeyD", "KeyA", lateralBrake, ground),
+    front = axis(p.vx * d - p.vz * c, "KeyW", "KeyS", forwardBrake, ground);
+  if (commit) {
+    lateralBrake = side.brake;
+    forwardBrake = front.brake;
+    input.taps.clear();
+  }
+  const speed = (low ? 1.85 : slow ? 2.55 : 5.8) * (s.zoom ? 0.46 : 1),
+    scale = speed * (1 - 0.48 * Math.min(1, p.tag / 28)) /
+      (Math.hypot(side.dir, front.dir) || 1);
+  function accelerate({ v, dir }: typeof side) {
+    if (ground && !dir) return v;
+    return v + (dir * scale - v) * (ground ? 0.65 : 0.06);
+  }
+  // Acceleration on the held axis can outpace friction on the released one.
+  const x = accelerate(side), z = accelerate(front),
+    limit = Math.max(speed, Math.hypot(p.vx, p.vz)),
+    factor = Math.min(1, limit / (Math.hypot(x, z) || 1));
+  return {
+    vx: (x * c + z * d) * factor,
+    vz: (x * d - z * c) * factor,
+    silent: slow || low,
+  };
+}
+
+// Preview the fractional tick without advancing physics or consuming input.
+export function cameraPosition(seconds: number, yaw: number) {
+  if (!seconds || !p.hp || s.end) return p;
+  const grounded = !input.jump && p.y <= floorAt(p.x, p.z) + 0.001 && p.vy <= 0;
+  const { vx, vz } = playerVelocity(yaw, grounded, false);
+  let x = p.x, z = p.z;
+  if (canMoveTo(x + vx * dt, z, p.y)) x += vx * seconds;
+  if (canMoveTo(x, z + vz * dt, p.y)) z += vz * seconds;
+  return { x, z };
+}
+function move(a: Actor, x = 0, z = 0, v = 0) {
   const ground = floorAt(a.x, a.z),
     grounded = a.y <= ground + 0.001 && a.vy <= 0;
-  const scale =
-    (v * (1 - 0.48 * Math.min(1, a.tag / 28))) / (Math.hypot(x, z) || 1);
-  // Brake in camera space so turning does not change diagonal stopping time.
-  const c = Math.cos(a.yaw),
-    d = Math.sin(a.yaw),
-    f = a !== p ? 1 : grounded ? 0.24 : 0.06;
-  const lateral = accelerate(a.vx * c + a.vz * d, (x * c + z * d) * scale, f);
-  const forward = accelerate(a.vx * d - a.vz * c, (x * d - z * c) * scale, f);
-  a.vx = lateral * c + forward * d;
-  a.vz = lateral * d - forward * c;
+  let silent = false;
+  if (a === p) {
+    ({ vx: a.vx, vz: a.vz, silent } = playerVelocity(a.yaw, grounded, true));
+  } else {
+    const scale = (v * (1 - 0.48 * Math.min(1, a.tag / 28))) / (Math.hypot(x, z) || 1);
+    a.vx = x * scale;
+    a.vz = z * scale;
+  }
   if (Math.hypot(a.vx, a.vz) < 1e-8) a.vx = a.vz = 0;
   const nx = a.x + a.vx * dt,
     nz = a.z + a.vz * dt;
-  if (!blocked(nx, a.z, a.y) && floorAt(nx, a.z) <= a.y + 0.22) a.x = nx;
+  if (canMoveTo(nx, a.z, a.y)) a.x = nx;
   else a.vx = 0;
-  if (!blocked(a.x, nz, a.y) && floorAt(a.x, nz) <= a.y + 0.22) a.z = nz;
+  if (canMoveTo(a.x, nz, a.y)) a.z = nz;
   else a.vz = 0;
   const floor = floorAt(a.x, a.z);
   if (grounded && Math.abs(ground - floor) <= 0.22) a.y = floor;
@@ -429,37 +495,13 @@ function player() {
   input.mx = input.my = 0;
   if (input.slot) equip(input.slot);
   if (input.zoom && p.gun === 1) s.zoom = (s.zoom + 1) % 3;
-  const x = +k.has("KeyD") - +k.has("KeyA"),
-    z = +k.has("KeyW") - +k.has("KeyS"),
-    c = Math.cos(p.yaw),
-    d = Math.sin(p.yaw);
-  const slow = k.has("ShiftLeft") || k.has("ShiftRight"),
-    low = k.has("ControlLeft") || k.has("ControlRight");
+  const low = k.has("ControlLeft") || k.has("ControlRight");
   p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
   if (input.jump && p.y === floorAt(p.x, p.z)) {
     p.vy = 5.8;
     sound(p, 11);
   }
-  // Opposing held keys also brake when the first key has not yet been released.
-  if (
-    p.y === floorAt(p.x, p.z) &&
-    ((!x && k.has("KeyD")) || (!z && k.has("KeyW")))
-  ) {
-    const side = p.vx * c + p.vz * d,
-      front = p.vx * d - p.vz * c;
-    const cut = (v: number) => Math.sign(v) * Math.min(1.6, Math.abs(v));
-    const sx = !x && k.has("KeyD") ? cut(side) : 0,
-      sz = !z && k.has("KeyW") ? cut(front) : 0;
-    p.vx -= c * sx + d * sz;
-    p.vz -= d * sx - c * sz;
-  }
-  move(
-    p,
-    x * c + z * d,
-    x * d - z * c,
-    (low ? 1.85 : slow ? 2.55 : 5.8) * (s.zoom ? 0.46 : 1),
-    slow || low,
-  );
+  move(p);
   if (input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
     p.reload = 230;
     sound(p, 6);

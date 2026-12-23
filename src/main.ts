@@ -1,4 +1,5 @@
 import {
+  dt,
   actors,
   p,
   input,
@@ -173,6 +174,7 @@ function press(code: string) {
   const key = action(code);
   if (!key) return;
   input.keys.add(key);
+  if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(key)) input.taps.add(key);
   switch (key) {
     case "Mouse0":
       input.held = input.shot = true;
@@ -511,12 +513,12 @@ function simulate() {
   const now = performance.now();
   acc += Math.min(125, now - last);
   last = now;
-  while (acc >= 7.8125) {
+  while (acc >= dt * 1000) {
     tick();
     for (const code of pulses) release(code);
     pulses.clear();
     steps++;
-    acc -= 7.8125;
+    acc -= dt * 1000;
   }
 }
 setInterval(simulate, 4);
@@ -538,7 +540,7 @@ function frame(now: number) {
       count = steps = 0;
     }
   }
-  draw(!started);
+  draw(!started, running ? acc / 1000 : 0);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
