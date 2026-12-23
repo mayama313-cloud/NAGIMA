@@ -139,6 +139,9 @@ class Actor {
   aimPitch = 0;
   aimTarget = -1;
   aimHead = false;
+  // Bot AWP scope-in state. The timer is restarted when its visible target changes.
+  sniperScopeTarget = -1;
+  sniperScopeUntil = 0;
   lastNoiseSerial = 0;
   heardX = 0;
   heardZ = 0;
@@ -783,6 +786,8 @@ function spawn(a: Actor) {
   a.target = a.path = -1;
   a.aimTarget = -1;
   a.aimHead = false;
+  a.sniperScopeTarget = -1;
+  a.sniperScopeUntil = 0;
   a.lastNoiseSerial = noiseSerial;
   a.heardUntil = 0;
   a.heardTick = -Infinity;
@@ -1769,6 +1774,20 @@ export function updateBot(a: Actor) {
   }
   const b = actors[a.target],
     personallyVisible = !!b && b.hp > 0 && canSee(a, b);
+  // AWP bots must spend time scoped in on the current target before firing.
+  // Once scoped, they plant their feet; movement and airborne shots are forbidden.
+  if (a.gun === 1 && personallyVisible && b) {
+    if (a.sniperScopeTarget !== b.id) {
+      a.sniperScopeTarget = b.id;
+      a.sniperScopeUntil = now + 48; // 0.375 seconds at 128 ticks per second
+    }
+  } else {
+    a.sniperScopeTarget = -1;
+    a.sniperScopeUntil = 0;
+  }
+  const sniperScoped = a.gun === 1 && personallyVisible && !!b &&
+    a.sniperScopeTarget === b.id && now >= a.sniperScopeUntil;
+  if (sniperScoped) move(a, 0, 0, 0);
   if (!a.peekVisibilityInitialized) {
     // Do not mistake an enemy already visible at round start for a wall peek.
     a.peekVisibilityInitialized = true;
@@ -1898,8 +1917,14 @@ export function updateBot(a: Actor) {
       pitchError = Math.abs(a.pitch - desiredPitch),
       aimReady = yawError <= profile.aimTolerance + movingError &&
         pitchError <= profile.aimTolerance + crouchError,
-      canFire = personallyVisible && aimReady && !a.reaction && !a.cool &&
-        !a.reload && a.ammo[a.gun];
+      sniperStable = a.gun !== 1 || (
+        sniperScoped &&
+        Math.hypot(a.vx, a.vz) <= 0.18 &&
+        a.y <= floorAt(a.x, a.z) + 0.01 &&
+        Math.abs(a.vy) <= 0.05
+      ),
+      canFire = personallyVisible && aimReady && sniperStable &&
+        !a.reaction && !a.cool && !a.reload && a.ammo[a.gun];
     const threat = personallyVisible && targetFacing(a, b!),
       recentShot = botNoiseEvents.some((noise) =>
         noise.team !== a.team && noise.id < 4 && now - noise.tick <= 20 &&
@@ -1938,9 +1963,14 @@ export function updateBot(a: Actor) {
     const peekSpeed = crouching
       ? movementTuning.crouchSpeed
       : walking ? movementTuning.walkSpeed : 3.5;
-    const jumpPeeking = updateBotJumpPeek(a, now, 3.25);
-    const peeking = jumpPeeking || updateBotPeekMovement(a, now, peekSpeed);
-    if (peeking) {
+    const jumpPeeking = sniperScoped ? false : updateBotJumpPeek(a, now, 3.25);
+    const peeking = sniperScoped
+      ? false
+      : jumpPeeking || updateBotPeekMovement(a, now, peekSpeed);
+    if (sniperScoped) {
+      // Keep the AWP user stationary after scope-in until the target is lost.
+      move(a, 0, 0, 0);
+    } else if (peeking) {
       // The peek movement intentionally takes precedence over reactive strafing:
       // spotting an enemy must not instantly cancel the direction of the peek.
     } else if (s.planted && a.team !== 1) {
