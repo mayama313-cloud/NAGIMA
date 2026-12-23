@@ -88,6 +88,12 @@ export function setBotDifficulty(level: number) {
 export function botProfile(level = botDifficulty) {
   return botDifficultyProfiles[Math.max(1, Math.min(5, level)) - 1];
 }
+export const botJumpTuning = {
+  maxRise: 1.15,
+  takeoffRadius: 1.55,
+  turnTicks: 48,
+  probeTicks: 112,
+};
 export const names = ["YOU", "Sora", "Kite", "Nagi", "Haku", "Isla", "Reef", "Mina", "Rin", "Toma"];
 const patrol = [[-15, -9], [15, -9], [-20, 9], [20, 9], [0, 6], [0, -10], [-15, -17], [15, -17], [-13, 16], [13, 16]];
 const spawns: { x: number; z: number }[] = [];
@@ -137,6 +143,7 @@ class Actor {
   heardX = 0;
   heardZ = 0;
   heardUntil = 0;
+  heardTick = -Infinity;
   heardTarget = -1;
   heardError = 0;
   walkUntil = 0;
@@ -153,6 +160,25 @@ class Actor {
   navDetourUntil = 0;
   navDetourX = 0;
   navDetourZ = 0;
+  botJumpUntil = 0;
+  botJumpCooldown = 0;
+  botJumpBlocked = 0;
+  botJumpTargetX = 0;
+  botJumpTargetZ = 0;
+  overpeekUntil = 0;
+  overpeekCooldown = 0;
+  overpeekTarget = -1;
+  overpeekX = 0;
+  overpeekZ = 0;
+  overpeekBlocked = 0;
+  jumpPeekUntil = 0;
+  jumpPeekCooldown = 0;
+  jumpPeekTurnTick = 0;
+  jumpPeekOriginX = 0;
+  jumpPeekOriginZ = 0;
+  jumpPeekDirX = 0;
+  jumpPeekDirZ = 0;
+  jumpPeekBlocked = 0;
   diedLastRound = false;
   use = 0;
   flash = 0;
@@ -160,6 +186,8 @@ class Actor {
   tag = 0;
   approach = false;
   pickupTarget = -1;
+  apexCrouch = false;
+  apexCrouchUsed = false;
   constructor(i: number) {
     this.id = i;
   }
@@ -188,7 +216,8 @@ export const input = {
 // Keep only the newest press. The browser deadline also bounds long stalls
 // where the fixed-step catch-up loop discards part of the elapsed time.
 export const jumpBufferTicks = 12;
-const jumpSpeed = 5.8;
+const jumpSpeed = 6.2,
+  apexCrouchImpulse = 1.05;
 let jumpUntil = -1, jumpDeadline = Infinity;
 export function requestJump(now: number) {
   input.jump = true;
@@ -730,8 +759,14 @@ function spawn(a: Actor) {
   a.aimHead = false;
   a.lastNoiseSerial = noiseSerial;
   a.heardUntil = 0;
+  a.heardTick = -Infinity;
   a.walkUntil = a.walkDecisionTick = 0;
   a.strafeUntil = a.strafeCooldown = a.crouchUntil = a.crouchCooldown = 0;
+  a.botJumpUntil = a.botJumpCooldown = a.botJumpBlocked = 0;
+  a.overpeekUntil = a.overpeekCooldown = a.overpeekBlocked = 0;
+  a.overpeekTarget = -1;
+  a.jumpPeekUntil = a.jumpPeekCooldown = a.jumpPeekBlocked = 0;
+  a.apexCrouch = a.apexCrouchUsed = false;
   a.navGoalX = a.navGoalZ = NaN;
   a.navStuckTicks = a.navDetourUntil = 0;
   a.goal = Math.floor(Math.random() * patrol.length);
@@ -1122,14 +1157,29 @@ function move(a: Actor, x = 0, z = 0, v = 0) {
   if (actorCanMoveTo(a, a.x, nz)) a.z = nz;
   else a.vz = 0;
   const floor = floorAt(a.x, a.z);
-  if (grounded && Math.abs(ground - floor) <= 0.22) a.y = floor;
+  if (grounded && Math.abs(ground - floor) <= 0.22) {
+    a.y = floor;
+    a.vy = 0;
+    a.apexCrouch = false;
+    a.apexCrouchUsed = false;
+  }
   else {
+    const crouching = a === p
+      ? input.keys.has("ControlLeft") || input.keys.has("ControlRight")
+      : a.apexCrouch;
+    if (crouching && !a.apexCrouchUsed && a.vy >= 0.8 && a.vy <= 1.55) {
+      a.vy += apexCrouchImpulse;
+      a.apexCrouch = false;
+      a.apexCrouchUsed = true;
+    }
     a.vy -= 18 * dt;
     a.y += a.vy * dt;
     if (a.y <= floor) {
       if (a.vy < -3) sound(a, 10);
       a.vy = 0;
       a.y = floor;
+      a.apexCrouch = false;
+      a.apexCrouchUsed = false;
     }
   }
   if (a.y === floor && (a.step += Math.hypot(a.vx, a.vz) * dt) > 2.15) {
@@ -1178,6 +1228,53 @@ function resolveActorCollisions() {
     }
   }
 }
+function findBotTakeoff(a: Actor, goalX: number, goalZ: number) {
+  const ground = floorAt(a.x, a.z),
+    targetFloor = floorAt(goalX, goalZ),
+    rise = targetFloor - ground;
+  if (rise < 0.22 || rise > botJumpTuning.maxRise) return undefined;
+  let best = Infinity,
+    takeoff: { x: number; z: number } | undefined;
+  for (const radius of [0.8, 1.15, botJumpTuning.takeoffRadius]) {
+    for (let i = 0; i < 16; i++) {
+      const angle = (i * Math.PI) / 8,
+        x = goalX + Math.cos(angle) * radius,
+        z = goalZ + Math.sin(angle) * radius,
+        candidateFloor = floorAt(x, z),
+        route = next(a.x, a.z, x, z);
+      if (
+        route === -2 ||
+        Math.abs(candidateFloor - ground) > 0.22 ||
+        !actorCanMoveTo(a, x, z)
+      ) continue;
+      const score = Math.hypot(x - a.x, z - a.z) +
+        Math.hypot(goalX - x, goalZ - z) * 0.2;
+      if (score < best) {
+        best = score;
+        takeoff = { x, z };
+      }
+    }
+  }
+  return takeoff;
+}
+function moveBotJump(a: Actor, speed: number) {
+  const x = a.botJumpTargetX - a.x,
+    z = a.botJumpTargetZ - a.z,
+    beforeX = a.x,
+    beforeZ = a.z;
+  move(a, x, z, speed);
+  if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001 &&
+      a.y === floorAt(a.x, a.z) && a.vy === 0) a.botJumpBlocked++;
+  else a.botJumpBlocked = 0;
+  if (a.botJumpBlocked >= 3 || s.tick >= a.botJumpUntil ||
+      (s.tick > a.botJumpCooldown - 200 + 8 && a.vy === 0)) {
+    a.botJumpUntil = 0;
+    a.botJumpBlocked = 0;
+    a.apexCrouch = false;
+    return false;
+  }
+  return true;
+}
 function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   if (!Number.isFinite(a.navGoalX) ||
       Math.hypot(goalX - a.navGoalX, goalZ - a.navGoalZ) > 0.75) {
@@ -1187,6 +1284,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   }
   const remaining = Math.hypot(goalX - a.x, goalZ - a.z);
   if (remaining < 0.12) {
+    a.botJumpUntil = 0;
     a.navStuckTicks = a.navDetourUntil = 0;
     move(a, 0, 0, 0);
     return true;
@@ -1208,9 +1306,41 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
     route = next(a.x, a.z, targetX, targetZ);
   }
   if (route === -2) {
-    a.navStuckTicks = 0;
-    move(a, 0, 0, 0);
-    return false;
+    if (a.botJumpUntil > s.tick) return moveBotJump(a, speed);
+    if (s.tick >= a.botJumpCooldown) {
+      const takeoff = findBotTakeoff(a, goalX, goalZ);
+      if (takeoff) {
+        if (Math.hypot(takeoff.x - a.x, takeoff.z - a.z) > 0.42) {
+          targetX = takeoff.x;
+          targetZ = takeoff.z;
+          route = next(a.x, a.z, targetX, targetZ);
+          if (route >= 0) {
+            targetX = px(route);
+            targetZ = pz(route);
+          }
+        } else if (a.y === floorAt(a.x, a.z) && a.vy === 0) {
+          a.botJumpTargetX = goalX;
+          a.botJumpTargetZ = goalZ;
+          a.botJumpUntil = s.tick + botJumpTuning.probeTicks;
+          a.botJumpCooldown = s.tick + 200;
+          a.botJumpBlocked = 0;
+          a.vy = jumpSpeed;
+          a.apexCrouch = true;
+          a.apexCrouchUsed = false;
+          sound(a, 11);
+          return moveBotJump(a, speed);
+        }
+      }
+      if (route === -2) {
+        a.navStuckTicks = 0;
+        move(a, 0, 0, 0);
+        return false;
+      }
+    } else {
+      a.navStuckTicks = 0;
+      move(a, 0, 0, 0);
+      return false;
+    }
   }
   if (route >= 0) {
     targetX = px(route);
@@ -1262,6 +1392,8 @@ function takeOff() {
   if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z)) return;
   discardJump();
   p.vy = jumpSpeed;
+  p.apexCrouch = false;
+  p.apexCrouchUsed = false;
   latency?.jump(s.tick);
   sound(p, 11);
 }
@@ -1370,6 +1502,7 @@ export function updateBot(a: Actor) {
       a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
       a.heardX = noise.x + (Math.random() * 2 - 1) * a.heardError;
       a.heardZ = noise.z + (Math.random() * 2 - 1) * a.heardError;
+      a.heardTick = noise.tick;
       a.heardUntil = now + Math.round((1.2 + profile.awareness * 2.4) * 128);
     }
     a.lastNoiseSerial = noiseSerial;

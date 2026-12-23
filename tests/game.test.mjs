@@ -713,10 +713,10 @@ test("jump starts on the first grounded tick and does not repeat", () => {
   s.count = 1;
   requestJump(performance.now());
   tick();
-  assert.ok(p.vy < 5.8 && p.vy > 5.6);
+  assert.ok(p.vy < 6.2 && p.vy > 5.8);
   assert.ok(p.y > 0);
   tick();
-  assert.ok(p.vy < 5.8 && p.vy > 0);
+  assert.ok(p.vy < 6.2 && p.vy > 0);
 });
 test("late jump press is buffered through landing and consumed once", () => {
   duel();
@@ -728,9 +728,9 @@ test("late jump press is buffered through landing and consumed once", () => {
   assert.ok(p.y > 0 && p.vy < 0);
   tick();
   assert.equal(p.y, 0);
-  assert.equal(p.vy, 5.8);
+  assert.equal(p.vy, 6.2);
   tick();
-  assert.ok(p.y > 0 && p.vy < 5.8);
+  assert.ok(p.y > 0 && p.vy < 6.2);
 });
 test("jump buffer expires instead of launching on a later landing", () => {
   duel();

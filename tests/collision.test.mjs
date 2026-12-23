@@ -27,6 +27,41 @@ function walk(code, n) {
   }
 }
 
+function reachesLowCrate(crouchTiming) {
+  solo();
+  place(0.42, 4, 0, 0);
+  input.keys.add("KeyD");
+  input.jump = true;
+  tick();
+  input.jump = false;
+  let peak = 0,
+    peakX = p.x;
+  for (let i = 0; i < 120; i++) {
+    const inWindow = p.vy >= 0.8 && p.vy <= 1.55,
+      tooLate = p.vy >= 0 && p.vy <= 0.45;
+    if ((crouchTiming === "apex" && inWindow) ||
+        (crouchTiming === "late" && tooLate))
+      input.keys.add("ControlLeft");
+    else input.keys.delete("ControlLeft");
+    tick();
+    if (p.y > peak) {
+      peak = p.y;
+      peakX = p.x;
+    }
+    if (p.y === 1.15 && p.vy === 0) return { landed: true, peak, peakX };
+  }
+  return { landed: false, peak, peakX };
+}
+
+test("apex crouch barely reaches the 1.15m crate and timing matters", () => {
+  const normal = reachesLowCrate("none"),
+    apex = reachesLowCrate("apex"),
+    late = reachesLowCrate("late");
+  assert.equal(normal.landed, false, JSON.stringify(normal));
+  assert.equal(apex.landed, true, JSON.stringify(apex));
+  assert.equal(late.landed, false, JSON.stringify(late));
+});
+
 test("jump from both Heaven decks onto rear 3m crates, then walk back off", () => {
   solo();
   for (const side of [-1, 1]) {
