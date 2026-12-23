@@ -86,12 +86,13 @@ const nodes = Array.from({ length: 48 }, () => {
   filter.Q.value = -3;
   pan.connect(filter).connect(gain).connect(main);
   return {
-    pan,
-    filter,
-    gain,
-    until: 0,
-    source: null as AudioBufferSourceNode | null,
-  };
+  pan,
+  filter,
+  gain,
+  until: 0,
+  source: null as AudioBufferSourceNode | null,
+  started: false,
+};
 });
 let foot = 1;
 s.sound = (id, x, y, z, self, ally) => {
@@ -132,17 +133,93 @@ s.sound = (id, x, y, z, self, ally) => {
         ? 0.48
         : 1.1
       : 0.78;
+  s.sound = (id, x, y, z, self, ally) => {
+  if (ctx.state !== "running") return;
+
+  const ear = viewActor();
+  const gun = id < 4;
+  const step = id === 4 || id === 15;
+
+  const horizontalDistance = self
+    ? 0
+    : Math.hypot(ear.x - x, ear.z - z);
+
+  // 範囲外の音は、ノードを確保・停止する前に除外する。
+  if (!self && !gun && horizontalDistance > 24) return;
+
+  const distance = self
+    ? 0
+    : Math.hypot(ear.x - x, ear.y + ear.eye - y, ear.z - z);
+
+  const now = ctx.currentTime;
+  const n =
+    nodes.find((v) => v.until <= now) ??
+    nodes.reduce((a, b) => (a.until < b.until ? a : b));
+
+  // 再生中の古い音だけを停止する。
+  if (n.source && n.started) {
+    try {
+      n.source.stop();
+    } catch {
+      // 停止済みの場合は何もしない。
+    }
+  }
+
+  n.source = null;
+  n.started = false;
+
+  const src = ctx.createBufferSource();
+  n.source = src;
+
+  src.onended = () => {
+    if (n.source === src) {
+      n.source = null;
+      n.started = false;
+    }
+  };
+
+  src.buffer = bank[id];
+
+  const distanceGain = gun
+    ? 1 / (1 + distance * 0.035)
+    : Math.max(0, 1 - (horizontalDistance / 24) ** 2);
+
+  const pitch = step
+    ? (foot = -foot) * 0.05
+    : gun
+      ? (Math.random() - 0.5) * 0.065
+      : 0;
+
+  src.playbackRate.value =
+    (1 + pitch) * (ally && step && !self ? 1.12 : 1);
+
+  const baseGain = gun
+    ? self ? 0.44 : 0.65
+    : step
+      ? self ? 0.48 : 1.1
+      : 0.78;
+
   n.gain.gain.value = baseGain * distanceGain;
-  n.filter.frequency.value = Math.max(1150, 19000 / (1 + distance * 0.13));
-  if (self) src.connect(n.filter);
-  else {
+  n.filter.frequency.value = Math.max(
+    1150,
+    19000 / (1 + distance * 0.13),
+  );
+
+  if (self) {
+    src.connect(n.filter);
+  } else {
     n.pan.positionX.value = x;
     n.pan.positionY.value = y;
     n.pan.positionZ.value = z;
     src.connect(n.pan);
   }
-  n.until = now + src.buffer.duration / src.playbackRate.value + 0.03;
+
+  n.until =
+    now + src.buffer.duration / src.playbackRate.value + 0.03;
+
   src.start();
+  n.started = true;
+};
 };
 export function listen() {
   const l = ctx.listener,
@@ -161,16 +238,25 @@ let bg: AudioBufferSourceNode | undefined,
   menu = true;
 export function music(on: boolean) {
   menu = on;
+
   if (bg) {
-    bg.stop();
+    const old = bg;
     bg = undefined;
+
+    try {
+      old.stop();
+    } catch {
+      // 既に停止済みの場合は無視。
+    }
   }
+
   if (on && ctx.state === "running") {
-    bg = ctx.createBufferSource();
-    bg.buffer = bank[8];
-    bg.loop = true;
-    bg.connect(main);
-    bg.start();
+    const src = ctx.createBufferSource();
+    bg = src;
+    src.buffer = bank[8];
+    src.loop = true;
+    src.connect(main);
+    src.start();
   }
 }
 export function unlock() {
