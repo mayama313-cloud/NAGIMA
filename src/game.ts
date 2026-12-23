@@ -16,7 +16,9 @@ export const dt = 1 / 128,
   armorPrice = 1000,
   cap = [30, 5, 20, 7],
   damage = [39, 145, 27, 68],
+  headDamage = [156, 200, 88, 182],
   delay = [13, 175, 16, 32],
+  equipTicks = [52, 103, 13, 26],
   kick = [0.016, 0.061, 0.008, 0.044];
 export type DroppedWeapon = {
   id: number;
@@ -116,6 +118,7 @@ class Actor {
   sideGun = 2;
   ammo = new Int16Array(cap);
   cool = 0;
+  switchTicks = 0;
   knifeOwned = true;
   knifeEquipped = false;
   knifeCooldown = 0;
@@ -381,6 +384,7 @@ export function equip(slot: number) {
   if (slot === 3) {
     if (!p.knifeOwned || p.knifeEquipped) return;
     p.knifeEquipped = true;
+    p.switchTicks = 0;
     s.zoom = 0;
     sound(p, 9);
     return;
@@ -399,11 +403,12 @@ export function equip(slot: number) {
       p.vz *= speed / current;
     }
   }
-  if (changedGun) {
+  if (changedGun || wasKnife) {
     p.gun = g;
     sound(p, 9);
-    p.cool = Math.max(32, p.cool);
-    p.reload = p.bloom = p.burst = 0;
+    p.cool = 0;
+    p.switchTicks = equipTicks[g];
+    if (changedGun) p.reload = p.bloom = p.burst = 0;
   } else {
     sound(p, 9);
   }
@@ -421,13 +426,7 @@ function dropWeapon(
 ) {
   droppedWeapons.push({ id: nextDropId++, gun, x, y, z, vx, vy, vz });
 }
-export function dropCurrentWeapon(a: Actor = p) {
-  if (!s.bomb || !a.hp) return false;
-  const gun = a.gun,
-    primary = gun < 2 && a.primaryGun === gun,
-    side = gun >= 2 && a.sideGun === gun,
-    fallback = primary ? a.sideGun : side ? a.primaryGun : -1;
-  if ((!primary && !side) || fallback < 0) return false;
+function dropHeldWeapon(a: Actor, gun: number) {
   const dx = Math.sin(a.yaw) * Math.cos(a.pitch),
     dy = Math.sin(a.pitch),
     dz = -Math.cos(a.yaw) * Math.cos(a.pitch),
@@ -441,12 +440,22 @@ export function dropCurrentWeapon(a: Actor = p) {
     dy * speed,
     dz * speed,
   );
+}
+export function dropCurrentWeapon(a: Actor = p) {
+  if (!s.bomb || !a.hp) return false;
+  const gun = a.gun,
+    primary = gun < 2 && a.primaryGun === gun,
+    side = gun >= 2 && a.sideGun === gun,
+    fallback = primary ? a.sideGun : side ? a.primaryGun : -1;
+  if ((!primary && !side) || fallback < 0) return false;
+  dropHeldWeapon(a, gun);
   if (primary) a.primaryGun = -1;
   else a.sideGun = gun === 2 ? -1 : 2;
   a.gun = fallback;
   a.knifeEquipped = false;
+  a.cool = 0;
+  a.switchTicks = equipTicks[fallback];
   a.reload = a.bloom = a.burst = 0;
-  a.cool = Math.max(a.cool, 32);
   if (a === p) {
     if (primary) s.primary = -1;
     else s.side = a.sideGun;
@@ -533,13 +542,14 @@ export function tryPickup(a: Actor, targetId?: number) {
   if (index < 0) return false;
   droppedWeapons.splice(index, 1);
   const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
-  if (current >= 0) dropWeapon(current, a.x, a.y, a.z);
+  if (current >= 0) dropHeldWeapon(a, current);
   if (drop.gun < 2) a.primaryGun = drop.gun;
   else a.sideGun = drop.gun;
   a.gun = drop.gun;
   a.knifeEquipped = false;
+  a.cool = 0;
+  a.switchTicks = equipTicks[drop.gun];
   a.reload = a.bloom = a.burst = 0;
-  a.cool = Math.max(a.cool, 32);
   if (a === p) {
     if (drop.gun < 2) s.primary = drop.gun;
     else s.side = drop.gun;
@@ -594,13 +604,15 @@ function purchaseWeapon(a: Actor, gun: number) {
   const current = gun < 2 ? a.primaryGun : a.sideGun,
     price = weaponPrices[gun];
   if (current === gun || a.cash < price) return false;
+  if (current >= 0) dropHeldWeapon(a, current);
   a.cash -= price;
   if (gun < 2) a.primaryGun = gun;
   else a.sideGun = gun;
   a.gun = gun;
   a.knifeEquipped = false;
+  a.cool = 0;
+  a.switchTicks = equipTicks[gun];
   a.reload = a.bloom = a.burst = 0;
-  a.cool = Math.max(a.cool, 32);
   if (a === p) {
     if (gun < 2) s.primary = gun;
     else s.side = gun;
@@ -708,6 +720,7 @@ function spawn(a: Actor) {
     a.flash =
     a.reload =
     a.cool =
+    a.switchTicks =
     a.dead =
     a.bloom =
     a.burst =
@@ -813,12 +826,13 @@ function damageTarget(
   amount: number,
   head: boolean,
   killText?: string,
+  headAmount = amount * 4,
 ) {
   if (a.team === b.team || b.safe) return;
   if (!b.hp) return;
   const absorb = head ? 0 : Math.min(b.armor, Math.floor(amount * 0.22));
   b.armor -= absorb;
-  b.hp = Math.max(0, b.hp - (head ? amount * 4 : amount - absorb));
+  b.hp = Math.max(0, b.hp - (head ? headAmount : amount - absorb));
   b.tag = 48;
   if (b === p) {
     s.hurt = 32;
@@ -871,6 +885,7 @@ function damageTarget(
   });
 }
 function shoot(a: Actor) {
+  if (a.switchTicks) return;
   const g = a.gun,
     r = a === p
       ? spread(a)
@@ -951,7 +966,7 @@ function shoot(a: Actor) {
   slot.endY = y - 0.18 + dy * endDistance;
   slot.endZ = a.z + dz * endDistance;
   if (target < 0) return;
-  damageTarget(a, actors[target], damage[g], head);
+  damageTarget(a, actors[target], damage[g], head, undefined, headDamage[g]);
 }
 function knifeAttack(a: Actor) {
   a.knifeCooldown = knifeStats.cooldownTicks;
@@ -1637,6 +1652,7 @@ export function tick(now?: number) {
     }
     if (a.tag) a.tag--;
     if (a.cool) a.cool--;
+    if (a.switchTicks) a.switchTicks--;
     if (a.knifeCooldown) a.knifeCooldown--;
     if (a.knifeSwing) a.knifeSwing--;
     if (a.safe) a.safe--;

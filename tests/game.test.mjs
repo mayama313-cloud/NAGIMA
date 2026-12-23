@@ -15,6 +15,7 @@ import {
   aimedDroppedWeapon,
   dropPhysicsTuning,
   weaponPrices,
+  equipTicks,
   requestJump,
   tick,
   mouse,
@@ -31,6 +32,7 @@ import {
   setBotDifficulty,
   updateBot,
   tracers,
+  headDamage,
 } from "../src/game.ts";
 import { actorRadius, blocked, trace } from "../src/world.ts";
 const run = (n) => {
@@ -274,6 +276,56 @@ test("knife is always owned and keeps firearm state independent", () => {
   equip(2);
   assert.equal(p.gun, 2);
   assert.equal(p.knifeEquipped, false);
+});
+test("firearm switches reset cooldown and enforce per-weapon equip time", () => {
+  assert.deepEqual(equipTicks, [52, 103, 13, 26]);
+  for (let gun = 0; gun < equipTicks.length; gun++) {
+    start(false, 1);
+    s.count = 1;
+    p.primaryGun = gun < 2 ? gun : 0;
+    p.sideGun = gun >= 2 ? gun : 2;
+    p.gun = gun < 2 ? 1 - gun : gun === 2 ? 3 : 2;
+    p.ammo.fill(100);
+    p.cool = 90;
+    equip(gun < 2 ? 1 : 2);
+    assert.equal(p.gun, gun);
+    assert.equal(p.cool, 0);
+    assert.equal(p.switchTicks, equipTicks[gun]);
+    const ammo = p.ammo[gun];
+    for (let elapsed = 1; elapsed < equipTicks[gun]; elapsed++) {
+      input.shot = true;
+      tick();
+      assert.equal(p.ammo[gun], ammo, `gun ${gun}, tick ${elapsed}`);
+    }
+    input.shot = true;
+    tick();
+    assert.equal(p.switchTicks, 0, `gun ${gun} equip deadline`);
+    assert.equal(p.ammo[gun], ammo - 1, `gun ${gun} becomes ready at its deadline`);
+    input.shot = false;
+  }
+
+  start(false, 1);
+  s.count = 1;
+  p.primaryGun = 0;
+  p.sideGun = 2;
+  p.gun = 0;
+  p.cool = 90;
+  equip(2);
+  run(5);
+  equip(1);
+  assert.equal(p.gun, 0);
+  assert.equal(p.cool, 0);
+  assert.equal(p.switchTicks, equipTicks[0]);
+  const ammo = p.ammo[0];
+  for (let elapsed = 1; elapsed < equipTicks[0]; elapsed++) {
+    input.shot = true;
+    tick();
+  }
+  assert.equal(p.ammo[0], ammo);
+  input.shot = true;
+  tick();
+  assert.equal(p.ammo[0], ammo - 1);
+  input.shot = false;
 });
 test("knife-only speed bonus switches cleanly without accumulating", () => {
   soloGround();
@@ -739,6 +791,26 @@ test("AK lethal head hit, body survives, wall blocks", () => {
   tick();
   assert.equal(b.hp, 100);
 });
+test("each firearm applies its configured absolute headshot damage", () => {
+  assert.deepEqual(headDamage, [156, 580, 108, 272]);
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => 0.5;
+    for (let gun = 0; gun < headDamage.length; gun++) {
+      const enemy = duel(gun);
+      enemy.hp = 1000;
+      enemy.armor = 0;
+      p.pitch = 0;
+      input.shot = true;
+      tick();
+      input.shot = false;
+      assert.equal(enemy.hp, 1000 - headDamage[gun], `gun ${gun}`);
+    }
+  } finally {
+    Math.random = originalRandom;
+    input.shot = false;
+  }
+});
 test("scoped bolt-action body hit and semi-auto trigger", () => {
   const b = duel(1);
   input.zoom = input.shot = true;
@@ -929,6 +1001,41 @@ test("bomb economy, exact prices, armor, kill reward and weapon pickups", () => 
     droppedWeapons.map((drop) => drop.gun).sort(),
     [0, 3],
   );
+});
+test("buying a replacement drops the owned same-slot weapon atomically", () => {
+  start(true, 1);
+  p.cash = 3000;
+  assert.equal(buyWeapon(0), true);
+  p.cash = 5000;
+  assert.equal(buyWeapon(1), true);
+  assert.equal(p.primaryGun, 1);
+  assert.equal(droppedWeapons.length, 1);
+  assert.equal(droppedWeapons[0].gun, 0);
+  assert.equal(droppedWeapons[0].vz, -dropPhysicsTuning.throwSpeed);
+  assert.equal(canPickUpDroppedWeapon(p, droppedWeapons[0]), true);
+
+  p.cash = 3000;
+  assert.equal(buyWeapon(0), true);
+  assert.equal(p.primaryGun, 0);
+  assert.deepEqual(droppedWeapons.map((drop) => drop.gun).sort(), [0, 1]);
+  const droppedAwp = droppedWeapons.find((drop) => drop.gun === 1);
+  assert.ok(droppedAwp);
+  assert.equal(canPickUpDroppedWeapon(p, droppedAwp), true);
+
+  const dropsBeforeFailure = droppedWeapons.length;
+  p.cash = 4999;
+  assert.equal(buyWeapon(1), false);
+  assert.equal(p.primaryGun, 0);
+  assert.equal(p.cash, 4999);
+  assert.equal(droppedWeapons.length, dropsBeforeFailure);
+
+  start(true, 1);
+  p.cash = 1000;
+  assert.equal(buyWeapon(3), true);
+  assert.equal(p.sideGun, 3);
+  assert.equal(droppedWeapons.length, 1);
+  assert.equal(droppedWeapons[0].gun, 2);
+  assert.equal(canPickUpDroppedWeapon(p, droppedWeapons[0]), true);
 });
 test("bots buy the same affordable loadout at every difficulty", () => {
   const loadouts = [];

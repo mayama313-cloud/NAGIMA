@@ -267,6 +267,7 @@ assert.equal(p.gun, 2);
 ev("wheel", { deltaY: -1, timeStamp: 150 });
 tick();
 assert.equal(p.gun, 0);
+while (p.switchTicks) tick();
 p.cool = 0;
 ev("mousedown", { button: 0 });
 tick();

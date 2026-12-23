@@ -8,6 +8,7 @@ import {
   state as s,
   input,
   knifeStats,
+  equipTicks,
   droppedWeapons,
   tracers,
 } from "./game.ts";
@@ -278,6 +279,12 @@ world.add(bomb);
 const hands = new T.Group();
 hands.scale.setScalar(0.18);
 cam.add(hands);
+const equipMotions = [
+  { x: 0.13, y: 0.16, z: 0.03, pitch: -0.22, yaw: -0.1, roll: -0.34 },
+  { x: 0.22, y: 0.32, z: 0.08, pitch: 0.2, yaw: 0.48, roll: 0.62 },
+  { x: 0.08, y: 0.09, z: 0.02, pitch: -0.12, yaw: -0.04, roll: -0.18 },
+  { x: 0.18, y: 0.22, z: 0.05, pitch: 0.32, yaw: -0.5, roll: 0.82 },
+];
 const weapons = [0, 1, 2, 3].map((g) => {
   const root = new T.Group(),
     long = g < 2,
@@ -453,13 +460,24 @@ export function draw(title: boolean, seconds: number) {
     v.root.visible =
       !title && p.hp > 0 && !p.knifeEquipped && p.gun === i && !s.zoom;
     if (!v.root.visible) continue;
-    const r = Math.sin((p.reload * Math.PI) / 230);
+    const r = Math.sin((p.reload * Math.PI) / 230),
+      switchProgress = Math.max(
+        0,
+        Math.min(1, 1 - p.switchTicks / equipTicks[i]),
+      ),
+      settle = switchProgress * switchProgress * (3 - 2 * switchProgress),
+      motion = equipMotions[i],
+      remaining = 1 - settle;
     v.root.position.set(
-      0.215,
-      -0.225 - r * 0.13 + Math.sin(p.step * 2.91) * 0.006,
-      -0.48 + p.flash * 0.009,
+      0.215 + motion.x * remaining,
+      -0.225 - r * 0.13 + Math.sin(p.step * 2.91) * 0.006 - motion.y * remaining,
+      -0.48 + p.flash * 0.009 + motion.z * remaining,
     );
-    v.root.rotation.set(0.06 + p.flash * 0.011, 0.18, r * 0.85);
+    v.root.rotation.set(
+      0.06 + p.flash * 0.011 + motion.pitch * remaining,
+      0.18 + motion.yaw * remaining,
+      r * 0.85 + motion.roll * remaining,
+    );
     v.flash.visible = p.flash > 3;
   }
   knife.visible = !title && p.hp > 0 && p.knifeEquipped;

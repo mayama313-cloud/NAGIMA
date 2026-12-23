@@ -585,9 +585,7 @@ function overlay() {
       c.fillRect(x - 80, y + 56, (160 * p.use) / (s.planted ? 640 : 384), 5);
     }
     const pickup = p.hp && aimedDroppedWeapon(p);
-    if (s.buyTicks > 0)
-      text("B　購入", x, y + 92, gold, small, "center");
-    else if (pickup)
+    if (s.buyTicks <= 0 && pickup)
       text(keyName("KeyF") + "　拾得 " + guns[pickup.gun], x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
