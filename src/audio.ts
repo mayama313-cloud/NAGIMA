@@ -107,14 +107,23 @@ s.sound = (id, x, y, z, self, ally) => {
   const step = id === 4 || id === 15,
     gun = id < 4;
   const ear = viewActor();
-  const distance = self ? 0 : Math.hypot(ear.x - x, ear.y + ear.eye - y, ear.z - z);
+  const horizontalDistance = self ? 0 : Math.hypot(ear.x - x, ear.z - z);
+  // Gunshots carry across the map. Every other remote sound is inaudible
+  // beyond the same 24-unit radius used by bot hearing.
+  if (!self && !gun && horizontalDistance > 24) return;
+  const distance = self
+    ? 0
+    : Math.hypot(ear.x - x, ear.y + ear.eye - y, ear.z - z);
+  const distanceGain = gun
+    ? 1 / (1 + distance * 0.035)
+    : Math.max(0, 1 - (horizontalDistance / 24) ** 2);
   const pitch = step
     ? (foot = -foot) * 0.05
     : gun
       ? (Math.random() - 0.5) * 0.065
       : 0;
   src.playbackRate.value = (1 + pitch) * (ally && step && !self ? 1.12 : 1);
-  n.gain.gain.value = gun
+  const baseGain = gun
     ? self
       ? 0.44
       : 0.65
@@ -123,6 +132,7 @@ s.sound = (id, x, y, z, self, ally) => {
         ? 0.48
         : 1.1
       : 0.78;
+  n.gain.gain.value = baseGain * distanceGain;
   n.filter.frequency.value = Math.max(1150, 19000 / (1 + distance * 0.13));
   if (self) src.connect(n.filter);
   else {

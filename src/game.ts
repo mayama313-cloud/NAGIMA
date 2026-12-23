@@ -60,7 +60,7 @@ export const movementTuning = {
   releaseDecelerationRate: 12,
   airControlGain: 0.06,
   knifeSpeedMultiplier: 1.08,
-  runSpeed: 3.8,
+  runSpeed: 4.3,
   walkSpeed: 2.55,
   crouchSpeed: 1.85,
 };
@@ -1654,8 +1654,11 @@ function botEnemyConfidence(
 }
 
 function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence: number, now: number) {
+  const ground = floorAt(a.x, a.z);
+  // Avoid exact floating-point equality: tiny floor-height differences must not
+  // prevent a grounded bot from starting a jump peek.
   if (a.jumpPeekState !== 0 || now < a.jumpPeekCooldown ||
-      a.y !== floorAt(a.x, a.z) || a.vy !== 0 || a.peekMode !== 0) return false;
+      a.y > ground + 0.025 || a.vy > 0.05) return false;
   const dx = targetX - a.x,
     dz = targetZ - a.z,
     distance = Math.hypot(dx, dz);
@@ -1669,7 +1672,11 @@ function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence
   a.jumpPeekTurnTick = now + 44;
   a.jumpPeekUntil = now + 112;
   a.jumpPeekBlocked = 0;
-  a.jumpPeekCooldown = now + 1280 + Math.round((1 - botProfile().awareness) * 640);
+  a.jumpPeekCooldown = now + 1024 + Math.round((1 - botProfile().awareness) * 512);
+  // Give jump-peek movement priority over a normal peek controller.
+  a.peekMode = 0;
+  a.peekTarget = -1;
+  a.y = ground;
   a.vy = jumpSpeed;
   a.apexCrouch = false;
   a.apexCrouchUsed = false;
@@ -1815,15 +1822,18 @@ export function updateBot(a: Actor) {
   const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
   if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
       now >= a.jumpPeekCooldown && !personallyVisible && !a.safe) {
-    a.jumpPeekDecisionTick = now + 64;
+    // Re-evaluate several times per second. Strong teammate sightings are also
+    // valid clues, rather than being excluded by a low confidence ceiling.
+    a.jumpPeekDecisionTick = now + 32;
     const hasLocationClue = shared !== undefined ||
       (Number.isFinite(a.heardTick) && a.heardTick >= 0);
-    if (hasLocationClue && enemyConfidence >= 0.28 && enemyConfidence <= 0.58) {
+    if (hasLocationClue && enemyConfidence >= 0.22 && enemyConfidence <= 1) {
       const clueX = shared?.x ?? a.heardX;
       const clueZ = shared?.z ?? a.heardZ;
-      const chance = 0.075 * profile.awareness *
-        (1 - Math.abs(enemyConfidence - 0.43) / 0.3);
-      if (Math.random() < Math.max(0.008, chance))
+      const confidenceFit = 0.45 + 0.55 *
+        (1 - Math.min(1, Math.abs(enemyConfidence - 0.55) / 0.55));
+      const chance = 0.055 * profile.awareness * confidenceFit;
+      if (Math.random() < chance)
         startBotJumpPeek(a, clueX, clueZ, enemyConfidence, now);
     } else if (!hasLocationClue && Math.random() < 0.0015 * profile.awareness) {
       // With no information at all, jump-peeking is deliberately exceptional.
@@ -1909,15 +1919,19 @@ export function updateBot(a: Actor) {
     const walking = now < a.walkUntil,
       wantsStrafe = profile.step > 0 && threatened &&
         now >= a.strafeCooldown && Math.random() < profile.step * 0.14,
-      wantsCrouch = threatened && now >= a.crouchCooldown &&
-        (now + a.id * 7) % 16 === 0 && Math.random() < profile.crouch * 0.55;
+      crouchOpportunity = personallyVisible || recentShot ||
+        (shared !== undefined && distance < 15) ||
+        (now < a.heardUntil && distance < 12),
+      wantsCrouch = crouchOpportunity && now >= a.crouchCooldown &&
+        (now + a.id * 7) % 24 === 0 &&
+        Math.random() < 0.18 + profile.crouch * 0.25;
     if (wantsStrafe) {
       a.strafeUntil = now + 18 + Math.round(profile.step * 18);
       a.strafeCooldown = now + 70 + Math.round((1 - profile.step) * 100);
     }
     if (wantsCrouch) {
-      a.crouchUntil = now + 30 + Math.round(profile.crouch * 24);
-      a.crouchCooldown = a.crouchUntil + 110 + Math.round((1 - profile.crouch) * 45);
+      a.crouchUntil = now + 42 + Math.round(profile.crouch * 20);
+      a.crouchCooldown = a.crouchUntil + 220 + Math.round((1 - profile.crouch) * 80);
     }
     crouching = now < a.crouchUntil;
     const moving = now < a.strafeUntil;
