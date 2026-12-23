@@ -1,3 +1,4 @@
+import { latency } from "./latency.ts";
 import {
   floorAt,
   blocked,
@@ -96,10 +97,25 @@ export const input = {
   sens: 1,
   mult: 0.75,
 };
+// Keep only the newest press. The browser deadline also bounds long stalls
+// where the fixed-step catch-up loop discards part of the elapsed time.
+export const jumpBufferTicks = 12;
+const jumpSpeed = 5.8;
+let jumpUntil = -1, jumpDeadline = Infinity;
+export function requestJump(now: number) {
+  input.jump = true;
+  jumpDeadline = now + jumpBufferTicks * dt * 1000;
+}
+function discardJump() {
+  input.jump = false;
+  jumpUntil = -1;
+  jumpDeadline = Infinity;
+}
 export function clear() {
+  discardJump();
+  latency?.cancel();
   input.keys.clear();
   input.taps.clear();
-  lateralBrake = forwardBrake = 0;
   input.mx = input.my = input.slot = 0;
   input.held = input.shot = input.zoom = input.jump = input.reload = false;
 }
@@ -132,8 +148,7 @@ export const state = {
   hit: 0,
   hurt: 0,
   head: false,
-  log: ["", "", "", ""],
-  expiry: new Int32Array(4),
+  log: [] as { text: string; ally: boolean; expiry: number }[],
   sound: (
     _id: number,
     _x: number,
@@ -262,7 +277,7 @@ export function start(bomb: boolean, team: number) {
   s.bomb = bomb;
   s.count = bomb ? 10 : 8;
   s.t = s.ct = s.tick = 0;
-  s.expiry.fill(0);
+  s.log.length = 0;
   for (let i = 0; i < 10; i++) {
     const a = actors[i];
     a.team = bomb ? (i < 5 ? team : 3 - team) : i + 3;
@@ -376,12 +391,12 @@ function shoot(a: Actor) {
     s.bx = b.x;
     s.bz = b.z;
   }
-  for (let j = 3; j > 0; j--) {
-    s.log[j] = s.log[j - 1];
-    s.expiry[j] = s.expiry[j - 1];
-  }
-  s.log[0] = logs[((a.id * 10 + target) * 4 + g) * 2 + Number(head)];
-  s.expiry[0] = s.tick + 500;
+  if (s.log.length === 4) s.log.shift();
+  s.log.push({
+    text: logs[((a.id * 10 + target) * 4 + g) * 2 + Number(head)],
+    ally: a.team === p.team,
+    expiry: s.tick + 500,
+  });
 }
 const logs = Array.from(
   { length: 800 },
@@ -392,45 +407,38 @@ const logs = Array.from(
     (i % 2 ? " ◇ " : "  ›  ") +
     names[(i >> 3) % 10],
 );
-// A short opposite tap stops on the first tick. Holding it starts a reversal.
-const brakeTicks = 7;
-let lateralBrake = 0, forwardBrake = 0;
 function axis(
   v: number,
   positive: string,
   negative: string,
-  brake: number,
   ground: boolean,
 ) {
   const pos = input.keys.has(positive) || input.taps.has(positive),
     neg = input.keys.has(negative) || input.taps.has(negative),
     dir = +pos - +neg;
   if (ground) {
-    if (pos && neg) return { v: 0, dir: 0, brake: 0 };
-    if (dir * v < -1e-8) return { v: 0, dir: 0, brake: dir * (brakeTicks - 1) };
-    if (dir * brake > 0) return { v: 0, dir: 0, brake: brake - dir };
-    if (!dir) return { v: Math.abs(v) < 0.05 ? 0 : v * 0.76, dir, brake: 0 };
+    if (pos && neg) return { v: 0, dir: 0 };
+    if (dir * v < -1e-8) return { v: 0, dir: 0 };
+    if (!dir) return { v: Math.abs(v) < 0.05 ? 0 : v * 0.76, dir };
   }
-  return { v, dir, brake: 0 };
+  return { v, dir };
 }
 function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
   const k = input.keys,
     slow = k.has("ShiftLeft") || k.has("ShiftRight"),
     low = k.has("ControlLeft") || k.has("ControlRight"),
     c = Math.cos(yaw), d = Math.sin(yaw),
-    side = axis(p.vx * c + p.vz * d, "KeyD", "KeyA", lateralBrake, ground),
-    front = axis(p.vx * d - p.vz * c, "KeyW", "KeyS", forwardBrake, ground);
-  if (commit) {
-    lateralBrake = side.brake;
-    forwardBrake = front.brake;
-    input.taps.clear();
-  }
+    side = axis(p.vx * c + p.vz * d, "KeyD", "KeyA", ground),
+    front = axis(p.vx * d - p.vz * c, "KeyW", "KeyS", ground);
+  if (commit) input.taps.clear();
   const speed = (low ? 1.85 : slow ? 2.55 : 5.8) * (s.zoom ? 0.46 : 1),
     scale = speed * (1 - 0.48 * Math.min(1, p.tag / 28)) /
       (Math.hypot(side.dir, front.dir) || 1);
   function accelerate({ v, dir }: typeof side) {
     if (ground && !dir) return v;
-    return v + (dir * scale - v) * (ground ? 0.65 : 0.06);
+    // Faster rise only. Keep slowdown, release friction and air control intact.
+    const gain = !ground ? 0.06 : Math.abs(v) < scale ? 0.82 : 0.65;
+    return v + (dir * scale - v) * gain;
   }
   // Acceleration on the held axis can outpace friction on the released one.
   const x = accelerate(side), z = accelerate(front),
@@ -445,13 +453,18 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
 
 // Preview the fractional tick without advancing physics or consuming input.
 export function cameraPosition(seconds: number, yaw: number) {
-  if (!seconds || !p.hp || s.end) return p;
-  const grounded = !input.jump && p.y <= floorAt(p.x, p.z) + 0.001 && p.vy <= 0;
+  if (!seconds || !p.hp || s.end || planting(p)) return p;
+  const floor = floorAt(p.x, p.z);
+  const launching = input.jump && p.y === floor && p.vy === 0 &&
+    (jumpDeadline === Infinity || performance.now() <= jumpDeadline);
+  const grounded = !launching && p.y <= floor + 0.001 && p.vy <= 0;
   const { vx, vz } = playerVelocity(yaw, grounded, false);
   let x = p.x, z = p.z;
   if (canMoveTo(x + vx * dt, z, p.y)) x += vx * seconds;
   if (canMoveTo(x, z + vz * dt, p.y)) z += vz * seconds;
-  return { x, z };
+  const vy = launching ? jumpSpeed : p.vy;
+  const y = grounded ? p.y : Math.max(floor, p.y + (vy - 18 * dt) * seconds);
+  return { x, y, z };
 }
 function move(a: Actor, x = 0, z = 0, v = 0) {
   const ground = floorAt(a.x, a.z),
@@ -487,21 +500,50 @@ function move(a: Actor, x = 0, z = 0, v = 0) {
     a.step = 0;
   }
 }
-function player() {
+function planting(a: Actor) {
+  return (
+    s.bomb && !s.planted && s.carrier === a.id &&
+    (a !== p || input.keys.has("KeyE")) &&
+    Math.abs(Math.abs(a.x) - 15) < 3 && Math.abs(a.z + 9) < 3 &&
+    a.y === floorAt(a.x, a.z) && a.vy === 0
+  );
+}
+function takeOff() {
+  if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z)) return;
+  discardJump();
+  p.vy = jumpSpeed;
+  latency?.jump(s.tick);
+  sound(p, 11);
+}
+function player(locked: boolean, now?: number) {
   const k = input.keys,
     speed = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
   p.yaw += input.mx * speed;
   p.pitch = Math.max(-1.53, Math.min(1.53, p.pitch - input.my * speed));
   input.mx = input.my = 0;
+  if (locked) {
+    discardJump();
+    latency?.cancel();
+    input.taps.clear();
+    return;
+  }
   if (input.slot) equip(input.slot);
   if (input.zoom && p.gun === 1) s.zoom = (s.zoom + 1) % 3;
   const low = k.has("ControlLeft") || k.has("ControlRight");
   p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
-  if (input.jump && p.y === floorAt(p.x, p.z)) {
-    p.vy = 5.8;
-    sound(p, 11);
+  latency?.read(s.tick);
+  if (input.jump) jumpUntil = s.tick + jumpBufferTicks - 1;
+  if (jumpUntil >= 0) {
+    if (s.tick > jumpUntil || (jumpDeadline !== Infinity && (now ?? performance.now()) > jumpDeadline)) {
+      discardJump();
+      latency?.jump(s.tick, true);
+    } else takeOff();
   }
+  const oldX = p.vx, oldZ = p.vz;
   move(p);
+  latency?.motion(s.tick, p.yaw, p.vx - oldX, p.vz - oldZ);
+  // Landing consumes the buffered press in this tick, without integrating twice.
+  if (jumpUntil >= s.tick) takeOff();
   if (input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
     p.reload = 230;
     sound(p, 6);
@@ -513,8 +555,6 @@ function player() {
     p.ammo[p.gun]
   )
     shoot(p);
-  input.slot = 0;
-  input.shot = input.jump = input.zoom = input.reload = false;
 }
 function bot(a: Actor) {
   let nearest = Infinity,
@@ -595,7 +635,7 @@ function win(team: number) {
   if (team === 1) s.t++;
   else s.ct++;
 }
-function objective() {
+function objective(planter: number) {
   let t = 0,
     ct = 0;
   for (let i = 0; i < 10; i++) {
@@ -617,9 +657,7 @@ function objective() {
     if (!s.planted && s.carrier < 0 && a.team === 1 && close) s.carrier = i;
     const can = s.planted
       ? a.team === 2 && close
-      : s.carrier === i &&
-        Math.abs(Math.abs(a.x) - 15) < 3 &&
-        Math.abs(a.z + 9) < 3;
+      : planter === i;
     if (
       can &&
       a.y === floorAt(a.x, a.z) &&
@@ -644,8 +682,9 @@ function objective() {
   if (!ct || (s.planted && s.time <= 0)) win(1);
   else if (!s.planted && (!t || s.time <= 0)) win(2);
 }
-export function tick() {
+export function tick(now?: number) {
   s.tick++;
+  while (s.log.length && s.log[0].expiry <= s.tick) s.log.shift();
   if (s.killFx) s.killFx--;
   if (s.end) {
     if (--s.end === 0) round();
@@ -654,6 +693,7 @@ export function tick() {
   if (s.hit) s.hit--;
   if (s.hurt) s.hurt--;
   if (s.bomb) s.time--;
+  let planter = -1;
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
     if (!a.hp) {
@@ -671,8 +711,16 @@ export function tick() {
       a.reload = 230;
       sound(a, 6);
     }
-    if (i === 0) player();
-    else bot(a);
+    const locked = planting(a);
+    if (locked) {
+      planter = i;
+      a.vx = a.vz = 0;
+    }
+    if (i === 0) {
+      player(locked, now);
+      input.slot = 0;
+      input.shot = input.jump = input.zoom = input.reload = false;
+    } else if (!locked) bot(a);
   }
-  if (s.bomb) objective();
+  if (s.bomb) objective(planter);
 }

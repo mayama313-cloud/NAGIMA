@@ -129,11 +129,11 @@ for (const b of walls) {
   box(world, x, h - 0.05, z, w + 0.1, 0.15, d + 0.1, steel);
   if (big) {
     box(world, x, h - 1, z, w + 0.05, 1.7, d + 0.05, col);
-    for (let k = -w / 2 + 0.45; k < w / 2; k += 1.12) {
+    for (let k = -w / 2 + 0.45; k <= w / 2 - 0.45; k += 1.12) {
       box(world, x + k, h - 1, z, 0.9, 1, d + 0.08, steel);
       box(world, x + k, h - 0.78, z, 0.78, 0.38, d + 0.09, 0x538292);
     }
-    for (let k = -d / 2 + 0.55; k < d / 2; k += 1.15)
+    for (let k = -d / 2 + 0.55; k <= d / 2 - 0.445; k += 1.15)
       box(world, x, h - 1, z + k, w + 0.1, 0.95, 0.89, steel);
     box(world, x, h + 0.45, z, w * 0.52, 0.9, d * 0.55, 0x938977);
     for (let k = -w / 2 + 0.3; k < w / 2; k += 2.75)
@@ -265,6 +265,10 @@ const bomb = new T.Group();
 box(bomb, 0, 0.18, 0, 0.6, 0.36, 0.46, steel);
 box(bomb, 0, 0.37, 0, 0.46, 0.06, 0.3, gold);
 world.add(bomb);
+// Keep the weapon inside the player's clearance without changing its apparent size.
+const hands = new T.Group();
+hands.scale.setScalar(0.18);
+cam.add(hands);
 const weapons = [0, 1, 2, 3].map((g) => {
   const root = new T.Group(),
     long = g < 2,
@@ -298,7 +302,7 @@ const weapons = [0, 1, 2, 3].map((g) => {
   const flash = new T.Group();
   box(flash, 0, 0, -L * 0.86, 0.084, 0.075, 0.15, gold);
   root.add(flash);
-  cam.add(root);
+  hands.add(root);
   return { root, flash };
 });
 export function resize() {
@@ -319,7 +323,7 @@ export function draw(title: boolean, seconds: number) {
   } else {
     const gain = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
     const pos = cameraPosition(seconds, p.yaw + input.mx * gain);
-    cam.position.set(pos.x, p.y + (p.hp ? p.eye : 0.43), pos.z);
+    cam.position.set(pos.x, pos.y + (p.hp ? p.eye : 0.43), pos.z);
     cam.rotation.set(
       Math.max(-1.53, Math.min(1.53, p.pitch - input.my * gain)),
       -p.yaw - input.mx * gain,

@@ -69,9 +69,9 @@ test("diagonal and forward braking at arbitrary yaw, no speed overshoot", () => 
     tick();
     assert.equal(Math.hypot(p.vx, p.vz), 0);
     assert.equal(spread(p), 0.001);
-    run(6);
-    assert.equal(Math.hypot(p.vx, p.vz), 0);
     tick();
+    assert.ok(Math.hypot(p.vx, p.vz) <= 5.8 && p.vz > 0);
+    run(6);
     assert.ok(Math.hypot(p.vx, p.vz) <= 5.8 && p.vz > 0);
   }
 });

@@ -43,3 +43,9 @@ Node.js 22.13 以降（ローカル検証は 26）で、ルートから `npm run
 - `npm.cmd run build` で型検査と本番ビルドを実行します。
 - ゲーム時間は 1/128 秒単位で更新します。長時間の停止後は追いつき処理を125ミリ秒までに制限します。ブラウザのタイマー遅延や GPU 負荷によって実効レートは変動します。
 - 実装の参照先は [Stable Audio Playground](https://platform.stability.ai/playground) と [フリー音源の配布元一覧](https://github.com/Mcamento8/open-game-sfx-index/blob/main/SOURCES.md) です。
+
+## 入力遅延の計測
+
+開発サーバーのURLに `?latency=1` を付けて起動すると、計測が有効になります。プレイ中に開発者ツールのコンソールで `window.inputLatency.records` を確認してください。各記録の `eventAt` / `receivedAt` / `physicsAt` / `changedAt` / `drawnAt` は `performance.now()` と同じミリ秒基準で、物理Tick番号と描画フレーム番号も保存します。たとえば `physicsAt - receivedAt`、`changedAt - physicsAt`、`drawnAt - changedAt` で各区間を比較できます。記録は最大200件で、通常起動では計測しません。
+
+`drawnAt` はWebGL描画コマンドを提出した時刻であり、モニターの走査表示完了時刻ではありません。実際の表示遅延やGC停止は、ブラウザーのPerformance記録や高速度撮影と併用して確認してください。

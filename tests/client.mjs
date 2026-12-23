@@ -254,7 +254,16 @@ assert.ok(
 assert.equal(panners[m + 4].panningModel, "HRTF");
 assert.equal(panners[m + 4].positionX.value, p.x + 4);
 assert.ok(filters[m + 4].frequency.value < filters[m].frequency.value);
+const feed = [];
+ctx.fillText = (text, x, y) => {
+  if (text === "ally" || text === "enemy") feed.push([text, y, ctx.fillStyle]);
+};
+s.log.push(
+  { text: "ally", ally: true, expiry: s.tick + 500 },
+  { text: "enemy", ally: false, expiry: s.tick + 500 },
+);
 raf(100);
+assert.deepEqual(feed, [["ally", 39, "#65b8ff"], ["enemy", 68, "#ff7777"]]);
 console.log(
   "PASS simulated DOM, controls, persistence, canvas, 15 audio requests, spatial audio graph",
 );

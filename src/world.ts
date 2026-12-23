@@ -61,7 +61,9 @@ export function floorAt(x: number, z: number) {
 }
 function terrainHeight(x: number, z: number) {
   const u = Math.abs(x);
-  if (z < -19 || z > -15 || u <= 6 || u >= 21.6) return 0;
+  // Keep the body clear of the vertical sides, but use the foot centre
+  // along the slope so individual stairs remain climbable.
+  if (Math.abs(z + 17) >= 2 + actorRadius || u <= 6 || u >= 21.6) return 0;
   if (u < 12) return (u - 6) * 0.4;
   return u <= 18 ? 2.4 : Math.ceil((21.6 - u) / 0.3) * 0.2;
 }

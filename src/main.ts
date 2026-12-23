@@ -1,5 +1,7 @@
+import { latency } from "./latency.ts";
 import {
   dt,
+  requestJump,
   actors,
   p,
   input,
@@ -158,7 +160,8 @@ window.addEventListener("blur", () => {
   if (running) pause(false);
 });
 const pulses = new Set<string>();
-function press(code: string) {
+function press(code: string, event: Event) {
+  const received = latency ? performance.now() : 0;
   if (!p.hp) {
     const choice = action(code, true);
     if (choice) {
@@ -174,7 +177,10 @@ function press(code: string) {
   const key = action(code);
   if (!key) return;
   input.keys.add(key);
-  if (["KeyW", "KeyA", "KeyS", "KeyD"].includes(key)) input.taps.add(key);
+  const moving = ["KeyW", "KeyA", "KeyS", "KeyD"].includes(key);
+  if (moving) input.taps.add(key);
+  if (p.hp && !s.end && (moving || key === "Space"))
+    latency?.receive(code, key, event.timeStamp, received);
   switch (key) {
     case "Mouse0":
       input.held = input.shot = true;
@@ -193,7 +199,7 @@ function press(code: string) {
       input.slot = 2;
       break;
     case "Space":
-      input.jump = true;
+      requestJump(latency ? received : performance.now());
       break;
     case "KeyR":
       input.reload = true;
@@ -230,7 +236,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!e.repeat) {
     if (e.code === "Escape") pause(false);
-    else press(e.code);
+    else press(e.code, e);
   }
 });
 document.addEventListener("keyup", (e) => {
@@ -251,7 +257,7 @@ document.addEventListener(
 document.addEventListener("mousedown", (e) => {
   if (active(e)) {
     e.preventDefault();
-    press("Mouse" + e.button);
+    press("Mouse" + e.button, e);
   }
 });
 document.addEventListener("mouseup", (e) => {
@@ -270,7 +276,7 @@ document.addEventListener(
     if (!e.deltaY || e.timeStamp - lastWheel < 125) return;
     lastWheel = e.timeStamp;
     const code = e.deltaY < 0 ? "WheelUp" : "WheelDown";
-    press(code);
+    press(code, e);
     pulses.add(code);
   },
   { passive: false },
@@ -452,12 +458,12 @@ function overlay() {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
   }
-  for (let j = 0; j < 4; j++)
-    if (s.expiry[j] > s.tick) {
-      c.fillStyle = "#07161dbb";
-      c.fillRect(w - 251, 20 + j * 29, 230, 26);
-      text(s.log[j], w - 32, 39 + j * 29, white, small, "right");
-    }
+  for (let j = 0; j < s.log.length; j++) {
+    const entry = s.log[j];
+    c.fillStyle = "#07161de6";
+    c.fillRect(w - 251, 20 + j * 29, 230, 26);
+    text(entry.text, w - 32, 39 + j * 29, entry.ally ? "#65b8ff" : "#ff7777", small, "right");
+  }
   if (s.hurt) {
     c.strokeStyle = "#ff382985";
     c.lineWidth = s.hurt;
@@ -514,7 +520,7 @@ function simulate() {
   acc += Math.min(125, now - last);
   last = now;
   while (acc >= dt * 1000) {
-    tick();
+    tick(now);
     for (const code of pulses) release(code);
     pulses.clear();
     steps++;
@@ -541,6 +547,7 @@ function frame(now: number) {
     }
   }
   draw(!started, running ? acc / 1000 : 0);
+  if (running) latency?.drawn();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
