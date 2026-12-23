@@ -466,6 +466,22 @@ function radar() {
   const x = 91 + p.x * 3,
     y = 118 + p.z * 3;
   c.drawImage(map, 19, 46);
+  // The normal-sound hearing radius is half the minimap's 48-unit width.
+  // Clip the translucent circle to the minimap viewport.
+  c.save();
+  c.beginPath();
+  c.rect(19, 46, 144, 144);
+  c.clip();
+  c.globalAlpha = 0.18;
+  c.fillStyle = white;
+  c.beginPath();
+  c.arc(x, y, 24 * 3, 0, Math.PI * 2);
+  c.fill();
+  c.globalAlpha = 0.48;
+  c.strokeStyle = white;
+  c.lineWidth = 1;
+  c.stroke();
+  c.restore();
   if (s.bomb) {
     c.fillStyle = "#77edfa";
     for (let j = 1; j < 5; j++) {

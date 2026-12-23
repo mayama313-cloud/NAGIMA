@@ -54,13 +54,13 @@ export const dropPhysicsTuning = {
   handHeight: 0.9,
 };
 export const movementTuning = {
-  groundAccelerationRate: -Math.log(0.05) / 0.2,
+  groundAccelerationRate: -Math.log(0.05) / 0.5,
   counterBrakeAcceleration: 48,
   counterAccelerationRate: -Math.log(0.05) / 0.2,
   releaseDecelerationRate: 12,
   airControlGain: 0.06,
   knifeSpeedMultiplier: 1.08,
-  runSpeed: 5.8,
+  runSpeed: 3.8,
   walkSpeed: 2.55,
   crouchSpeed: 1.85,
 };
@@ -75,9 +75,9 @@ export const knifeStats = {
 };
 export const visionTuning = { playerRange: 32, playerFov: 76 };
 export const botDifficultyProfiles = [
-  { reactionSeconds: 0.34, scanTicks: 12, viewRange: 25, viewFov: 105, aimRate: 1.5, initialError: 0.12, tracking: 0.12, prediction: 0, aimTolerance: 0.04, headChance: 0.04, hearing: 0.55, noiseError: 5, awareness: 0.25, step: 0, crouch: 0, walk: 0 },
-  { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 3, initialError: 0.09, tracking: 0.3, prediction: 0.12, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 3.8, awareness: 0.48, step: 0.08, crouch: 0, walk: 0.2 },
-  { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 6, initialError: 0.06, tracking: 0.52, prediction: 0.28, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 2.7, awareness: 0.68, step: 0.36, crouch: 0, walk: 0.48 },
+  { reactionSeconds: 0.34, scanTicks: 12, viewRange: 25, viewFov: 105, aimRate: 1.5, initialError: 0.12, tracking: 0.12, prediction: 0, aimTolerance: 0.04, headChance: 0.04, hearing: 0.55, noiseError: 5, awareness: 0.25, step: 0, crouch: 0.12, walk: 0 },
+  { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 3, initialError: 0.09, tracking: 0.3, prediction: 0.12, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 3.8, awareness: 0.48, step: 0.08, crouch: 0.2, walk: 0.2 },
+  { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 6, initialError: 0.06, tracking: 0.52, prediction: 0.28, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 2.7, awareness: 0.68, step: 0.36, crouch: 0.3, walk: 0.48 },
   { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 165, aimRate: 10, initialError: 0.045, tracking: 0.72, prediction: 0.52, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 1.8, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
   { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 180, aimRate: 16, initialError: 0.025, tracking: 0.9, prediction: 0.78, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 1.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
 ];
@@ -150,6 +150,18 @@ class Actor {
   walkDecisionTick = 0;
   strafeUntil = 0;
   strafeCooldown = 0;
+  // Visibility-triggered peek movement. 1=normal, 2=overpeek, 3=jiggle-out, 4=jiggle-return.
+  peekMode = 0;
+  peekUntil = 0;
+  peekReturnUntil = 0;
+  peekCooldown = 0;
+  peekWasVisible = false;
+  peekVisibilityInitialized = false;
+  peekTarget = -1;
+  peekDirX = 0;
+  peekDirZ = 0;
+  peekSideX = 0;
+  peekSideZ = 0;
   crouchUntil = 0;
   crouchCooldown = 0;
   goal = 0;
@@ -179,6 +191,9 @@ class Actor {
   jumpPeekDirX = 0;
   jumpPeekDirZ = 0;
   jumpPeekBlocked = 0;
+  jumpPeekState = 0; // 0=inactive, 1=jumping out, 2=returning to cover
+  jumpPeekConfidence = 0;
+  jumpPeekDecisionTick = 0;
   diedLastRound = false;
   finisher = 0;
   finisherTarget = -1;
@@ -773,10 +788,16 @@ function spawn(a: Actor) {
   a.heardTick = -Infinity;
   a.walkUntil = a.walkDecisionTick = 0;
   a.strafeUntil = a.strafeCooldown = a.crouchUntil = a.crouchCooldown = 0;
+  a.peekMode = a.peekUntil = a.peekReturnUntil = a.peekCooldown = 0;
+  a.peekWasVisible = false;
+  a.peekVisibilityInitialized = false;
+  a.peekTarget = -1;
+  a.peekDirX = a.peekDirZ = a.peekSideX = a.peekSideZ = 0;
   a.botJumpUntil = a.botJumpCooldown = a.botJumpBlocked = 0;
   a.overpeekUntil = a.overpeekCooldown = a.overpeekBlocked = 0;
   a.overpeekTarget = -1;
   a.jumpPeekUntil = a.jumpPeekCooldown = a.jumpPeekBlocked = 0;
+  a.jumpPeekState = a.jumpPeekConfidence = a.jumpPeekDecisionTick = 0;
   a.apexCrouch = a.apexCrouchUsed = false;
   a.navGoalX = a.navGoalZ = NaN;
   a.navStuckTicks = a.navDetourUntil = 0;
@@ -1462,6 +1483,81 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   }
   return true;
 }
+// Start a deliberate peek when an enemy first becomes visible. Lower difficulties
+// use a simple forward peek; higher difficulties mix normal, over- and jiggle-peeks.
+function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botProfile>, now: number) {
+  if (now < a.peekCooldown || a.peekMode !== 0) return;
+  const level = botDifficulty;
+  let mode = 1;
+  const roll = Math.random();
+  if (level === 3) {
+    mode = roll < 0.24 ? 2 : 1;
+  } else if (level === 4) {
+    mode = roll < 0.28 ? 3 : roll < 0.52 ? 2 : 1;
+  } else if (level >= 5) {
+    mode = roll < 0.36 ? 3 : roll < 0.68 ? 2 : 1;
+  }
+
+  // Preserve the bot's current travel direction when it is already moving.
+  // If it was stationary at the instant of spotting the enemy, advance toward them.
+  const velocity = Math.hypot(a.vx, a.vz);
+  const towardX = target.x - a.x;
+  const towardZ = target.z - a.z;
+  const towardLength = Math.hypot(towardX, towardZ) || 1;
+  const directionX = velocity > 0.2 ? a.vx / velocity : towardX / towardLength;
+  const directionZ = velocity > 0.2 ? a.vz / velocity : towardZ / towardLength;
+  a.peekDirX = directionX;
+  a.peekDirZ = directionZ;
+  // Jiggle movement is perpendicular to the enemy's line of sight.
+  const side = Math.random() < 0.5 ? -1 : 1;
+  a.peekSideX = (-towardZ / towardLength) * side;
+  a.peekSideZ = (towardX / towardLength) * side;
+  a.peekMode = mode;
+  if (mode === 3) {
+    a.peekUntil = now + 9 + Math.round(profile.awareness * 5);
+    a.peekReturnUntil = a.peekUntil + 9 + Math.round(profile.awareness * 5);
+  } else if (mode === 2) {
+    a.peekUntil = now + 58 + Math.round(profile.awareness * 24);
+    a.peekReturnUntil = 0;
+  } else {
+    a.peekUntil = now + 36 + Math.round(profile.awareness * 20);
+    a.peekReturnUntil = 0;
+  }
+  a.peekTarget = target.id;
+  a.peekCooldown = a.peekUntil + (mode === 3 ? 42 : 76) + Math.round((1 - profile.awareness) * 48);
+}
+
+function updateBotPeekMovement(a: Actor, now: number, speed: number) {
+  if (a.peekMode === 0) return false;
+  if (a.peekMode === 3 && now >= a.peekUntil) a.peekMode = 4;
+  if (a.peekMode === 4 && now >= a.peekReturnUntil) {
+    a.peekMode = 0;
+    a.peekTarget = -1;
+    return false;
+  }
+  if ((a.peekMode === 1 || a.peekMode === 2) && now >= a.peekUntil) {
+    a.peekMode = 0;
+    a.peekTarget = -1;
+    return false;
+  }
+  const x = a.peekMode === 3 ? a.peekSideX
+    : a.peekMode === 4 ? -a.peekSideX
+    : a.peekDirX;
+  const z = a.peekMode === 3 ? a.peekSideZ
+    : a.peekMode === 4 ? -a.peekSideZ
+    : a.peekDirZ;
+  const beforeX = a.x;
+  const beforeZ = a.z;
+  move(a, x, z, speed);
+  // A wall or another actor can block a peek. Do not keep forcing movement
+  // against the obstruction; end this peek cleanly instead.
+  if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001) {
+    a.peekMode = 0;
+    a.peekTarget = -1;
+  }
+  return true;
+}
+
 function planting(a: Actor) {
   return (
     s.bomb && !s.planted && s.carrier === a.id &&
@@ -1525,9 +1621,109 @@ function player(locked: boolean, now?: number) {
   if (input.pickup) tryPickup(p);
   if (input.drop) dropCurrentWeapon(p);
 }
+// Enemy-location confidence decays continuously with the age of each clue.
+// Direct sight is strongest; teammate sightings and sound are weaker memories.
+function botEnemyConfidence(
+  a: Actor,
+  personallyVisible: boolean,
+  shared: EnemySighting | undefined,
+  now: number,
+) {
+  if (personallyVisible) return 1;
+  let confidence = 0;
+  if (shared) {
+    const ageSeconds = shared.visible ? 0 : Math.max(0, now * dt - shared.lostAt);
+    // Teammate sighting confidence scales with bot difficulty: level 1 starts
+    // lower, while level 5 trusts a teammate's live visual confirmation fully.
+    const teammateVisualConfidence = 0.55 + ((botDifficulty - 1) / 4) * 0.45;
+    confidence = Math.max(
+      confidence,
+      teammateVisualConfidence * Math.exp(-ageSeconds / 3.8),
+    );
+  }
+  if (Number.isFinite(a.heardTick) && a.heardTick >= 0) {
+    const ageSeconds = Math.max(0, (now - a.heardTick) * dt);
+    // A sound starts below visual confidence. At five seconds it remains a
+    // medium-strength clue, then gradually fades instead of expiring abruptly.
+    confidence = Math.max(
+      confidence,
+      0.66 * Math.exp(-ageSeconds / 12),
+    );
+  }
+  return confidence;
+}
+
+function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence: number, now: number) {
+  if (a.jumpPeekState !== 0 || now < a.jumpPeekCooldown ||
+      a.y !== floorAt(a.x, a.z) || a.vy !== 0 || a.peekMode !== 0) return false;
+  const dx = targetX - a.x,
+    dz = targetZ - a.z,
+    distance = Math.hypot(dx, dz);
+  if (distance < 2.5 || distance > 28) return false;
+  a.jumpPeekOriginX = a.x;
+  a.jumpPeekOriginZ = a.z;
+  a.jumpPeekDirX = dx / distance;
+  a.jumpPeekDirZ = dz / distance;
+  a.jumpPeekConfidence = confidence;
+  a.jumpPeekState = 1;
+  a.jumpPeekTurnTick = now + 44;
+  a.jumpPeekUntil = now + 112;
+  a.jumpPeekBlocked = 0;
+  a.jumpPeekCooldown = now + 1280 + Math.round((1 - botProfile().awareness) * 640);
+  a.vy = jumpSpeed;
+  a.apexCrouch = false;
+  a.apexCrouchUsed = false;
+  sound(a, 11);
+  return true;
+}
+
+function updateBotJumpPeek(a: Actor, now: number, speed: number) {
+  if (a.jumpPeekState === 0) return false;
+  if (now >= a.jumpPeekUntil) {
+    a.jumpPeekState = 0;
+    a.jumpPeekBlocked = 0;
+    a.apexCrouch = false;
+    return false;
+  }
+  if (a.jumpPeekState === 1 && (a.vy <= 0 || now >= a.jumpPeekTurnTick))
+    a.jumpPeekState = 2;
+  let dx: number, dz: number;
+  if (a.jumpPeekState === 1) {
+    dx = a.jumpPeekDirX;
+    dz = a.jumpPeekDirZ;
+  } else {
+    dx = a.jumpPeekOriginX - a.x;
+    dz = a.jumpPeekOriginZ - a.z;
+    const remaining = Math.hypot(dx, dz);
+    if (remaining < 0.14 && a.y === floorAt(a.x, a.z) && a.vy === 0) {
+      a.jumpPeekState = 0;
+      a.jumpPeekBlocked = 0;
+      return true;
+    }
+    if (remaining > 1e-6) { dx /= remaining; dz /= remaining; }
+  }
+  const beforeX = a.x, beforeZ = a.z;
+  move(a, dx, dz, speed);
+  if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001)
+    a.jumpPeekBlocked++;
+  else
+    a.jumpPeekBlocked = 0;
+  if (a.jumpPeekBlocked >= 4) {
+    a.jumpPeekState = 0;
+    a.jumpPeekBlocked = 0;
+    a.apexCrouch = false;
+    return false;
+  }
+  return true;
+}
+
 export function updateBot(a: Actor) {
   const profile = botProfile(),
     now = s.tick;
+  let crouching = now < a.crouchUntil;
+  // Crouch posture is maintained outside combat too, so a bot cannot remain
+  // visually crouched after its investigation/engagement branch ends.
+  a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
   let nearest = Infinity,
     enemy = -1;
   if ((now + a.id) % profile.scanTicks === 0) {
@@ -1566,6 +1762,17 @@ export function updateBot(a: Actor) {
   }
   const b = actors[a.target],
     personallyVisible = !!b && b.hp > 0 && canSee(a, b);
+  if (!a.peekVisibilityInitialized) {
+    // Do not mistake an enemy already visible at round start for a wall peek.
+    a.peekVisibilityInitialized = true;
+    a.peekWasVisible = personallyVisible;
+  } else if (personallyVisible && b) {
+    if (!a.peekWasVisible || a.peekTarget !== b.id)
+      startBotPeek(a, b, profile, now);
+    a.peekWasVisible = true;
+  } else {
+    a.peekWasVisible = false;
+  }
   if (a.lastNoiseSerial < noiseSerial) {
     for (const noise of botNoiseEvents) {
       if (
@@ -1577,8 +1784,9 @@ export function updateBot(a: Actor) {
       const dx = noise.x - a.x,
         dz = noise.z - a.z,
         distance = Math.hypot(dx, dz),
-        radius = (noise.id < 4 ? 55 : noise.id === 4 || noise.id === 15 ? 20 : 28) *
-          profile.hearing;
+        // Gunshots (weapon sound IDs 0-3) travel across the entire map.
+        // Other sounds are limited to the same half-map hearing radius as the player.
+        radius = noise.id < 4 ? 100 : 24;
       if (distance > radius) continue;
       a.heardTarget = noise.actor;
       a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
@@ -1602,6 +1810,32 @@ export function updateBot(a: Actor) {
         best = distance;
         shared = sighting;
       }
+    }
+  }
+  const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
+  if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
+      now >= a.jumpPeekCooldown && !personallyVisible && !a.safe) {
+    a.jumpPeekDecisionTick = now + 64;
+    const hasLocationClue = shared !== undefined ||
+      (Number.isFinite(a.heardTick) && a.heardTick >= 0);
+    if (hasLocationClue && enemyConfidence >= 0.28 && enemyConfidence <= 0.58) {
+      const clueX = shared?.x ?? a.heardX;
+      const clueZ = shared?.z ?? a.heardZ;
+      const chance = 0.075 * profile.awareness *
+        (1 - Math.abs(enemyConfidence - 0.43) / 0.3);
+      if (Math.random() < Math.max(0.008, chance))
+        startBotJumpPeek(a, clueX, clueZ, enemyConfidence, now);
+    } else if (!hasLocationClue && Math.random() < 0.0015 * profile.awareness) {
+      // With no information at all, jump-peeking is deliberately exceptional.
+      const directionX = Math.sin(a.yaw),
+        directionZ = -Math.cos(a.yaw);
+      startBotJumpPeek(
+        a,
+        a.x + directionX * 8,
+        a.z + directionZ * 8,
+        0,
+        now,
+      );
     }
   }
   const investigateX = personallyVisible ? b!.x : shared?.x ??
@@ -1659,9 +1893,9 @@ export function updateBot(a: Actor) {
     const threat = personallyVisible && targetFacing(a, b!),
       recentShot = botNoiseEvents.some((noise) =>
         noise.team !== a.team && noise.id < 4 && now - noise.tick <= 20 &&
-        Math.hypot(noise.x - a.x, noise.z - a.z) < 24 * profile.hearing,
+        Math.hypot(noise.x - a.x, noise.z - a.z) < 100,
       ),
-      threatened = threat || recentShot;
+      threatened = threat || recentShot || (personallyVisible && distance < 18);
     if (canFire) shoot(a);
     const nearEnemy = personallyVisible
       ? distance < 13
@@ -1675,22 +1909,33 @@ export function updateBot(a: Actor) {
     const walking = now < a.walkUntil,
       wantsStrafe = profile.step > 0 && threatened &&
         now >= a.strafeCooldown && Math.random() < profile.step * 0.14,
-      wantsCrouch = profile.crouch > 0 && threatened &&
-        now >= a.crouchCooldown && Math.random() < profile.crouch * 0.06;
+      wantsCrouch = threatened && now >= a.crouchCooldown &&
+        (now + a.id * 7) % 16 === 0 && Math.random() < profile.crouch * 0.55;
     if (wantsStrafe) {
       a.strafeUntil = now + 18 + Math.round(profile.step * 18);
       a.strafeCooldown = now + 70 + Math.round((1 - profile.step) * 100);
     }
     if (wantsCrouch) {
-      a.crouchUntil = now + 30 + Math.round(profile.crouch * 45);
-      a.crouchCooldown = a.crouchUntil + 90;
+      a.crouchUntil = now + 30 + Math.round(profile.crouch * 24);
+      a.crouchCooldown = a.crouchUntil + 110 + Math.round((1 - profile.crouch) * 45);
     }
-    const crouching = now < a.crouchUntil,
-      previousEye = a.eye;
-    a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
+    crouching = now < a.crouchUntil;
     const moving = now < a.strafeUntil;
-    if (s.planted && a.team !== 1) {
-      moveBotTo(a, s.bx, s.bz, walking ? movementTuning.walkSpeed : 3.5);
+    const peekSpeed = crouching
+      ? movementTuning.crouchSpeed
+      : walking ? movementTuning.walkSpeed : 3.5;
+    const jumpPeeking = updateBotJumpPeek(a, now, 3.25);
+    const peeking = jumpPeeking || updateBotPeekMovement(a, now, peekSpeed);
+    if (peeking) {
+      // The peek movement intentionally takes precedence over reactive strafing:
+      // spotting an enemy must not instantly cancel the direction of the peek.
+    } else if (s.planted && a.team !== 1) {
+      moveBotTo(
+        a,
+        s.bx,
+        s.bz,
+        crouching ? movementTuning.crouchSpeed : walking ? movementTuning.walkSpeed : 3.5,
+      );
     } else if (moving) {
       const sign = a.id % 2 ? 1 : -1,
         speed = crouching
@@ -1700,18 +1945,27 @@ export function updateBot(a: Actor) {
             : 3.5;
       move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, speed);
     } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil)) {
-      moveBotTo(a, investigateX!, investigateZ!, walking ? 2.55 : 3.5);
+      moveBotTo(
+        a,
+        investigateX!,
+        investigateZ!,
+        crouching ? movementTuning.crouchSpeed : walking ? movementTuning.walkSpeed : 3.5,
+      );
     } else {
       move(a, 0, 0, 0);
     }
-    if (Math.abs(previousEye - a.eye) < 1e-5 && !crouching && profile.crouch === 0)
-      a.eye = 1.6;
     return;
   }
   if (a.aimTarget !== -1) {
     a.aimTarget = -1;
     a.target = -1;
   }
+  if (updateBotJumpPeek(a, now, 3.25)) return;
+  if (a.peekMode !== 0 && updateBotPeekMovement(
+    a,
+    now,
+    now < a.crouchUntil ? movementTuning.crouchSpeed : 3.5,
+  )) return;
   if (s.bomb && !retrieving && updateBotPickup(a)) return;
   let [x, z] = patrol[a.goal];
   if (s.bomb) {
@@ -1740,10 +1994,11 @@ export function updateBot(a: Actor) {
   if (!b) a.yaw = Math.atan2(x - a.x, -(z - a.z));
   const heardNearby = now < a.heardUntil &&
     Math.hypot(a.heardX - a.x, a.heardZ - a.z) < 12,
-    patrolSpeed = !bombAttacker && (heardNearby || shared !== undefined)
-      ? movementTuning.walkSpeed
-      : 3.5;
-  a.eye += (1.6 - a.eye) * 0.22;
+    patrolSpeed = crouching
+      ? movementTuning.crouchSpeed
+      : !bombAttacker && (heardNearby || shared !== undefined)
+        ? movementTuning.walkSpeed
+        : 3.5;
   if (!moveBotTo(a, x, z, patrolSpeed) &&
       !(s.bomb && s.planted && a.team !== 1)) {
     let alternative = -1,
