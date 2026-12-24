@@ -252,7 +252,7 @@ for (const g of parts) g.dispose();
 parts.length = 0;
 // 武器モデル。手持ち・ボット・落ちている武器で共通。前方は -Z。
 const tube = new T.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2);
-const muzzleZ = [-0.6, -1.02, -0.15, -0.25];
+const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62];
 function part(
   parent: T.Object3D,
   geo: T.BufferGeometry,
@@ -321,6 +321,14 @@ function gunModel(gun: number) {
     b(black, -0.082, 0.052, 0.052, 0.12, 0.065, -0.22);
     b(black, -0.052, -0.005, 0.014, 0.012, 0.07);
     b(black, 0.053, -0.125, 0.012, 0.018, 0.015);
+  } else if (gun === 4) {
+    // BirdStone: 上下2連の太い銃身と、青いポンプ
+    b(dark, 0, -0.01, 0.1, 0.12, 0.3);
+    t(silver, 0.035, -0.39, 0.032, 0.46);
+    t(black, -0.028, -0.36, 0.026, 0.4);
+    b(0x2f6f8f, -0.03, -0.32, 0.095, 0.075, 0.16);
+    b(black, -0.1, 0.09, 0.055, 0.13, 0.07, -0.3);
+    b(wood, -0.035, 0.27, 0.075, 0.12, 0.2, 0.12);
   } else {
     // Deagle: 大きい銀色のスライド
     b(silver, 0.035, -0.04, 0.095, 0.095, 0.34);
@@ -340,7 +348,7 @@ const bots = actors.map(() => {
     left = new T.Group(),
     right = new T.Group();
   root.add(vest, flash, left, right);
-  const guns = [0, 1, 2, 3].map((g) => {
+  const guns = [0, 1, 2, 3, 4].map((g) => {
     const model = gunModel(g);
     model.position.set(0.17, 1.33, -0.48);
     model.scale.setScalar(1.15);
@@ -377,13 +385,13 @@ const equipMotions = [
   { x: 0.08, y: 0.09, z: 0.02, pitch: -0.12, yaw: -0.04, roll: -0.18 },
   { x: 0.18, y: 0.22, z: 0.05, pitch: 0.32, yaw: -0.5, roll: 0.82 },
 ];
-const weapons = [0, 1, 2, 3].map((g) => {
+const weapons = [0, 1, 2, 3, 4].map((g) => {
   const root = gunModel(g),
     skin = 0x493e36;
   // 右手
   box(root, 0, -0.14, 0.09, 0.118, 0.11, 0.13, skin);
   box(root, 0, -0.21, 0.24, 0.14, 0.15, 0.32, steel);
-  if (g < 2) {
+  if (g < 2 || g === 4) {
     // 左手
     box(root, -0.023, -0.076, -0.27, 0.145, 0.09, 0.12, skin);
     box(root, -0.127, -0.165, -0.19, 0.34, 0.125, 0.14, steel, 0.56);
@@ -446,6 +454,25 @@ const tracerGeometry = new T.BoxGeometry(1, 1, 1),
   }),
   tracerAxis = new T.Vector3(0, 0, 1),
   tracerDirection = new T.Vector3();
+const muzzle = new T.Vector3(),
+  muzzleTurn = new T.Euler(0, 0, 0, "YXZ");
+function muzzlePosition(tracer: (typeof tracers)[number]) {
+  const a = actors[tracer.shooter],
+    viewer = viewActor(),
+    first = a === viewer,
+    z = muzzleZ[tracer.gun];
+  if (first && s.zoom) return muzzle.set(tracer.x, tracer.y - 0.18, tracer.z);
+  if (first)
+    // 手持ちモデルの銃口。画面上の位置を変えずに、体の近くまで縮めて置く
+    muzzle.set(0.215, -0.217, -0.48 + z).multiplyScalar(0.5);
+  else muzzle.set(0.17, 1.33, -0.48 + z * 1.15);
+  muzzleTurn.set(first ? a.pitch : 0, -a.yaw, 0);
+  muzzle.applyEuler(muzzleTurn);
+  muzzle.x += a.x;
+  muzzle.y += first ? a.y + a.eye : a.y;
+  muzzle.z += a.z;
+  return muzzle;
+}
 function syncTracers(title: boolean) {
   for (let i = 0; i < tracers.length; i++) {
     const tracer = tracers[i],
@@ -456,10 +483,11 @@ function syncTracers(title: boolean) {
       continue;
     }
     if (mesh.userData.serial !== tracer.serial) {
+      const from = muzzlePosition(tracer);
       tracerDirection.set(
-        tracer.endX - tracer.x,
-        tracer.endY - tracer.y,
-        tracer.endZ - tracer.z,
+        tracer.endX - from.x,
+        tracer.endY - from.y,
+        tracer.endZ - from.z,
       );
       const length = tracerDirection.length();
       if (length < 0.1) {
@@ -467,9 +495,9 @@ function syncTracers(title: boolean) {
         continue;
       }
       mesh.position.set(
-        (tracer.x + tracer.endX) / 2,
-        (tracer.y + tracer.endY) / 2,
-        (tracer.z + tracer.endZ) / 2,
+        (from.x + tracer.endX) / 2,
+        (from.y + tracer.endY) / 2,
+        (from.z + tracer.endZ) / 2,
       );
       mesh.quaternion.setFromUnitVectors(tracerAxis, tracerDirection.normalize());
       mesh.scale.set(0.035, 0.035, length);
@@ -567,7 +595,7 @@ export function draw(title: boolean, seconds: number) {
       (b.vest.children[j] as T.Mesh).material =
         mat.get(color) ?? mat.get(steel)!;
   }
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < weapons.length; i++) {
     const v = weapons[i];
     v.root.visible =
       !title && viewer.hp > 0 && !viewer.knifeEquipped && viewer.gun === i && !s.zoom;

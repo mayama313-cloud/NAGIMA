@@ -22,6 +22,10 @@ import {
   buyArmor,
   weaponPrices,
   armorPrice,
+  buyBruteArmor,
+  bruteArmorPrice,
+  isPrimary,
+  shotgunCone,
   aimedDroppedWeapon,
   viewActor,
   addMapPing,
@@ -37,6 +41,7 @@ import {
   keyName,
   cancelCapture,
   applyFullscreen,
+  spreadCircle,
 } from "./settings.ts";
 import { walls, area, trace, floorAt } from "./world.ts";
 import { listen, music, selectAudio, titles, unlock } from "./audio.ts";
@@ -169,11 +174,20 @@ el("shopResume").onclick = lockGame;
 let last = 0,
   acc = 0,
   shop = false;
+// index.htmlを変えずに、BirdStoneとブルートアーマーの項目を追加する
+const shopButton = (after: string, id: string, label: string) =>
+  el(after).insertAdjacentHTML("afterend",
+    `<button id="${id}" class="shopItem"><span>${label}</span><small id="${id}-detail"></small></button>`);
+shopButton("buy-awp", "buy-birdstone", "BirdStone");
+shopButton("buy-armor", "buy-brute", "ブルートアーマー");
+primary.add(new Option("BirdStone"));
+const primaryGuns = [0, 1, 4]; // 選択欄の順番と武器番号の対応
 const shopWeapons = [
   { gun: 2, id: "buy-pistol" },
   { gun: 3, id: "buy-deagle" },
   { gun: 0, id: "buy-ak" },
   { gun: 1, id: "buy-awp" },
+  { gun: 4, id: "buy-birdstone" },
 ];
 const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
 function refreshShop(message = "") {
@@ -192,16 +206,25 @@ function refreshShop(message = "") {
         : dollars(price) + "　購入後 " + dollars(p.cash - price);
   }
   const armorButton = el("buy-armor") as HTMLButtonElement;
-  armorButton.disabled = !s.buyTicks || p.cash < armorPrice || p.armor >= 100;
-  el("buy-armor-detail").textContent = p.armor >= 100
-    ? dollars(armorPrice) + "　装備済み"
+  armorButton.disabled = !s.buyTicks || p.cash < armorPrice || p.armor >= 50;
+  (el("buy-brute") as HTMLButtonElement).disabled =
+    !s.buyTicks || p.cash < bruteArmorPrice || p.armor >= 100;
+  el("buy-brute-detail").textContent = p.armor >= 100
+    ? dollars(bruteArmorPrice) + " 装備済み (AR 100)"
+    : p.cash < bruteArmorPrice
+      ? dollars(bruteArmorPrice) + " 資金不足"
+      : dollars(bruteArmorPrice) + " AR 100 (購入後 " + dollars(p.cash - bruteArmorPrice) + ")";
+  el("buy-armor-detail").textContent = p.armor >= 50
+    ? dollars(armorPrice) + " 装備済み (AR " + p.armor + ")"
     : p.cash < armorPrice
-      ? dollars(armorPrice) + "　資金不足"
-      : dollars(armorPrice) + "　購入後 " + dollars(p.cash - armorPrice);
+      ? dollars(armorPrice) + " 資金不足"
+      : dollars(armorPrice) + " AR 50 (購入後 " + dollars(p.cash - armorPrice) + ")";
 }
 for (const item of shopWeapons)
   el(item.id).onclick = () =>
     refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
+el("buy-brute").onclick = () =>
+  refreshShop(buyBruteArmor() ? "ブルートアーマーを購入しました" : "購入できません");
 el("buy-armor").onclick = () =>
   refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
 const moveKeys = [
@@ -391,7 +414,7 @@ document.addEventListener("pointerlockchange", () => {
     shopPanel.hidden = true;
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
-    const first = primary.selectedIndex,
+    const first = primaryGuns[primary.selectedIndex],
       second = side.selectedIndex + 2;
     const replace = first !== s.primary || second !== s.side;
     if (!started || changed) {
@@ -446,7 +469,10 @@ function press(code: string, event: Event) {
     const choice = action(code, true);
     if (choice) {
       const i = Number(choice.slice(5)) - 1;
-      if (i < 2) s.primary = primary.selectedIndex = i;
+      if (isPrimary(i)) {
+        s.primary = i;
+        primary.selectedIndex = primaryGuns.indexOf(i);
+      }
       else {
         s.side = i;
         side.selectedIndex = i - 2;
@@ -475,7 +501,7 @@ function press(code: string, event: Event) {
       break;
     case "WheelUp":
     case "WheelDown":
-      input.slot = p.gun < 2 ? 2 : 1;
+      input.slot = isPrimary(p.gun) ? 2 : 1;
       break;
     case "Digit1":
       input.slot = 1;
@@ -883,7 +909,10 @@ function overlay() {
     c.fillRect(0, y, w, 1);
     c.fillRect(x, 0, 1, h);
   } else {
-    cross(c, x, y, spread(p) * h * 0.58);
+    // 画角76度で、角度(ラジアン)を画面上の半径(px)に直す
+    if (p.gun !== 4 || p.knifeEquipped ||
+        !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
+      cross(c, x, y, spread(p) * h * 0.58);
   }
   if (s.hit) {
     c.fillStyle = s.head ? gold : white;

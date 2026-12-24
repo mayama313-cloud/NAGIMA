@@ -28,6 +28,7 @@ const dead: Record<string, string> = {
   Digit2: "復帰時 AWP",
   Digit3: "復帰時 Pistol",
   Digit4: "復帰時 Deagle",
+  Digit5: "復帰時 BirdStone",
 };
 const defaults = {
   sens: 1,
@@ -46,6 +47,7 @@ const defaults = {
   mode: "auto",
   track: 0,
   fullscreen: false,
+  sgcircle: false,
 };
 const cfg = { ...defaults };
 const groups = [labels, dead];
@@ -141,6 +143,26 @@ el("reticle").insertAdjacentHTML(
   "beforebegin",
   '<label>フルスクリーン<input id="fullscreen" type="checkbox"></label>',
 );
+el("reticle").insertAdjacentHTML(
+  "beforebegin",
+  '<label>SG所持中は拡散範囲の円にする<input id="sgcircle" type="checkbox"></label>',
+);
+// 設定がONならBirdStoneの散弾が収まる円を描いて true を返す
+export function spreadCircle(
+  c: CanvasRenderingContext2D, x: number, y: number, radius: number,
+) {
+  if (!cfg.sgcircle) return false;
+  c.save();
+  for (const [width, color] of [[cfg.width + 2, "#061115"], [cfg.width, cfg.color]] as const) {
+    c.lineWidth = width;
+    c.strokeStyle = color;
+    c.beginPath();
+    c.arc(x, y, radius, 0, Math.PI * 2);
+    c.stroke();
+  }
+  c.restore();
+  return true;
+}
 export function applyFullscreen() {
   if (cfg.fullscreen && !document.fullscreenElement)
     document.documentElement.requestFullscreen?.().catch(() => {});

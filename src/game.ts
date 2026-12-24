@@ -14,15 +14,20 @@ import {
 } from "./world.ts";
 
 export const dt = 1 / 128,
-  guns = ["AK", "AWP", "Pistol", "Deagle"],
-  weaponPrices = [3000, 5000, 0, 1000],
+  guns = ["AK", "AWP", "Pistol", "Deagle", "BirdStone"],
+  weaponPrices = [3000, 5000, 0, 1000, 2000],
   armorPrice = 1000,
-  cap = [30, 5, 20, 7],
-  damage = [39, 145, 27, 68],
-  headDamage = [156, 200, 88, 182],
-  delay = [13, 175, 16, 32],
-  equipTicks = [52, 103, 13, 26],
-  kick = [0.016, 0.061, 0.008, 0.044];
+  bruteArmorPrice = 4000,
+  cap = [30, 5, 20, 7, 6],
+  damage = [39, 145, 27, 68, 13], // BirdStoneは1発あたり
+  headDamage = [156, 200, 88, 182, 26],
+  delay = [13, 175, 16, 32, 110],
+  equipTicks = [52, 103, 13, 26, 77],
+  kick = [0.016, 0.061, 0.008, 0.044, 0.05];
+export const shotgunPellets = 10;
+export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4;
+// BirdStoneの散弾が収まる円の半径（ラジアン）
+export const shotgunCone = (a: Actor) => 0.055 + (spread(a) - 0.001) * 0.5;
 export type DroppedWeapon = {
   id: number;
   gun: number;
@@ -39,6 +44,8 @@ export const tracers = Array.from({ length: 96 }, () => ({
   serial: 0,
   tick: 0,
   team: 0,
+  shooter: 0,
+  gun: 0,
   x: 0,
   y: 0,
   z: 0,
@@ -501,8 +508,8 @@ function dropHeldWeapon(a: Actor, gun: number) {
 export function dropCurrentWeapon(a: Actor = p) {
   if (!s.bomb || !a.hp) return false;
   const gun = a.gun,
-    primary = gun < 2 && a.primaryGun === gun,
-    side = gun >= 2 && a.sideGun === gun,
+    primary = isPrimary(gun) && a.primaryGun === gun,
+    side = !isPrimary(gun) && a.sideGun === gun,
     fallback = primary ? a.sideGun : side ? a.primaryGun : -1;
   if ((!primary && !side) || fallback < 0) return false;
   dropHeldWeapon(a, gun);
@@ -557,14 +564,14 @@ function updateDroppedWeapons() {
   }
 }
 export function canPickUpDroppedWeapon(a: Actor, drop: DroppedWeapon) {
-  if (drop.gun < 0 || drop.gun > 3) return false;
-  const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
+  if (drop.gun < 0 || drop.gun >= guns.length) return false;
+  const current = isPrimary(drop.gun) ? a.primaryGun : a.sideGun;
   return current < 0 || current !== drop.gun;
 }
 const pickupRange = 2.5;
 function botCanPickUp(a: Actor, drop: DroppedWeapon) {
   if (!canPickUpDroppedWeapon(a, drop)) return false;
-  const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
+  const current = isPrimary(drop.gun) ? a.primaryGun : a.sideGun;
   return current < 0 || weaponPrices[drop.gun] > weaponPrices[current];
 }
 export function aimedDroppedWeapon(a: Actor, range = pickupRange) {
@@ -598,9 +605,9 @@ export function tryPickup(a: Actor, targetId?: number) {
   const index = droppedWeapons.findIndex((candidate) => candidate.id === drop.id);
   if (index < 0) return false;
   droppedWeapons.splice(index, 1);
-  const current = drop.gun < 2 ? a.primaryGun : a.sideGun;
+  const current = isPrimary(drop.gun) ? a.primaryGun : a.sideGun;
   if (current >= 0) dropHeldWeapon(a, current);
-  if (drop.gun < 2) a.primaryGun = drop.gun;
+  if (isPrimary(drop.gun)) a.primaryGun = drop.gun;
   else a.sideGun = drop.gun;
   // ボットはサブ武器を拾っても、メイン武器を構え続ける
   a.gun = a !== p && a.primaryGun >= 0 ? a.primaryGun : drop.gun;
@@ -609,7 +616,7 @@ export function tryPickup(a: Actor, targetId?: number) {
   a.switchTicks = equipTicks[drop.gun];
   a.reload = a.bloom = a.burst = 0;
   if (a === p) {
-    if (drop.gun < 2) s.primary = drop.gun;
+    if (isPrimary(drop.gun)) s.primary = drop.gun;
     else s.side = drop.gun;
     s.zoom = 0;
   }
@@ -659,12 +666,12 @@ function updateBotPickup(a: Actor) {
 }
 function purchaseWeapon(a: Actor, gun: number) {
   if (!Number.isInteger(gun) || gun < 0 || gun >= guns.length) return false;
-  const current = gun < 2 ? a.primaryGun : a.sideGun,
+  const current = isPrimary(gun) ? a.primaryGun : a.sideGun,
     price = weaponPrices[gun];
   if (current === gun || a.cash < price) return false;
   if (current >= 0) dropHeldWeapon(a, current);
   a.cash -= price;
-  if (gun < 2) a.primaryGun = gun;
+  if (isPrimary(gun)) a.primaryGun = gun;
   else a.sideGun = gun;
   a.gun = gun;
   a.knifeEquipped = false;
@@ -672,17 +679,26 @@ function purchaseWeapon(a: Actor, gun: number) {
   a.switchTicks = equipTicks[gun];
   a.reload = a.bloom = a.burst = 0;
   if (a === p) {
-    if (gun < 2) s.primary = gun;
+    if (isPrimary(gun)) s.primary = gun;
     else s.side = gun;
     s.zoom = 0;
   }
   return true;
 }
 function purchaseArmor(a: Actor) {
-  if (a.armor >= 100 || a.cash < armorPrice) return false;
+  if (a.armor >= 50 || a.cash < armorPrice) return false;
   a.cash -= armorPrice;
+  a.armor = 50;
+  return true;
+}
+function purchaseBruteArmor(a: Actor) {
+  if (a.armor >= 100 || a.cash < bruteArmorPrice) return false;
+  a.cash -= bruteArmorPrice;
   a.armor = 100;
   return true;
+}
+export function buyBruteArmor() {
+  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseBruteArmor(p);
 }
 export function buyWeapon(gun: number) {
   return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseWeapon(p, gun);
@@ -699,7 +715,7 @@ function botBuy(a: Actor) {
     if (!teamHasAwp && a.cash >= weaponPrices[1]) purchaseWeapon(a, 1);
     else if (a.cash >= weaponPrices[0]) purchaseWeapon(a, 0);
   }
-  if (a.armor < 100) purchaseArmor(a);
+  if (a.armor < 100 && !purchaseBruteArmor(a)) purchaseArmor(a);
   if (a.sideGun === 2) purchaseWeapon(a, 3);
   // Deagleを後から買っても、メイン武器があればそれを構える
   a.gun = a.primaryGun >= 0 ? a.primaryGun : a.sideGun;
@@ -819,7 +835,7 @@ function spawn(a: Actor) {
   a.safe = s.bomb ? 0 : 128;
   a.gun = s.bomb
     ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun
-    : a === p ? s.primary : a.id % 4;
+    : a === p ? s.primary : a.id % 5;
   a.ammo.set(cap);
   a.diedLastRound = false;
   a.finisher = 0;
@@ -925,9 +941,10 @@ function damageTarget(
 ) {
   if (a.team === b.team || b.safe) return;
   if (!b.hp) return;
-  const absorb = head ? 0 : Math.min(b.armor, Math.floor(amount * 0.22));
+  const raw = head ? headAmount : amount;
+  const absorb = Math.min(b.armor, raw);
   b.armor -= absorb;
-  b.hp = Math.max(0, b.hp - (head ? headAmount : amount - absorb));
+  b.hp = Math.max(0, b.hp - (raw - absorb));
   b.tag = 48;
   if (b === p) {
     s.hurt = 32;
@@ -978,65 +995,85 @@ function damageTarget(
   }
   if (s.log.length === 4) s.log.shift();
   s.log.push({
-    text: killText ?? logs[((a.id * 10 + b.id) * 4 + a.gun) * 2 + Number(head)],
+    text: killText ?? logs[((a.id * 10 + b.id) * 5 + a.gun) * 2 + Number(head)],
     ally: a.team === p.team,
     expiry: s.tick + 500,
   });
 }
-function shoot(a: Actor) {
-  if (a.switchTicks) return;
-  const g = a.gun,
-    r = a === p
-      ? spread(a)
-      : 0.025 + 0.008 * g +
-        Math.hypot(a.vx, a.vz) * (0.003 + (1 - botProfile().tracking) * 0.008);
-  const yaw = a.yaw + (Math.random() - 0.5) * r * 2,
-    pitch = a.pitch + (Math.random() - 0.5) * r * 2;
-  const dx = Math.sin(yaw) * Math.cos(pitch),
-    dy = Math.sin(pitch),
-    dz = -Math.cos(yaw) * Math.cos(pitch),
-    y = a.y + a.eye;
+// 1本の弾が最初に当たるもの（壁か敵）を調べる
+function castShot(a: Actor, dx: number, dy: number, dz: number) {
+  const y = a.y + a.eye;
   let dist = trace(a.x, y, a.z, dx, dy, dz),
     target = -1,
     head = false;
   for (let i = 0; i < s.count; i++) {
     const b = actors[i];
     if (a === b || b.hp <= 0) continue;
-    const h = ray(
-      a.x,
-      y,
-      a.z,
-      dx,
-      dy,
-      dz,
-      b.x,
-      b.y + b.eye,
-      b.z,
-      0.18,
-      0.19,
-      0.18,
-    );
-    const body = ray(
-      a.x,
-      y,
-      a.z,
-      dx,
-      dy,
-      dz,
-      b.x,
-      b.y + (b.eye - 0.18) / 2,
-      b.z,
-      0.31,
-      (b.eye - 0.18) / 2,
-      0.28,
-    );
+    const h = ray(a.x, y, a.z, dx, dy, dz,
+      b.x, b.y + b.eye, b.z, 0.18, 0.19, 0.18);
+    const body = ray(a.x, y, a.z, dx, dy, dz,
+      b.x, b.y + (b.eye - 0.18) / 2, b.z, 0.31, (b.eye - 0.18) / 2, 0.28);
     if (Math.min(h, body) < dist) {
       target = i;
       dist = Math.min(h, body);
       head = h <= body;
     }
   }
-  sound(a, g);
+  return { dist, target, head };
+}
+function addTracer(a: Actor, dx: number, dy: number, dz: number, dist: number) {
+  const serial = ++tracerSerial,
+    slot = tracers[serial % tracers.length],
+    length = Math.min(Number.isFinite(dist) ? dist : 32, 32),
+    y = a.y + a.eye;
+  slot.serial = serial;
+  slot.tick = s.tick;
+  slot.team = a.team;
+  slot.shooter = a.id;
+  slot.gun = a.gun;
+  // 始点は描画側で銃口に置き換える
+  slot.x = a.x;
+  slot.y = y;
+  slot.z = a.z;
+  slot.endX = a.x + dx * length;
+  slot.endY = y + dy * length;
+  slot.endZ = a.z + dz * length;
+}
+function shoot(a: Actor) {
+  if (a.switchTicks) return;
+  const g = a.gun,
+    shotgun = g === 4,
+    botError = 0.025 + 0.008 * (shotgun ? 0 : g) +
+      Math.hypot(a.vx, a.vz) * (0.003 + (1 - botProfile().tracking) * 0.008),
+    r = a === p ? spread(a) : botError,
+    cone = shotgun ? (a === p ? shotgunCone(a) : 0.055 + botError * 0.5) : 0,
+    totals = new Map<number, { amount: number; heads: number; hits: number }>();
+  for (let k = 0; k < (shotgun ? shotgunPellets : 1); k++) {
+    let yaw = a.yaw,
+      pitch = a.pitch;
+    if (shotgun) {
+      // 円の中に均等に散らす
+      const radius = cone * Math.sqrt(Math.random()),
+        angle = Math.random() * Math.PI * 2;
+      yaw += (radius * Math.cos(angle)) / Math.max(0.2, Math.cos(pitch));
+      pitch += radius * Math.sin(angle);
+    } else {
+      yaw += (Math.random() - 0.5) * r * 2;
+      pitch += (Math.random() - 0.5) * r * 2;
+    }
+    const dx = Math.sin(yaw) * Math.cos(pitch),
+      dy = Math.sin(pitch),
+      dz = -Math.cos(yaw) * Math.cos(pitch),
+      hit = castShot(a, dx, dy, dz);
+    addTracer(a, dx, dy, dz, hit.dist);
+    if (hit.target < 0) continue;
+    const total = totals.get(hit.target) ?? { amount: 0, heads: 0, hits: 0 };
+    total.amount += hit.head ? headDamage[g] : damage[g];
+    total.heads += Number(hit.head);
+    total.hits++;
+    totals.set(hit.target, total);
+  }
+  sound(a, shotgun ? 3 : g); // BirdStoneはDeagleの発射音を使う
   a.ammo[g]--;
   a.cool = delay[g] + (a === p ? 0 : 24);
   a.safe = 0;
@@ -1050,22 +1087,10 @@ function shoot(a: Actor) {
       a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : 0.018),
     );
   }
-  const serial = ++tracerSerial,
-    slot = tracers[serial % tracers.length],
-    distance = Math.min(Number.isFinite(dist) ? dist : 32, 32),
-    startDistance = 0.42,
-    endDistance = Math.max(startDistance + 0.35, distance);
-  slot.serial = serial;
-  slot.tick = s.tick;
-  slot.team = a.team;
-  slot.x = a.x + dx * startDistance;
-  slot.y = y - 0.18 + dy * startDistance;
-  slot.z = a.z + dz * startDistance;
-  slot.endX = a.x + dx * endDistance;
-  slot.endY = y - 0.18 + dy * endDistance;
-  slot.endZ = a.z + dz * endDistance;
-  if (target < 0) return;
-  damageTarget(a, actors[target], damage[g], head, undefined, headDamage[g]);
+  // 散弾は相手ごとに合計して、まとめてダメージを与える
+  for (const [target, total] of totals)
+    damageTarget(a, actors[target], total.amount,
+      total.heads * 2 >= total.hits, undefined, total.amount);
 }
 // バックスタブ演出：約0.8秒。途中の finisherCutAt で切る
 export const finisherTicks = 102,
@@ -1155,13 +1180,13 @@ function knifeAttack(a: Actor) {
   );
 }
 const logs = Array.from(
-  { length: 800 },
+  { length: 1000 },
   (_, i) =>
-    names[Math.floor(i / 80)] +
+    names[Math.floor(i / 100)] +
     "   " +
-    guns[(i >> 1) % 4] +
+    guns[(i >> 1) % 5] +
     (i % 2 ? " ◇ " : "  ›  ") +
-    names[(i >> 3) % 10],
+    names[Math.floor(i / 10) % 10],
 );
 function axis(
   v: number,
@@ -1602,7 +1627,8 @@ function player(locked: boolean, now?: number) {
     return;
   }
   if (input.slot) equip(input.slot);
-  if (!p.knifeEquipped && input.zoom && p.gun === 1)
+  if (p.gun === 1 && (p.switchTicks || p.reload)) s.zoom = 0;
+  else if (!p.knifeEquipped && input.zoom && p.gun === 1)
     s.zoom = (s.zoom + 1) % 3;
   const low = k.has("ControlLeft") || k.has("ControlRight");
   p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
@@ -1621,6 +1647,7 @@ function player(locked: boolean, now?: number) {
   if (jumpUntil >= s.tick) takeOff();
   if (!p.knifeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
     p.reload = 230;
+    s.zoom = 0;
     sound(p, 6);
   }
   if (p.knifeEquipped) {
