@@ -19,12 +19,12 @@ export const dt = 1 / 128,
   armorPrice = 1000,
   bruteArmorPrice = 4000,
   cap = [30, 5, 20, 7, 6],
-  damage = [39, 145, 27, 68, 13], // BirdStoneは1発あたり
+  damage = [40, 150, 27, 68, 13], // BirdStoneは1発あたり
   headDamage = [156, 200, 88, 182, 26],
   delay = [13, 175, 16, 32, 110],
   equipTicks = [52, 103, 13, 26, 77],
   kick = [0.016, 0.061, 0.008, 0.044, 0.05];
-export const shotgunPellets = 10;
+export const shotgunPellets = 15;
 export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4;
 // BirdStoneの散弾が収まる円の半径（ラジアン）
 export const shotgunCone = (a: Actor) => 0.055 + (spread(a) - 0.001) * 0.5;
@@ -110,7 +110,45 @@ const spawns: { x: number; z: number }[] = [];
 for (let x = -20.5; x <= 21; x += 2)
   for (let z = -20.5; z <= 21; z += 2)
     if (!blocked(x, z, 0, 0.48) && !floorAt(x, z)) spawns.push({ x, z });
-const pattern = [0, 1, -1, 2, 3, 4, 4, -2, -5, -6, -5, -3, 1, 4, 6];
+// AKの反動（発射順、ラジアン）。4発目までは軽く、5発目から急に跳ね上がり、後半は左右に振れる
+const akPitch = [
+    0.0035, 0.0045, 0.006, 0.0075, 0.013, 0.017, 0.02, 0.021, 0.019, 0.015,
+    0.01, 0.007, 0.005, 0.004, 0.003, 0.003, 0.002, 0.002, 0.002, 0.002,
+    0.002, 0.002, 0.002, 0.002, 0.002, 0.002, 0.002, 0.002, 0.002, 0.002,
+  ],
+  akYaw = [
+    0, 0.001, -0.001, 0.001, 0.002, 0.004, 0.006, 0.008, 0.006, -0.006,
+    -0.011, -0.013, -0.012, -0.01, -0.006, 0.006, 0.011, 0.013, 0.012, 0.01,
+    0.007, 0.003, -0.007, -0.011, -0.012, -0.011, -0.007, 0.007, 0.01, 0.01,
+  ];
+function applyRecoil(a: Actor, g: number) {
+  const n = a.burst,
+    // 拳銃は連打すると4発目以降の反動が大きくなる
+    ramp = g === 2 || g === 3 ? Math.min(1.8, n < 4 ? 0.7 : 0.7 + (n - 3) * 0.3) : 1,
+    up = g === 0 ? akPitch[Math.min(n, 29)] : kick[g] * ramp,
+    side = g === 0 ? akYaw[Math.min(n, 29)] : 0,
+    before = a.pitch;
+  a.pitch = Math.min(1.53, a.pitch + up);
+  a.yaw += side;
+  a.recoilPitch += a.pitch - before;
+  a.recoilYaw += side;
+  // この時間撃たなければ、照準が戻り始める
+  a.recoilTicks = g === 0 ? 24 : Math.min(delay[g] + 12, 44);
+}
+// 撃ち終わった後、反動で動いた分だけ照準を戻す
+function recoverRecoil(a: Actor) {
+  if (a.recoilTicks) {
+    a.recoilTicks--;
+    return;
+  }
+  a.burst = 0;
+  const up = a.recoilPitch * 0.05,
+    side = a.recoilYaw * 0.05;
+  a.pitch -= up;
+  a.yaw -= side;
+  a.recoilPitch -= up;
+  a.recoilYaw -= side;
+}
 class Actor {
   id: number;
   team = 0;
@@ -142,6 +180,9 @@ class Actor {
   reload = 0;
   bloom = 0;
   burst = 0;
+  recoilPitch = 0;
+  recoilYaw = 0;
+  recoilTicks = 0;
   step = 0;
   target = -1;
   reaction = 0;
@@ -706,18 +747,30 @@ export function buyWeapon(gun: number) {
 export function buyArmor() {
   return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseArmor(p);
 }
-function botBuy(a: Actor) {
+// 買える時に実際に選ぶ確率（team 1 = T、2 = CT）
+export const botBuyChance = {
+  awp: { t: 0.1, ct: 0.15 },
+  shotgun: { t: 0.03, ct: 0.1 },
+};
+// 購入の優先順位：メイン武器 → ブルートアーマー → 通常アーマー → Deagle
+export function botBuy(a: Actor) {
   if (a.primaryGun < 0) {
     // AWPは各チーム1人まで
     const teamHasAwp = actors.some(
       (b) => b.id < s.count && b.team === a.team && b.primaryGun === 1,
     );
-    if (!teamHasAwp && a.cash >= weaponPrices[1]) purchaseWeapon(a, 1);
+    // 抽選は1回だけ。AWPとBirdStoneの両方が買える時も、指定の割合になる
+    const side = a.team === 1 ? "t" : "ct",
+      awp = !teamHasAwp && a.cash >= weaponPrices[1] ? botBuyChance.awp[side] : 0,
+      shotgun = a.cash >= weaponPrices[4] ? botBuyChance.shotgun[side] : 0,
+      roll = Math.random();
+    if (roll < awp) purchaseWeapon(a, 1);
+    else if (roll < awp + shotgun) purchaseWeapon(a, 4);
     else if (a.cash >= weaponPrices[0]) purchaseWeapon(a, 0);
   }
   if (a.armor < 100 && !purchaseBruteArmor(a)) purchaseArmor(a);
-  if (a.sideGun === 2) purchaseWeapon(a, 3);
-  // Deagleを後から買っても、メイン武器があればそれを構える
+  if (a.sideGun !== 3) purchaseWeapon(a, 3);
+  // サブ武器を後から買っても、メイン武器があればそれを構える
   a.gun = a.primaryGun >= 0 ? a.primaryGun : a.sideGun;
 }
 function spawn(a: Actor) {
@@ -808,6 +861,7 @@ function spawn(a: Actor) {
     a.bloom =
     a.burst =
       0;
+  a.recoilPitch = a.recoilYaw = a.recoilTicks = 0;
   a.target = a.path = -1;
   a.aimTarget = -1;
   a.aimHead = false;
@@ -1079,12 +1133,12 @@ function shoot(a: Actor) {
   a.safe = 0;
   a.flash = 6;
   if (a === p) {
-    a.pitch = Math.min(1.53, a.pitch + kick[g]);
-    a.yaw += g === 0 ? pattern[a.burst % 15] * 0.004 : 0;
+    applyRecoil(a, g);
+    const early = a.burst < 4;
     a.burst++;
     a.bloom = Math.min(
       0.14,
-      a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : 0.018),
+      a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : g === 0 && early ? 0.004 : 0.016),
     );
   }
   // 散弾は相手ごとに合計して、まとめてダメージを与える
@@ -1617,6 +1671,12 @@ function takeOff() {
 function player(locked: boolean, now?: number) {
   const k = input.keys,
     speed = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
+  // 自分でマウスを引いて打ち消した分は、後で戻さない
+  if (input.my > 0)
+    p.recoilPitch = Math.max(0, p.recoilPitch - input.my * speed);
+  if (input.mx * p.recoilYaw < 0)
+    p.recoilYaw = Math.sign(p.recoilYaw) *
+      Math.max(0, Math.abs(p.recoilYaw) - Math.abs(input.mx * speed));
   p.yaw += input.mx * speed;
   p.pitch = Math.max(-1.53, Math.min(1.53, p.pitch - input.my * speed));
   input.mx = input.my = 0;
@@ -2366,7 +2426,7 @@ export function tick(now?: number) {
     if (a.safe) a.safe--;
     if (a.flash) a.flash--;
     a.bloom = Math.max(0, a.bloom - (a.gun === 3 ? 0.00085 : 0.0012));
-    if (!a.bloom) a.burst = 0;
+    recoverRecoil(a);
     if (a.reload && !--a.reload) a.ammo[a.gun] = cap[a.gun];
     if (!a.ammo[a.gun] && !a.reload) {
       a.reload = 230;

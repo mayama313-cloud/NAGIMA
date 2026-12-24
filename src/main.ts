@@ -914,11 +914,6 @@ function overlay() {
         !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
       cross(c, x, y, spread(p) * h * 0.58);
   }
-  if (s.hit) {
-    c.fillStyle = s.head ? gold : white;
-    for (let i = -1; i <= 1; i += 2)
-      for (let j = -1; j <= 1; j += 2) c.fillRect(x + i * 7, y + j * 7, 3, 3);
-  }
 }
 function simulate() {
   if (!running && !backgroundSimulation) return;
