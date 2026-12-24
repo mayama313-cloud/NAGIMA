@@ -1,4 +1,3 @@
-
 export const walls: {
   x: number;
   z: number;
@@ -12,11 +11,11 @@ function wall(x: number, z: number, w: number, d: number, h = 5) {
 }
 
 // ============================================================
-// NAGIMA - ASYMMETRIC TWO SITE MAP
-// A: West / Long
-// B: East / Main
-// T: South
-// CT: North
+// ASCENT-INSPIRED TWO SITE MAP
+// A: West / North-West
+// B: East / North-East
+// T: South (z > 0)
+// CT: North (z < 0)
 // ============================================================
 
 // Outer boundaries
@@ -26,104 +25,96 @@ wall(0, -23, 48, 2, 7);
 wall(0, 23, 48, 2, 7);
 
 // ============================================================
-// A SITE - WEST
-// Three approaches: A LONG / A SHORT / CT
+// A SITE & A MAIN & A SHORT (WEST)
 // ============================================================
 
-// Site back boundary. Large gaps remain on both sides.
-wall(-14, -15.5, 9, 1, 4);
-wall(-20, -9, 1, 12, 4);
-wall(-8, -9, 1, 12, 4);
+// A Site back & side walls (leave wide entry gaps from A Main & A Short)
+wall(-15, -16.5, 10, 1.2, 4.2);
+wall(-21, -10, 1.2, 12, 4.2);
+wall(-9.5, -12.5, 1.2, 6, 4);
 
-// Site cover: two large, separated boxes.
-wall(-15.5, -9, 3, 3, 3.2);
-wall(-11.5, -6, 3, 2.5, 2.8);
-wall(-17, -4, 2.5, 2, 2.5);
+// A Site tactical cover (generator / site boxes)
+wall(-16.5, -10.5, 3.2, 3.2, 3.2);
+wall(-12.5, -8.5, 2.6, 2.4, 2.4);
+wall(-18, -6.5, 2.4, 2, 2.6);
 
-// A LONG: broad western approach.
-wall(-20, 5, 2, 4, 3);
-wall(-17, 12, 3, 2, 3.2);
-wall(-21, -1, 2, 3, 2.5);
+// A MAIN: Long lane from T side (south) curving north into A Site
+wall(-21, 5.5, 1.6, 7, 3.2);
+wall(-16.5, 2.5, 1.6, 6, 3.2);
+wall(-18.5, 13.5, 3.2, 1.8, 3.2);
+wall(-16.5, -2.5, 1.6, 3, 2.8);
 
-// A SHORT: direct route from MID.
-wall(-7, -3, 2, 4, 3);
-wall(-7, -11, 2, 3, 3);
+// Divider between A Main and A Short / MID
+wall(-12.5, 2.5, 1.6, 6.5, 3.4);
 
-// CT-side A approach.
-wall(-12, -18, 5, 1.5, 3);
-wall(-19, -18, 3, 1.5, 3);
-
-// ============================================================
-// B SITE - EAST
-// Three approaches: B MAIN / B SHORT / CT
-// ============================================================
-
-// Site boundary. Intentionally different from A.
-wall(14, -15, 7, 1, 4);
-wall(20, -8, 1, 10, 4);
-wall(8, -8, 1, 10, 4);
-
-// Site cover.
-wall(12, -9, 3, 3, 3);
-wall(17, -5, 3, 2.5, 2.8);
-wall(13, -3, 2, 2, 2.5);
-
-// B MAIN: open eastern approach.
-wall(20, 5, 2, 4, 3);
-wall(17, 13, 3, 2, 3);
-wall(21, -1, 2, 3, 2.5);
-
-// B SHORT: route from MID.
-wall(7, -4, 2, 4, 3);
-wall(7, -12, 2, 3, 3);
-
-// CT-side B approach.
-wall(12, -18, 5, 1.5, 3);
-wall(19, -18, 3, 1.5, 3);
+// A SHORT: Route from MID west into A Site
+wall(-8.5, -4.5, 1.6, 4.5, 3.2);
+wall(-8.5, -10.5, 1.6, 3, 3.2);
 
 // ============================================================
-// MID
-// Wide, readable central area.
-// No narrow maze-like corridors.
+// B SITE & B MAIN & MARKET / B SHORT (EAST)
 // ============================================================
 
-// Main central cover.
-wall(-2.5, -1, 2.5, 3, 3);
-wall(3, 5, 2.5, 3, 3);
+// B Site back & side walls
+wall(15, -16.5, 10, 1.2, 4.2);
+wall(21, -10, 1.2, 12, 4.2);
+wall(9.5, -12.5, 1.2, 5.5, 4);
 
-// Secondary cover.
-wall(-4, 8, 2, 2.5, 2.5);
-wall(5, -8, 2, 2.5, 2.5);
+// B Site tactical cover
+wall(13.5, -10.5, 3.2, 2.8, 3.1);
+wall(17.5, -8, 2.8, 2.4, 2.6);
+wall(14.5, -5.5, 2.2, 1.8, 2.2);
 
-// MID-to-A/B connector cover.
-wall(-6, 1, 2, 3, 2.8);
-wall(7, 2, 2, 3, 2.8);
+// B MAIN: Lane from T side (south-east) to B Site
+wall(21, 5, 1.6, 7, 3.2);
+wall(16.5, 4.5, 1.6, 7.5, 3.2);
+wall(18.5, 13.5, 3.2, 1.8, 3.2);
+
+// MARKET / B SHORT: Route from MID east through Market into B Site
+wall(8.5, -4, 1.6, 4.5, 3.2);
+wall(8.5, -10.5, 1.6, 3, 3.2);
+// Market counter / stall cover
+wall(12.2, -1.5, 2.6, 1.8, 2.4);
+wall(12.2, 3.5, 2.6, 1.6, 3.2);
 
 // ============================================================
-// CT SPAWN
-// Large open spawn with two broad site routes and MID access.
+// MID (CENTRAL MULTI-LINE AREA)
+// Central cover + cross-sightline pillars
 // ============================================================
 
-wall(-5, -20, 4, 1.5, 3);
-wall(5, -20, 4, 1.5, 3);
+// Center block (splits sightlines & creates mid-control cover)
+wall(0, -1, 2.8, 3.2, 3.2);
 
-wall(-9, -17, 2, 2, 2.5);
-wall(9, -17, 2, 2, 2.5);
+// Forward / rear mid cover for multiple angles
+wall(-3.8, 5.5, 2.2, 2.2, 2.6);
+wall(3.8, 4.5, 2.2, 2.2, 2.6);
+wall(-3.6, -7.5, 2.0, 2.0, 2.8);
+wall(3.6, -7.5, 2.0, 2.0, 2.8);
 
 // ============================================================
-// T SPAWN
-// Three broad initial routes.
+// CT SPAWN (NORTH)
+// Connects to A Site, MID, and B Site
 // ============================================================
 
-wall(-5, 20, 4, 1.5, 3);
-wall(5, 20, 4, 1.5, 3);
+wall(-6, -20.5, 4.5, 1.4, 3.2);
+wall(6, -20.5, 4.5, 1.4, 3.2);
 
-wall(-10, 16, 2, 2, 2.5);
-wall(10, 16, 2, 2, 2.5);
+// CT sightline & rotate cover
+wall(-11.5, -18.5, 3.2, 1.4, 3);
+wall(11.5, -18.5, 3.2, 1.4, 3);
+wall(0, -16.5, 2.4, 1.6, 2.6);
 
-// Spawn-side cover.
-wall(-3, 12, 2, 2, 2);
-wall(4, 12, 2, 2, 2);
+// ============================================================
+// T SPAWN (SOUTH)
+// Connects to A Main, MID, and B Main
+// ============================================================
+
+wall(-6, 20.5, 4.5, 1.4, 3.2);
+wall(6, 20.5, 4.5, 1.4, 3.2);
+
+wall(-11, 17, 2.4, 1.8, 2.6);
+wall(11, 17, 2.4, 1.8, 2.6);
+wall(0, 13.5, 2.6, 1.8, 2.4);
 
 // ============================================================
 // MAP INFORMATION
@@ -131,37 +122,30 @@ wall(4, 12, 2, 2, 2);
 
 export const mapInfo = {
   sites: [
-    { x: -14, z: -9, half: 3 }, // A
-    { x: 14, z: -8, half: 3 }, // B
+    { x: -15.5, z: -10.5, half: 3.2 }, // A
+    { x: 15.5, z: -10.5, half: 3.2 }, // B
   ],
-  tSpawn: { x: 0, z: 20 },
-  ctSpawn: { x: 0, z: -20 },
+  tSpawn: { x: 0, z: 19.5 },
+  ctSpawn: { x: 0, z: -19.5 },
 };
 
 export function area(x: number, z: number) {
-  const u = Math.abs(x);
+  if (z < -17.5 && Math.abs(x) < 15) return "CT SPAWN";
+  if (z > 17.5 && Math.abs(x) < 15) return "T SPAWN";
 
-  if (z > 17 && u < 7) return "T SPAWN";
-  if (z < -17 && u < 7) return "CT SPAWN";
+  if (x < -10.5 && x > -20.5 && z >= -15.5 && z <= -5.5) return "A SITE";
+  if (x > 10.5 && x < 20.5 && z >= -15.5 && z <= -5.5) return "B SITE";
 
-  if (x < -9 && z >= -13 && z <= -4) return "A SITE";
-  if (x > 9 && z >= -13 && z <= -3) return "B SITE";
+  if (x < -15.5 && z > -6 && z < 17.5) return "A MAIN";
+  if (x >= -13.5 && x <= -6.5 && z >= -13 && z < 5) return "A SHORT";
 
-  if (u < 5 && z > -14 && z < 14) return "MID";
+  if (x > 15.5 && z > -6 && z < 17.5) return "B MAIN";
+  if (x >= 7 && x <= 14.5 && z >= -12.5 && z < 5.5) return "MARKET / B SHORT";
 
-  if (x < -16 && z >= -3 && z < 17) return "A LONG";
-  if (x > 16 && z >= -3 && z < 17) return "B MAIN";
+  if (Math.abs(x) < 7 && z >= -15.5 && z <= 14) return "MID";
 
-  if (x < -5 && x >= -10 && z > -13 && z < 5) {
-    return "A SHORT";
-  }
-
-  if (x > 5 && x <= 10 && z > -13 && z < 5) {
-    return "B SHORT";
-  }
-
-  if (z <= -14) return "CT LINK";
-  if (z >= 14) return "T MAIN";
+  if (z <= -14) return "CT SPAWN";
+  if (z >= 14) return "T SPAWN";
 
   return "MID";
 }
@@ -196,8 +180,6 @@ function wallTop(x: number, z: number, r: number) {
   return top;
 }
 
-// The new map has a flat floor.
-// Old ramp and stair geometry have been removed.
 export function floorAt(_x: number, _z: number) {
   return 0;
 }
