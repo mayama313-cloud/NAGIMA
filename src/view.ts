@@ -384,6 +384,7 @@ const equipMotions = [
   { x: 0.22, y: 0.32, z: 0.08, pitch: 0.2, yaw: 0.48, roll: 0.62 },
   { x: 0.08, y: 0.09, z: 0.02, pitch: -0.12, yaw: -0.04, roll: -0.18 },
   { x: 0.18, y: 0.22, z: 0.05, pitch: 0.32, yaw: -0.5, roll: 0.82 },
+  { x: 0.16, y: 0.24, z: 0.06, pitch: 0.18, yaw: -0.25, roll: 0.45 },
 ];
 const weapons = [0, 1, 2, 3, 4].map((g) => {
   const root = gunModel(g),

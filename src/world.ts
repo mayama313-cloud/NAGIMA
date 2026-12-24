@@ -30,6 +30,15 @@ wall(0, 9, 6, 2, 4);
 wall(0, -15, 10, 2, 5);
 wall(-1, 0, 4, 3, 3);
 wall(2, 4, 2, 2, 1.15);
+// マップを変える時は、壁と一緒にここを書き換える（CTとTの戦術はここを参照する）
+export const mapInfo = {
+  sites: [
+    { x: -15, z: -9, half: 3 }, // A
+    { x: 15, z: -9, half: 3 }, // B
+  ],
+  tSpawn: { x: 0, z: 20 },
+  ctSpawn: { x: 0, z: -20 },
+};
 export function area(x: number, z: number) {
   const u = Math.abs(x),
     side = x < 0 ? "A " : "B ";
@@ -310,12 +319,13 @@ function buildCtAngles(): CtAngle[] {
       if (trace(x, eyeY, z, aimDx, aimDy, aimDz) < 0.98) continue;
 
       // 防衛エリア（サイト・MID・LINK/HEAVEN・SHORT付近）へのボーナス
-      const nearSiteA = Math.hypot(x + 15, z + 9) < 7 || Math.hypot(lookX + 15, lookZ + 9) < 6;
-      const nearSiteB = Math.hypot(x - 15, z + 9) < 7 || Math.hypot(lookX - 15, lookZ + 9) < 6;
+      const nearSite = mapInfo.sites.some(
+        (p) => Math.hypot(x - p.x, z - p.z) < 7 || Math.hypot(lookX - p.x, lookZ - p.z) < 6,
+      );
       const nearMid = Math.abs(x) < 4.5 || Math.abs(lookX) < 4.5;
       const nearBack = z < -13 || lookZ < -13;
       const defenseBonus =
-        (nearSiteA || nearSiteB ? 1.4 : 0) +
+        (nearSite ? 1.4 : 0) +
         (nearMid ? 0.8 : 0) +
         (nearBack ? 0.6 : 0);
 

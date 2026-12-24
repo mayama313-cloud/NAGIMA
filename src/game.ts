@@ -10,8 +10,15 @@ import {
   ray,
   trace,
   getCtAngles,
+  mapInfo,
   type CtAngle,
 } from "./world.ts";
+import {
+  attackPlan,
+  postPlantSpots,
+  preaimTarget,
+  type Pt,
+} from "./tactics.ts";
 
 export const dt = 1 / 128,
   guns = ["AK", "AWP", "Pistol", "Deagle", "BirdStone"],
@@ -19,12 +26,12 @@ export const dt = 1 / 128,
   armorPrice = 1000,
   bruteArmorPrice = 4000,
   cap = [30, 5, 20, 7, 6],
-  damage = [40, 150, 27, 68, 13], // BirdStoneは1発あたり
+  damage = [39, 145, 27, 68, 13], // BirdStoneは1発あたり
   headDamage = [156, 200, 88, 182, 26],
   delay = [13, 175, 16, 32, 110],
   equipTicks = [52, 103, 13, 26, 77],
   kick = [0.016, 0.061, 0.008, 0.044, 0.05];
-export const shotgunPellets = 15;
+export const shotgunPellets = 10;
 export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4;
 // BirdStoneの散弾が収まる円の半径（ラジアン）
 export const shotgunCone = (a: Actor) => 0.055 + (spread(a) - 0.001) * 0.5;
@@ -783,7 +790,7 @@ function spawn(a: Actor) {
   a.ctRoamCooldown = 0;
   if (s.bomb) {
     a.x = ((a.id % 5) - 2) * 2.5;
-    a.z = a.team === 1 ? 20 : -20;
+    a.z = (a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn).z;
   } else {
     let best = -1;
     for (const { x, z } of spawns) {
@@ -934,7 +941,8 @@ function round() {
   }
   s.time = 105 * 128;
   s.planted = false;
-  s.site = Math.random() < 0.5 ? -15 : 15;
+  s.site = Math.floor(Math.random() * mapInfo.sites.length);
+  tRound = newTRound();
   s.carrier = s.bomb
     ? actors.find((a) => a.team === 1)?.id ?? -1
     : -1;
@@ -1655,7 +1663,9 @@ function planting(a: Actor) {
   return (
     s.bomb && !s.planted && s.carrier === a.id &&
     (a !== p || input.keys.has("KeyE")) &&
-    Math.abs(Math.abs(a.x) - 15) < 3 && Math.abs(a.z + 9) < 3 &&
+    mapInfo.sites.some(
+      (p) => Math.abs(a.x - p.x) < p.half && Math.abs(a.z - p.z) < p.half,
+    ) &&
     a.y === floorAt(a.x, a.z) && a.vy === 0
   );
 }
@@ -1972,7 +1982,8 @@ export function updateBot(a: Actor) {
     retrieving = bombAttacker && s.carrier < 0,
     investigating = investigateX !== undefined && investigateZ !== undefined &&
       !(bombObjective && !personallyVisible && !shared) &&
-      !(retrieving && !personallyVisible);
+      !(retrieving && !personallyVisible) &&
+      !(s.bomb && a.team === 1 && !personallyVisible);
   if (investigating) {
     const dx = investigateX! - a.x,
       dz = investigateZ! - a.z,
@@ -2111,24 +2122,16 @@ export function updateBot(a: Actor) {
     now < a.crouchUntil ? movementTuning.crouchSpeed : 3.5,
   )) return;
   if (s.bomb && !retrieving && updateBotPickup(a)) return;
+  if (updateTAttack(a, now, clueX, clueZ)) return;
   let [x, z] = patrol[a.goal];
   if (s.bomb) {
     if (s.planted || (s.carrier < 0 && a.team === 1)) {
       x = s.bx;
       z = s.bz;
-    } else if (a.team === 1) {
-      const lane = (a.id * Math.PI * 2) / 5;
-      x = s.site + (s.carrier === a.id ? 0 : Math.cos(lane) * 0.72);
-      z = -9 + (s.carrier === a.id ? 0 : Math.sin(lane) * 0.72);
-      if (a.approach) {
-        const lane = a.id % 3;
-        x = Math.sign(s.site) * [20, 14, 6][lane];
-        z = lane === 2 ? -5 : 3;
-        if (Math.hypot(a.x - x, a.z - z) < 0.8) a.approach = false;
-      }
     } else {
-      x = a.id % 2 ? 15 : -15;
-      z = a.id % 5 < 2 ? -17 : -9 + (a.id % 3);
+      const site = mapInfo.sites[a.id % mapInfo.sites.length];
+      x = site.x;
+      z = site.z + (a.id % 3) - 1;
     }
   } else if (Math.abs(x - a.x) + Math.abs(z - a.z) < 1) {
     a.goal = Math.floor(Math.random() * patrol.length);
@@ -2163,6 +2166,88 @@ export function updateBot(a: Actor) {
     }
   }
 }
+// ---- T側の作戦（地形の計算は tactics.ts） ----
+type TRound = {
+  go: boolean;
+  lurked: Set<number>;
+  cleared: Map<string, number>; // 確認済みの角（"ボット:角" → 有効期限tick）
+  posts?: Pt[];
+  look: Map<number, { index: number; x: number; z: number; until: number }>;
+};
+function newTRound(): TRound {
+  return { go: false, lurked: new Set(), cleared: new Map(), look: new Map() };
+}
+let tRound = newTRound();
+function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
+  // 爆弾が落ちている間は、今まで通り回収を優先する
+  if (!s.bomb || a.team !== 1 || (!s.planted && s.carrier < 0)) return false;
+  const squad = actors.filter(
+    (b, i) => i > 0 && i < s.count && b.team === 1 && b.hp > 0,
+  );
+  const plan = attackPlan(s.site),
+    mates = squad.filter((b) => b.id !== s.carrier),
+    order = a.id === s.carrier ? 0 : mates.indexOf(a) + 1,
+    // 3人目の味方は、敵スポーン側へ回り込む
+    lurker = !s.planted && order === 3;
+  let goal: Pt;
+  if (s.planted) {
+    tRound.posts ??= postPlantSpots({ x: s.bx, z: s.bz });
+    goal = tRound.posts[order % Math.max(1, tRound.posts.length)] ?? { x: s.bx, z: s.bz };
+  } else if (lurker && !tRound.lurked.has(a.id)) {
+    goal = mapInfo.ctSpawn;
+    if (Math.hypot(a.x - goal.x, a.z - goal.z) < 4) tRound.lurked.add(a.id);
+  } else if (!tRound.go) {
+    goal = plan.entries[order % Math.max(1, plan.entries.length)] ?? plan.site;
+    // 全員が配置についたら（または20秒で）同時に突入する
+    const ready = squad.every((b) => {
+      const n = b.id === s.carrier ? 0 : mates.indexOf(b) + 1,
+        spot = plan.entries[n % Math.max(1, plan.entries.length)];
+      return n === 3 || !spot || Math.hypot(b.x - spot.x, b.z - spot.z) < 1.5;
+    });
+    if (ready || s.time < (105 - 20) * 128) tRound.go = true;
+  } else {
+    goal = a.id === s.carrier
+      ? plan.site
+      : plan.posts[order % Math.max(1, plan.posts.length)] ?? plan.site;
+  }
+
+  const arrived = Math.hypot(goal.x - a.x, goal.z - a.z) < 0.55;
+  // 進む向き。到着後は、敵の拠点の方を向く
+  const hop = arrived ? -1 : next(a.x, a.z, goal.x, goal.z),
+    ahead = arrived ? mapInfo.ctSpawn : hop >= 0 ? { x: px(hop), z: pz(hop) } : goal,
+    heading = Math.atan2(ahead.x - a.x, -(ahead.z - a.z));
+
+  // 0.25秒ごとに、警戒する角を選び直す。0.8秒見た角は5秒間は後回し
+  let look = tRound.look.get(a.id);
+  if (!look || now >= look.until) {
+    const found = preaimTarget(a, heading,
+      (i) => (tRound.cleared.get(a.id + ":" + i) ?? 0) > now);
+    look = found && { ...found, until: now + 32 };
+    if (look) tRound.look.set(a.id, look);
+    else tRound.look.delete(a.id);
+  }
+  if (look && Math.abs(angleDelta(a.yaw, Math.atan2(look.x - a.x, -(look.z - a.z)))) < 0.12 &&
+      now % 128 === 0 && !arrived)
+    tRound.cleared.set(a.id + ":" + look.index, now + 640);
+
+  // 音や味方の情報があれば、その方向を優先して狙う
+  const near = clueX !== undefined && clueZ !== undefined &&
+      Math.hypot(clueX - a.x, clueZ - a.z) < 18,
+    aimX = near ? clueX! : look?.x ?? ahead.x,
+    aimZ = near ? clueZ! : look?.z ?? ahead.z,
+    rate = profileAimRateForHold() * dt;
+  a.aimYaw = approachAngle(a.aimYaw, Math.atan2(aimX - a.x, -(aimZ - a.z)), rate);
+  const height = floorAt(aimX, aimZ) + 1.5 - (a.y + a.eye),
+    pitch = Math.atan2(height, Math.max(0.5, Math.hypot(aimX - a.x, aimZ - a.z)));
+  a.aimPitch += clamp(pitch - a.aimPitch, -rate * 0.75, rate * 0.75);
+  a.yaw = a.aimYaw;
+  a.pitch = a.aimPitch;
+
+  if (arrived) move(a, 0, 0, 0);
+  else if (!moveBotTo(a, goal.x, goal.z, 3.5)) moveBotTo(a, plan.site.x, plan.site.z, 3.5);
+  return true;
+}
+
 function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
   const angles = getCtAngles();
   if (!angles.length) return undefined;
