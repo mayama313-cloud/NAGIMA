@@ -1723,19 +1723,24 @@ function player(locked: boolean, now?: number) {
   // Landing consumes the buffered press in this tick, without integrating twice.
   if (jumpUntil >= s.tick) takeOff();
   if (!p.knifeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
-    p.reload = 230;
+    p.reload = p.gun === 4 ? 45 : 230;
     s.zoom = 0;
     sound(p, 6);
   }
   if (p.knifeEquipped) {
     if (input.shot && !p.knifeCooldown) knifeAttack(p);
-  } else if (
-    (input.shot || (input.held && p.gun === 0)) &&
-    !p.cool &&
-    !p.reload &&
-    p.ammo[p.gun]
-  )
-    shoot(p);
+  } else {
+    if (p.reload && p.gun === 4 && input.shot && !p.cool && p.ammo[4] > 0) {
+      p.reload = 0;
+    }
+    if (
+      (input.shot || (input.held && p.gun === 0)) &&
+      !p.cool &&
+      !p.reload &&
+      p.ammo[p.gun]
+    )
+      shoot(p);
+  }
   if (input.pickup) tryPickup(p);
   if (input.drop) dropCurrentWeapon(p);
 }
@@ -2519,7 +2524,14 @@ export function tick(now?: number) {
     if (a.flash) a.flash--;
     a.bloom = Math.max(0, a.bloom - (a.gun === 3 ? 0.00085 : 0.0012));
     recoverRecoil(a);
-    if (a.reload && !--a.reload) a.ammo[a.gun] = cap[a.gun];
+    if (a.reload && !--a.reload) {
+      if (a.gun === 4) {
+        a.ammo[4] = Math.min(cap[4], a.ammo[4] + 1);
+        if (a.ammo[4] < cap[4]) a.reload = 45;
+      } else {
+        a.ammo[a.gun] = cap[a.gun];
+      }
+    }
     if (!a.ammo[a.gun] && !a.reload) {
       a.reload = 230;
       sound(a, 6);

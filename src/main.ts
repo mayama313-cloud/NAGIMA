@@ -903,7 +903,6 @@ function overlay() {
     }
     return;
   }
-  if (p.reload) text("RELOADING", x, y + 85, gold, small, "center");
   if (s.zoom) {
     c.fillStyle = "black";
     c.fillRect(0, y, w, 1);

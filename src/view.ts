@@ -153,11 +153,11 @@ for (const b of walls) {
       box(world, x + k, h / 2, z, 0.13, h, d + 0.14, 0x716f63);
   } else {
     for (let k = -w / 2 + 0.12; k < w / 2; k += 0.27)
-      box(world, x + k, h / 2, z, 0.08, h - 0.2, d, col);
+      box(world, x + k, h / 2, z, 0.08, h - 0.2, d + 0.07, col);
     for (let k = -d / 2 + 0.12; k < d / 2; k += 0.27)
-      box(world, x, h / 2, z + k, w, h - 0.2, 0.08, col);
+      box(world, x, h / 2, z + k, w + 0.07, h - 0.2, 0.08, col);
     for (const side of [-1, 1]) {
-      box(world, x + side * (w / 2 - 0.08), h / 2, z, 0.13, h, d, steel);
+      box(world, x + side * (w / 2 - 0.08), h / 2, z, 0.13, h, d + 0.14, steel);
       box(
         world,
         x + side * (w / 2 - 0.27),
@@ -165,11 +165,11 @@ for (const b of walls) {
         z,
         0.23,
         0.26,
-        d,
+        d + 0.11,
         gold,
       );
     }
-    sign("N / 04", x, h * 0.55, z + d / 2 + 0.02, w * 0.65, "#ffe9bd");
+    sign("N / 04", x, h * 0.55, z + d / 2 + 0.06, w * 0.65, "#ffe9bd");
   }
 }
 for (const side of [-1, 1]) {
@@ -505,7 +505,7 @@ function syncTracers(title: boolean) {
         (from.z + tracer.endZ) / 2,
       );
       mesh.quaternion.setFromUnitVectors(tracerAxis, tracerDirection.normalize());
-      mesh.scale.set(0.035, 0.035, length);
+      mesh.scale.set(0.015, 0.015, length);
       mesh.material = tracerMaterials[tracer.team === p.team ? 0 : 1];
       mesh.userData.serial = tracer.serial;
     }
@@ -605,7 +605,8 @@ export function draw(title: boolean, seconds: number) {
     v.root.visible =
       !title && viewer.hp > 0 && !viewer.knifeEquipped && viewer.gun === i && !s.zoom;
     if (!v.root.visible) continue;
-    const r = Math.sin((viewer.reload * Math.PI) / 230),
+    const reloadTotal = viewer.gun === 4 ? 45 : 230,
+      r = viewer.reload ? Math.sin((viewer.reload * Math.PI) / reloadTotal) : 0,
       switchProgress = Math.max(
         0,
         Math.min(1, 1 - viewer.switchTicks / equipTicks[i]),
