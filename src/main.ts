@@ -30,6 +30,7 @@ import {
   viewActor,
   addMapPing,
   mapPings,
+  adr,
   type MapPingKind,
 } from "./game.ts";
 import { draw, resize } from "./view.ts";
@@ -43,8 +44,9 @@ import {
   applyFullscreen,
   spreadCircle,
 } from "./settings.ts";
-import { walls, area, trace, floorAt } from "./world.ts";
-import { listen, music, selectAudio, titles, unlock } from "./audio.ts";
+import { walls, area, trace, floorAt, mapInfo } from "./world.ts";
+import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
+s.stopReloadSound = stopReloadSound;
 const el = (id: string) => document.getElementById(id)!;
 const menu = document.querySelector("main")!,
   home = el("home"),
@@ -57,9 +59,17 @@ const primary = el("primary") as HTMLSelectElement,
   track = el("track") as HTMLSelectElement;
 const hud = el("hud") as HTMLCanvasElement,
   c = hud.getContext("2d")!;
-const botLevelNames = ["初心者", "初級者", "中級者", "上級者", "最上級者"];
+const botLevelNames = ["初心者", "初級者", "中級者", "上級者", "最上級者", "超人"];
+// index.htmlを変えずに、レベル6のボタンを追加する
+const level5 = el("bot-level-5"),
+  level6 = level5.cloneNode(true) as HTMLElement;
+level6.id = "bot-level-6";
+level6.textContent = level5.textContent!.replace("5", "6");
+level5.after(level6);
+if (getComputedStyle(level5.parentElement!).display === "grid")
+  level5.parentElement!.style.gridTemplateColumns = "repeat(6, 1fr)";
 function showBotDifficulty(level: number) {
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= 6; i++) {
     const button = el("bot-level-" + i);
     button.classList.toggle("on", i === level);
     button.setAttribute("aria-pressed", String(i === level));
@@ -70,12 +80,12 @@ function showBotDifficulty(level: number) {
 let savedDifficulty = 3;
 try {
   const value = Number(localStorage.getItem("nagima.botDifficulty"));
-  if (Number.isInteger(value) && value >= 1 && value <= 5)
+  if (Number.isInteger(value) && value >= 1 && value <= 6)
     savedDifficulty = value;
 } catch {}
 setBotDifficulty(savedDifficulty || botDifficulty);
 showBotDifficulty(botDifficulty);
-for (let level = 1; level <= 5; level++)
+for (let level = 1; level <= 6; level++)
   el("bot-level-" + level).onclick = () => {
     setBotDifficulty(level);
     showBotDifficulty(botDifficulty);
@@ -155,6 +165,7 @@ async function lockGame() {
   el("hint").textContent = "";
   try {
     try {
+      // 2つともクリックの操作中に呼ぶ必要があるため、待たずに続けて呼ぶ
       const lock = document.body.requestPointerLock({ unadjustedMovement: true });
       applyFullscreen();
       await lock;
@@ -173,13 +184,14 @@ el("shopResume").onclick = lockGame;
 let last = 0,
   acc = 0,
   shop = false;
+// index.htmlを変えずに、BirdStoneとブルートアーマーの項目を追加する
 const shopButton = (after: string, id: string, label: string) =>
   el(after).insertAdjacentHTML("afterend",
     `<button id="${id}" class="shopItem"><span>${label}</span><small id="${id}-detail"></small></button>`);
 shopButton("buy-awp", "buy-birdstone", "BirdStone");
 shopButton("buy-armor", "buy-brute", "ブルートアーマー");
 primary.add(new Option("BirdStone"));
-const primaryGuns = [0, 1, 4];
+const primaryGuns = [0, 1, 4]; // 選択欄の順番と武器番号の対応
 const shopWeapons = [
   { gun: 2, id: "buy-pistol" },
   { gun: 3, id: "buy-deagle" },
@@ -229,19 +241,34 @@ const moveKeys = [
   "KeyW", "KeyA", "KeyS", "KeyD",
   "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
 ];
+// 購入パネルの開閉では、押しっぱなしの移動キーを引き継ぐ
 function resetInput() {
   mapOpen = false;
+  statsOpen = false;
   pinDrag = null;
   aimPin = null;
   const held = shop ? [...input.keys].filter((k) => moveKeys.includes(k)) : [];
   clear();
   for (const k of held) input.keys.add(k);
 }
+// 5キーの試合スタッツ表示
+let statsOpen = false;
+function toggleStats() {
+  statsOpen = !statsOpen;
+  if (statsOpen) {
+    mapOpen = false;
+    pinDrag = null;
+    aimPin = null;
+  }
+}
+// Mキーの全体マップ。カーソルはワールド座標で持つ
 let mapOpen = false,
   cursorX = 0,
   cursorZ = 0,
-  pinDrag: number | null = null;
+  pinDrag: number | null = null; // 左クリック中の縦の移動量(px)
+// 通常画面でホイールを押した時の、照準の先の地点
 let aimPin: { x: number; y: number; z: number } | null = null;
+// 照準で置いたピンの高さ（全体マップから置いたピンは床の高さを使う）
 const pinHeights = new WeakMap<object, number>();
 function aimPoint() {
   const v = viewActor(),
@@ -249,6 +276,7 @@ function aimPoint() {
     dx = Math.sin(v.yaw) * Math.cos(v.pitch),
     dy = Math.sin(v.pitch),
     dz = -Math.cos(v.yaw) * Math.cos(v.pitch);
+  // 壁・段差、地面、最大60mのうち一番手前
   const t = Math.min(
     trace(v.x, eye, v.z, dx, dy, dz),
     dy < 0 ? -eye / dy : Infinity,
@@ -258,10 +286,9 @@ function aimPoint() {
 }
 const pinThreshold = 30,
   pinLife = 10000,
-  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", caution: "#ff3b3b" },
-  pinNames: Record<MapPingKind, string> = { go: "行け", caution: "警戒" };
+  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", alert: "#ff3b3b" };
 const dragKind = (dy: number): MapPingKind | null =>
-  dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "caution" : null;
+  dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "alert" : null;
 const bigMap = () => {
   const size = Math.min(hud.width, hud.height) * 0.76;
   return {
@@ -276,13 +303,14 @@ function toggleMap() {
   pinDrag = null;
   aimPin = null;
   if (!mapOpen) return;
+  statsOpen = false;
   cursorX = p.x;
   cursorZ = p.z;
   input.held = input.shot = input.zoom = false;
 }
 function mapMouse(dx: number, dy: number) {
   if (pinDrag !== null) {
-    pinDrag += dy;
+    pinDrag += dy; // ドラッグ中はピンの位置を固定する
     return;
   }
   const { k } = bigMap();
@@ -312,17 +340,19 @@ function drawPin(kind: MapPingKind, x: number, y: number, r: number) {
   c.fill();
   c.stroke();
 }
+// originは、ワールド座標(0,0)が画面上のどこかを表す
 function drawPins(originX: number, originY: number, k: number, r: number) {
   const now = performance.now();
   for (const pin of mapPings)
     if (now - pin.createdAt < pinLife)
       drawPin(pin.kind, originX + pin.x * k, originY + pin.z * k, r);
 }
+// ゲーム画面上のピン。画面外や背後の時は端に寄せて方向を示す
 function drawWorldPins() {
   const v = viewActor(),
     w = hud.width,
     h = hud.height,
-    fov = s.zoom === 1 ? 32 : s.zoom ? 14 : 76,
+    fov = s.zoom === 1 ? 32 : s.zoom ? 14 : 76, // view.ts の画角と同じ値
     focal = h / 2 / Math.tan((fov * Math.PI) / 360),
     sy = Math.sin(v.yaw),
     cy = Math.cos(v.yaw),
@@ -349,7 +379,7 @@ function drawWorldPins() {
     y = Math.max(margin + 30, Math.min(h - 110, y));
     drawPin(pin.kind, x, y, 9);
     text(
-      pinNames[pin.kind] + " " + Math.round(Math.hypot(dx, dz)) + "m",
+      (pin.kind === "go" ? "行け " : "警戒 ") + Math.round(Math.hypot(dx, dz)) + "m",
       x, y + 17, pinColors[pin.kind], small, "center",
     );
   }
@@ -357,16 +387,46 @@ function drawWorldPins() {
 function drawBigMap() {
   const { size, k, left, top } = bigMap(),
     cx = left + size / 2,
-    cy = top + size / 2;
+    cy = top + size / 2,
+    now = s.tick * dt;
   c.drawImage(map, left, top, size, size);
-  c.fillStyle = "#77edfa";
-  if (s.bomb)
-    for (let j = 1; j < 5; j++) {
-      const other = actors[j];
-      if (other.hp) c.fillRect(cx + other.x * k - 4, cy + other.z * k - 4, 8, 8);
+
+  // 味方（自分以外の生存メンバー）
+  for (let i = 0; i < s.count; i++) {
+    const a = actors[i];
+    if (a === p || a.hp <= 0 || a.team !== p.team) continue;
+    c.fillStyle = "#4fd8ff";
+    c.fillRect(cx + a.x * k - 4, cy + a.z * k - 4, 8, 8);
+  }
+
+  // 索敵中の敵・直前に見えた位置（残像）
+  const sightings = enemySightings[p.team];
+  if (sightings) {
+    c.fillStyle = "#ff4b4b";
+    for (let i = 0; i < s.count; i++) {
+      if (actors[i].team === p.team || actors[i].hp <= 0) continue;
+      const sighting = sightings[i];
+      if (sighting.visible) {
+        c.globalAlpha = 1;
+        c.fillRect(cx + sighting.x * k - 4.5, cy + sighting.z * k - 4.5, 9, 9);
+      } else {
+        const alpha = sightingOpacity(sighting.lostAt, now);
+        if (!alpha) continue;
+        c.globalAlpha = alpha;
+        c.beginPath();
+        c.arc(cx + sighting.x * k, cy + sighting.z * k, 4, 0, Math.PI * 2);
+        c.fill();
+      }
     }
-  c.fillStyle = white;
-  c.fillRect(cx + p.x * k - 5, cy + p.z * k - 5, 10, 10);
+    c.globalAlpha = 1;
+  }
+
+  // 自分
+  if (p.hp > 0) {
+    c.fillStyle = white;
+    c.fillRect(cx + p.x * k - 5, cy + p.z * k - 5, 10, 10);
+  }
+
   drawPins(cx, cy, k, 8);
   const x = cx + cursorX * k,
     y = cy + cursorZ * k;
@@ -382,12 +442,142 @@ function drawBigMap() {
   if (pinDrag !== null) {
     const kind = dragKind(pinDrag);
     text(
-      kind ? pinNames[kind] : "上下に動かして離す",
+      kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
       x, y - 22, kind ? pinColors[kind] : white, small, "center",
     );
   }
   text("左クリックを押したまま 上：行け／下：警戒  M：閉じる",
     cx, top + size + 22, white, small, "center");
+}
+function formatKd(kills: number, deaths: number) {
+  return deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
+}
+function formatWeapon(a: (typeof actors)[number]) {
+  const active = a.knifeEquipped ? "KNIFE" : guns[a.gun];
+  const extras: string[] = [];
+  if (a.primaryGun >= 0 && a.primaryGun !== a.gun) extras.push(guns[a.primaryGun]);
+  if (a.sideGun >= 0 && a.sideGun !== a.gun && !(a.primaryGun < 0 && a.sideGun === 2)) {
+    extras.push(guns[a.sideGun]);
+  }
+  return extras.length ? `${active} (${extras.join("/")})` : active;
+}
+function drawTeamTable(
+  title: string,
+  accent: string,
+  rows: (typeof actors)[number][],
+  left: number,
+  top: number,
+  width: number,
+  isAlly: boolean,
+) {
+  const rowH = 38,
+    headerH = 34,
+    height = headerH + Math.max(1, rows.length) * rowH + 10;
+  c.fillStyle = "#07161ee8";
+  c.fillRect(left, top, width, height);
+  c.strokeStyle = accent;
+  c.lineWidth = 2;
+  c.strokeRect(left, top, width, height);
+
+  text(title, left + 14, top + 22, accent, small, "left");
+  const colK = left + width * 0.44,
+    colD = left + width * 0.54,
+    colKd = left + width * 0.66,
+    colAdr = left + width * 0.79,
+    colGun = left + width - 14;
+
+  text("K", colK, top + 22, "#b8cbd4", small, "center");
+  text("D", colD, top + 22, "#b8cbd4", small, "center");
+  text("K/D", colKd, top + 22, "#b8cbd4", small, "center");
+  text("ADR", colAdr, top + 22, "#b8cbd4", small, "center");
+  if (isAlly) text("武器", colGun, top + 22, "#b8cbd4", small, "right");
+
+  c.strokeStyle = "#ffffff24";
+  c.lineWidth = 1;
+  c.beginPath();
+  c.moveTo(left + 10, top + headerH);
+  c.lineTo(left + width - 10, top + headerH);
+  c.stroke();
+
+  rows.forEach((a, idx) => {
+    const y = top + headerH + idx * rowH;
+    if (a === p) {
+      c.fillStyle = "#ffc25222";
+      c.fillRect(left + 4, y + 2, width - 8, rowH - 4);
+    }
+    const alive = a.hp > 0;
+    const label = a === p ? "YOU" : names[a.id];
+    const nameColor = a === p ? gold : alive ? white : "#85959e";
+    text(label, left + 14, y + 24, nameColor, small, "left");
+    if (s.bomb && a.id === s.carrier) {
+      text("C4", left + 14 + Math.min(95, c.measureText(label).width + 8), y + 24, gold, small, "left");
+    }
+    text(String(a.kills), colK, y + 24, alive ? white : "#9cb0ba", small, "center");
+    text(String(a.deaths), colD, y + 24, alive ? white : "#9cb0ba", small, "center");
+    text(formatKd(a.kills, a.deaths), colKd, y + 24, alive ? white : "#9cb0ba", small, "center");
+    text(adr(a).toFixed(1), colAdr, y + 24, alive ? gold : "#cfa556", small, "center");
+    if (isAlly) {
+      text(formatWeapon(a), colGun, y + 24, alive ? "#7dffb3" : "#7fa38e", small, "right");
+    }
+  });
+}
+function sortByKills(list: (typeof actors)[number][]) {
+  return [...list].sort((a, b) => {
+    if (b.kills !== a.kills) return b.kills - a.kills;
+    const adrDiff = adr(b) - adr(a);
+    if (Math.abs(adrDiff) > 1e-6) return adrDiff;
+    const kdA = a.deaths === 0 ? a.kills : a.kills / a.deaths;
+    const kdB = b.deaths === 0 ? b.kills : b.kills / b.deaths;
+    if (kdB !== kdA) return kdB - kdA;
+    return a.id - b.id;
+  });
+}
+function drawStatsOverlay() {
+  const w = hud.width,
+    h = hud.height;
+  c.save();
+  c.fillStyle = "#040d139c";
+  c.fillRect(0, 0, w, h);
+
+  const allies = sortByKills(actors.slice(0, s.count).filter((a) => a.team === p.team));
+  const enemies = sortByKills(actors.slice(0, s.count).filter((a) => a.team !== p.team));
+  const panelW = Math.min(540, (w - 84) / 2),
+    gap = 24,
+    totalW = panelW * 2 + gap,
+    startX = (w - totalW) / 2,
+    startY = Math.max(96, h * 0.22);
+
+  text(
+    s.bomb ? `MATCH STATS  ·  ROUND ${s.round}` : "MATCH STATS  ·  DEATHMATCH",
+    w / 2,
+    startY - 34,
+    gold,
+    large,
+    "center",
+  );
+  text(
+    s.bomb
+      ? `T ${s.t}  —  ${s.ct} CT`
+      : "ADRは1分あたりの平均与ダメージを表示",
+    w / 2,
+    startY - 10,
+    "#c8dae2",
+    small,
+    "center",
+  );
+
+  const allyLabel = s.bomb
+    ? `味方 (${p.team === 1 ? "T" : "CT"})`
+    : "味方";
+  const enemyLabel = s.bomb
+    ? `敵 (${p.team === 1 ? "CT" : "T"})`
+    : "敵";
+
+  drawTeamTable(allyLabel, "#4fd8ff", allies, startX, startY, panelW, true);
+  drawTeamTable(enemyLabel, "#ff6b6b", enemies, startX + panelW + gap, startY, panelW, false);
+
+  text("5：スタッツを閉じる", w / 2, h - 32, white, small, "center");
+  c.restore();
 }
 const shopOpen = () => !running && !shopPanel.hidden;
 function pause(buy: boolean) {
@@ -474,6 +664,7 @@ function press(code: string, event: Event) {
   }
   const key = action(code);
   if (!key) return;
+  // マップ表示中は、クリックはピン操作にして射撃やズームをしない
   if (mapOpen && key.startsWith("Mouse")) {
     if (key === "Mouse0") pinDrag = 0;
     return;
@@ -547,6 +738,7 @@ document.addEventListener("keydown", (e) => {
   if (shopOpen()) {
     const key = action(e.code);
     if (key === "KeyB" || moveKeys.includes(key)) {
+      // Space でフォーカス中の購入ボタンが押されるのを防ぐ
       e.preventDefault();
       if (e.repeat) return;
       if (key === "KeyB") lockGame();
@@ -562,6 +754,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!e.repeat) {
     if (e.code === "Escape") pause(false);
+    else if (e.code === "Digit5" || action(e.code) === "Digit5") toggleStats();
     else if (action(e.code) === "KeyM") toggleMap();
     else press(e.code, e);
   }
@@ -577,6 +770,7 @@ document.addEventListener(
   (e) => {
     if (running) {
       const m = e as MouseEvent;
+      // ピン操作中は視点を動かさない
       if (mapOpen || aimPin) mapMouse(m.movementX, m.movementY);
       else mouse(m.movementX, m.movementY);
     }
@@ -644,26 +838,28 @@ map.width = map.height = 144;
 const plan = map.getContext("2d")!;
 plan.fillStyle = "#09161dc9";
 plan.fillRect(0, 0, 144, 144);
-plan.fillStyle = "#527379";
-for (const side of [-1, 1])
-  plan.fillRect(72 + (side < 0 ? -21.6 : 6) * 3, 15, 46.8, 12);
-plan.fillStyle = "#7d8c91";
-for (const b of walls)
+// 建物は灰色、高い遮蔽物は青緑、低い箱は茶色
+for (const b of walls) {
+  plan.fillStyle = b.h >= 4 ? "#7d8c91" : b.h >= 2 ? "#527379" : "#a9713d";
   plan.fillRect(
     72 + (b.x - b.w / 2) * 3,
     72 + (b.z - b.d / 2) * 3,
     b.w * 3,
     b.d * 3,
   );
+}
 plan.font = "bold 15px Arial";
-plan.fillStyle = "#ffb164";
-plan.fillText("A", 22, 49);
-plan.fillStyle = "#78e3ee";
-plan.fillText("B", 112, 49);
+plan.textAlign = "center";
+mapInfo.sites.forEach((site, i) => {
+  plan.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
+  plan.fillText(i === 0 ? "A" : "B", 72 + site.x * 3, 77 + site.z * 3);
+});
 function radar() {
   const x = 91 + p.x * 3,
     y = 118 + p.z * 3;
   c.drawImage(map, 19, 46);
+  // The normal-sound hearing radius is half the minimap's 48-unit width.
+  // Clip the translucent circle to the minimap viewport.
   c.save();
   c.beginPath();
   c.rect(19, 46, 144, 144);
@@ -677,24 +873,22 @@ function radar() {
   c.strokeStyle = white;
   c.lineWidth = 1;
   c.stroke();
-  c.restore();
-  if (s.bomb) {
-    c.fillStyle = "#77edfa";
-    for (let j = 1; j < 5; j++) {
-      const other = actors[j];
-      if (other.hp) c.fillRect(89 + other.x * 3, 116 + other.z * 3, 4, 4);
-    }
-    if (s.planted || (s.carrier < 0 && p.team === 1)) {
-      c.fillStyle = gold;
-      c.fillRect(87 + s.bx * 3, 114 + s.bz * 3, 8, 8);
-    }
+
+  // 味方（自分以外の生存メンバー）
+  c.globalAlpha = 1;
+  c.fillStyle = "#4fd8ff";
+  for (let i = 0; i < s.count; i++) {
+    const a = actors[i];
+    if (a === p || a.hp <= 0 || a.team !== p.team) continue;
+    c.fillRect(88.5 + a.x * 3, 115.5 + a.z * 3, 5, 5);
   }
+
   const sightings = enemySightings[p.team],
     now = s.tick * dt;
   if (sightings) {
     c.fillStyle = "#ff4b4b";
     for (let i = 0; i < s.count; i++) {
-      if (actors[i].team === p.team) continue;
+      if (actors[i].team === p.team || actors[i].hp <= 0) continue;
       const sighting = sightings[i];
       if (sighting.visible) {
         c.globalAlpha = 1;
@@ -710,20 +904,79 @@ function radar() {
     }
   }
   c.globalAlpha = 1;
-  c.fillStyle = white;
-  c.fillRect(x - 3, y - 3, 6, 6);
-  c.strokeStyle = white;
-  c.lineWidth = 2;
-  c.beginPath();
-  c.moveTo(x, y);
-  c.lineTo(x + Math.sin(p.yaw) * 11, y - Math.cos(p.yaw) * 11);
-  c.stroke();
-  c.save();
-  c.beginPath();
-  c.rect(19, 46, 144, 144);
-  c.clip();
+  if (p.hp > 0) {
+    c.fillStyle = white;
+    c.fillRect(x - 3, y - 3, 6, 6);
+    c.strokeStyle = white;
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(x + Math.sin(p.yaw) * 11, y - Math.cos(p.yaw) * 11);
+    c.stroke();
+  }
   drawPins(91, 118, 3, 4);
   c.restore();
+}
+function drawSkull(x: number, y: number) {
+  c.fillStyle = white;
+  c.beginPath();
+  c.arc(x, y - 1.5, 7, 0, Math.PI * 2); // 頭
+  c.fill();
+  c.fillRect(x - 4, y + 2, 8, 6); // あご
+  c.fillStyle = "#07161d";
+  for (const side of [-1, 1]) {
+    c.beginPath();
+    c.arc(x + side * 2.8, y - 1, 2, 0, Math.PI * 2); // 目
+    c.fill();
+  }
+  c.fillRect(x - 0.75, y + 1.5, 1.5, 2); // 鼻
+  c.fillRect(x - 2, y + 5, 1, 3); // 歯の隙間
+  c.fillRect(x + 1, y + 5, 1, 3);
+}
+// 画面上部の生存状況。左が味方、右が敵
+function teamStatus(center: number) {
+  const perTeam = s.count / 2,
+    size = Math.max(26, Math.min(46, (center - 168) / perTeam - 5)),
+    teamColor = (team: number) => (team === 1 ? "#d99a3d" : "#3da7c4");
+  for (const ally of [true, false]) {
+    let n = 0;
+    for (let i = 0; i < s.count; i++) {
+      const a = actors[i];
+      if ((a.team === p.team) !== ally) continue;
+      const left = ally
+          ? center - 162 - (n + 1) * (size + 5)
+          : center + 162 + n * (size + 5),
+        mid = left + size / 2;
+      n++;
+      c.fillStyle = a.hp ? teamColor(a.team) : "#06121bb0";
+      c.fillRect(left, 14, size, size);
+      if (i === 0) {
+        c.strokeStyle = white;
+        c.lineWidth = 2;
+        c.strokeRect(left, 14, size, size);
+      }
+      if (!a.hp) {
+        c.strokeStyle = "#8b969b";
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(left + 9, 23);
+        c.lineTo(left + size - 9, 5 + size);
+        c.moveTo(left + size - 9, 23);
+        c.lineTo(left + 9, 5 + size);
+        c.stroke();
+        continue;
+      }
+      // 名前の最初の5文字。味方だけ、HP・武器・C4も表示する
+      text(i === 0 ? "YOU" : names[i].slice(0, 5), mid, 14 + size / 2 + 4, white, small, "center");
+      if (!ally) continue;
+      c.fillStyle = "#06121bd9";
+      c.fillRect(left, 16 + size, size, 5);
+      c.fillStyle = a.hp > 30 ? "#7dff9b" : "#ff6b5e";
+      c.fillRect(left, 16 + size, (size * a.hp) / 100, 5);
+      text(guns[a.gun].slice(0, 6), mid, 34 + size, white, small, "center");
+      if (s.carrier === i) text("C4", mid, 48 + size, gold, small, "center");
+    }
+  }
 }
 function overlay() {
   const w = hud.width,
@@ -795,11 +1048,19 @@ function overlay() {
     c.restore();
   }
   if (s.bomb) {
-    text("T", x - 124, 28, gold, small, "center");
+    teamStatus(x);
+    const leftIsT = p.team !== 2;
+    const leftLabel = leftIsT ? "T" : "CT",
+      rightLabel = leftIsT ? "CT" : "T",
+      leftColor = leftIsT ? gold : "#71dded",
+      rightColor = leftIsT ? "#71dded" : gold,
+      leftScore = leftIsT ? s.t : s.ct,
+      rightScore = leftIsT ? s.ct : s.t;
+    text(leftLabel, x - 124, 28, leftColor, small, "center");
     text("ROUND " + s.round, x, 28, white, small, "center");
-    text("CT", x + 100, 28, "#71dded", small, "center");
-    text(nums[s.t], x - 124, 55, gold, large, "center");
-    text(nums[s.ct], x + 100, 55, "#71dded", large, "center");
+    text(rightLabel, x + 100, 28, rightColor, small, "center");
+    text(nums[leftScore], x - 124, 55, leftColor, large, "center");
+    text(nums[rightScore], x + 100, 55, rightColor, large, "center");
     text(
       clock[Math.max(0, Math.ceil((s.buyTicks || s.time) / 128))],
       x,
@@ -835,7 +1096,7 @@ function overlay() {
     }
     const pickup = p.hp && aimedDroppedWeapon(p);
     if (s.buyTicks <= 0 && pickup)
-      text(keyName("KeyF") + " 拾得 " + guns[pickup.gun], x, y + 92, gold, small, "center");
+      text(keyName("KeyF") + " 拾得 " + guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "）", x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
@@ -844,7 +1105,20 @@ function overlay() {
     const entry = s.log[j];
     c.fillStyle = "#07161de6";
     c.fillRect(w - 251, 20 + j * 29, 230, 26);
-    text(entry.text, w - 32, 39 + j * 29, entry.ally ? "#65b8ff" : "#ff7777", small, "right");
+    // 右から順に：やられた側、›（HSなら骸骨）、倒した側と武器
+    const color = entry.ally ? "#65b8ff" : "#ff7777",
+      ty = 39 + j * 29;
+    let right = w - 32;
+    text(entry.victim, right, ty, color, small, "right");
+    right -= c.measureText(entry.victim).width + 7;
+    if (entry.head) {
+      drawSkull(right - 8, ty - 5);
+      right -= 23;
+    } else {
+      text("›", right, ty, color, small, "right");
+      right -= c.measureText("›").width + 7;
+    }
+    text(entry.killer + "   " + entry.weapon, right, ty, color, small, "right");
   }
   if (s.hurt) {
     c.strokeStyle = "#ff382985";
@@ -895,6 +1169,7 @@ function overlay() {
     c.fillRect(0, y, w, 1);
     c.fillRect(x, 0, 1, h);
   } else {
+    // 画角76度で、角度(ラジアン)を画面上の半径(px)に直す
     if (p.gun !== 4 || p.knifeEquipped ||
         !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
       cross(c, x, y, spread(p) * h * 0.58);
@@ -928,12 +1203,13 @@ function frame(now: number) {
   }
   if (running) {
     overlay();
-    if (mapOpen) drawBigMap();
+    if (statsOpen) drawStatsOverlay();
+    else if (mapOpen) drawBigMap();
     else drawWorldPins();
     if (aimPin) {
       const kind = dragKind(pinDrag ?? 0);
       text(
-        kind ? pinNames[kind] : "上下に動かして離す",
+        kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
         hud.width / 2, hud.height / 2 - 36,
         kind ? pinColors[kind] : white, small, "center",
       );

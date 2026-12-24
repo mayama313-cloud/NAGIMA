@@ -4,95 +4,121 @@ export const walls: {
   w: number;
   d: number;
   h: number;
+  material: Material;
 }[] = [];
 
-function wall(x: number, z: number, w: number, d: number, h = 4.2) {
-  walls.push({ x, z, w, d, h });
+// ============================================================
+// 壁の材質（貫通の調整はここ）
+//   depth: 貫通力1.0の銃が抜ける限界の厚さ(m)。0なら絶対に抜けない
+//   keep : 抜けた弾に残る威力の倍率
+// ============================================================
+export type Material = { depth: number; keep: number; chip: number }; // chip: 破片の色
+export const materials = {
+  wood: { depth: 4, keep: 0.9, chip: 0xc99a5b }, // もろい：低い箱
+  metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb }, // 普通：高い遮蔽物
+  concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0 }, // 固い：建物の壁（角だけ抜ける）
+  solid: { depth: 0, keep: 0, chip: 0xd8cfc0 }, // 抜けない：外周
+} satisfies Record<string, Material>;
+type MaterialName = keyof typeof materials;
+
+const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", o: "wood" };
+
+// 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
+// 例: [21, 26, 14, 14, "wood"]
+const materialOverrides: [number, number, number, number, MaterialName][] = [];
+
+function materialAt(c: number, r: number): MaterialName {
+  const o = materialOverrides.find((v) => c >= v[0] && c <= v[1] && r >= v[2] && r <= v[3]);
+  return o ? o[4] : materialByChar[layout[r][c]];
 }
 
 // ============================================================
-// ASCENT-STYLE CORRIDOR MAP
-// 通路（左右の壁で囲まれたレーン）とエリアを明確に分離
-// T Spawn : 南 (z > 16)
-// CT Spawn: 北 (z < -16)
-// A Site  : 北西 (x < -10, z < -8)
-// B Site  : 北東 (x > 10, z < -8)
-// MID     : 中央 (|x| < 5, -10 < z < 11)
+// マップ（1文字 = 1m四方。上が北 = CT側、左がA側）
+//   #  建物の壁（高さ4.2）
+//   H  高い遮蔽物（高さ3.2、乗れない）
+//   o  低い箱（高さ1.1、ジャンプ＋頂点しゃがみで乗れる）
+//   .  床
+// 形を変える時は、この44行×44文字だけを書き換える。
+// 通路は幅3マス以上、スポーンの前後の行は空けておく。
 // ============================================================
+export const layout = [
+  "############################################",
+  "################............################",
+  "########.............................#######",
+  "########...........HH................#######",
+  "########.............................#######",
+  "########....####............#####....#######",
+  "##............###....############....#######",
+  "##.........HH.###....##########...........##",
+  "##...HH....HH.###....##########.......HH..##",
+  "##...HH.......###........#....#..HH...HH..##",
+  "##..............H........#..H.#..HH.......##",
+  "##..............H.....H.....H.............##",
+  "##........oo..........H...................##",
+  "##........oo..######..H..............oo...##",
+  "##..o.........######.................oo...##",
+  "##............######.....######..o........##",
+  "##............###..........####...........##",
+  "###.....##....###.H........####...........##",
+  "###.....##....###.H.....oo.#########.....###",
+  "###.....##....###.......oo.#########.....###",
+  "###...HH##.................#########...oo###",
+  "###...HH##..........HH.....#########.....###",
+  "###.....##..........HH.....#########.....###",
+  "###oo...#########........................###",
+  "###.....#########...................HH...###",
+  "###.....#########...................HH...###",
+  "###.....#########..........#########.....###",
+  "###.....#########..........#########.....###",
+  "###.........#####....###########.........###",
+  "###.........#####....###########.........###",
+  "###.........#####....###########.........###",
+  "###.........#####..........#####.........###",
+  "###.........#####..........#####.........###",
+  "###.........#####..........#####.........###",
+  "########....##########.....#####....########",
+  "########....##########.....#####....########",
+  "########....##########.....#####....########",
+  "########....##########.....#####....########",
+  "########............................########",
+  "########............................########",
+  "########................H...........########",
+  "########............................########",
+  "###############..............###############",
+  "############################################",
+];
 
-// 外周壁
-wall(-24, 0, 1.5, 50, 6.5);
-wall(24, 0, 1.5, 50, 6.5);
-wall(0, -24, 50, 1.5, 6.5);
-wall(0, 24, 50, 1.5, 6.5);
+const heightsByChar: Record<string, number> = { "#": 4.2, H: 3.2, o: 1.1 };
 
-// ============================================================
-// 1. A MAIN（T側から北へ伸びる長めの通路：x ≈ -18, z: +16 -> -8）
-// ============================================================
-wall(-20.5, 4.5, 1.2, 23, 4.2);
-wall(-15.2, 5.5, 1.2, 21, 4.2);
-wall(-18.6, 4.0, 1.4, 2.2, 2.2);
-
-// ============================================================
-// 2. A SITE（北西：x ≈ -16.5, z ≈ -13.5）
-// ============================================================
-wall(-21.5, -17.5, 5.5, 1.2, 4.2);
-wall(-12.5, -17.5, 5.5, 1.2, 4.2);
-wall(-18.2, -13.5, 2.6, 2.6, 2.4);
-wall(-13.8, -11.5, 2.2, 2.2, 2.0);
-
-// ============================================================
-// 3. A SHORT（MID西側から西へ抜けてAサイトへ：z ≈ -7.5, x: -4 -> -12）
-// ============================================================
-wall(-8.5, -5.2, 9.5, 1.2, 4.0);
-wall(-9.5, -9.8, 7.5, 1.2, 4.0);
-
-// ============================================================
-// 4. MID（中央エリア：x ≈ 0, z: +11 -> -11）
-// ============================================================
-wall(-4.5, 13.5, 1.2, 5.5, 3.8);
-wall(4.5, 13.5, 1.2, 5.5, 3.8);
-
-wall(-5.2, 1.5, 1.2, 11, 3.8);
-wall(5.2, 1.5, 1.2, 11, 3.8);
-
-wall(0, 1.5, 2.4, 2.6, 2.6);
-wall(-2.6, -3.5, 1.6, 1.6, 2.2);
-wall(2.6, -3.5, 1.6, 1.6, 2.2);
-
-wall(-4.5, -13.5, 1.2, 5.5, 3.8);
-wall(4.5, -13.5, 1.2, 5.5, 3.8);
-
-// ============================================================
-// 5. MARKET / B SHORT（MID東側から東へ抜けてBサイトへ：z ≈ -7.5, x: +5 -> +14）
-// ============================================================
-wall(9.2, -5.2, 8.5, 1.2, 4.0);
-wall(9.8, -9.8, 7.5, 1.2, 4.0);
-wall(11.5, -7.5, 1.8, 1.4, 1.5);
-
-// ============================================================
-// 6. B MAIN（T側から北へ伸びる東側通路：x ≈ +18, z: +16 -> -8）
-// ============================================================
-wall(20.5, 4.5, 1.2, 23, 4.2);
-wall(15.2, 5.5, 1.2, 21, 4.2);
-wall(18.2, 5.0, 1.4, 2.2, 2.2);
-
-// ============================================================
-// 7. B SITE（北東：x ≈ +16.5, z ≈ -13.5）
-// ============================================================
-wall(12.5, -17.5, 5.5, 1.2, 4.2);
-wall(21.5, -17.5, 5.5, 1.2, 4.2);
-wall(14.2, -12.5, 2.4, 2.4, 2.2);
-wall(18.4, -13.8, 2.6, 2.6, 2.4);
-
-// ============================================================
-// 8. CT SPAWN & T SPAWN
-// ============================================================
-wall(-9.5, -20.5, 4.0, 1.2, 3.5);
-wall(9.5, -20.5, 4.0, 1.2, 3.5);
-
-wall(-10.5, 18.5, 5.0, 1.2, 3.5);
-wall(10.5, 18.5, 5.0, 1.2, 3.5);
+// 同じ文字が並ぶ部分を、できるだけ大きな長方形にまとめて壁にする
+function buildWalls() {
+  const used = layout.map((row) => Array.from(row, () => false));
+  for (let r = 0; r < 44; r++)
+    for (let c = 0; c < 44; c++) {
+      const ch = layout[r][c];
+      if (!heightsByChar[ch] || used[r][c]) continue;
+      let w = 1,
+        d = 1;
+      const material = materialAt(c, r),
+        same = (col: number, row: number) =>
+          layout[row][col] === ch && !used[row][col] && materialAt(col, row) === material;
+      while (c + w < 44 && same(c + w, r)) w++;
+      while (
+        r + d < 44 &&
+        Array.from({ length: w }, (_, k) => k).every(
+          (k) => same(c + k, r + d),
+        )
+      ) d++;
+      for (let i = 0; i < d; i++) for (let k = 0; k < w; k++) used[r + i][c + k] = true;
+      walls.push({ x: c - 22 + w / 2, z: r - 22 + d / 2, w, d, h: heightsByChar[ch], material: materials[material] });
+    }
+  // 外周
+  for (const s of [-1, 1]) {
+    walls.push({ x: 22.75 * s, z: 0, w: 1.5, d: 47, h: 6.5, material: materials.solid });
+    walls.push({ x: 0, z: 22.75 * s, w: 44, d: 1.5, h: 6.5, material: materials.solid });
+  }
+}
+buildWalls();
 
 // ============================================================
 // MAP INFORMATION
@@ -100,29 +126,32 @@ wall(10.5, 18.5, 5.0, 1.2, 3.5);
 
 export const mapInfo = {
   sites: [
-    { x: -16.5, z: -13.5, half: 3.0 }, // A
-    { x: 16.5, z: -13.5, half: 3.0 },  // B
+    { x: -14, z: -11, half: 3 }, // A
+    { x: 14, z: -10, half: 3 }, // B
   ],
-  tSpawn: { x: 0, z: 20.5 },
-  ctSpawn: { x: 0, z: -20.5 },
+  tSpawn: { x: 0, z: 19.5 },
+  ctSpawn: { x: 0, z: -19.5 },
+  // デスマッチや手がかりがない時の巡回地点
+  patrol: [
+    [-14, -11], [14, -10], [-17, -3], [16, -4], [0, 2],
+    [-2, -10], [-10, -19], [10, -19], [-13, 9], [12, 9],
+  ],
+  // 画面に出す場所の名前 [名前, 左列, 右列, 上行, 下行]（先に書いた方を優先）
+  zones: [
+    ["CT SPAWN", 16, 27, 0, 5], ["T SPAWN", 15, 28, 38, 43],
+    ["A SITE", 2, 13, 6, 16], ["B SITE", 31, 41, 7, 17],
+    ["A LINK", 13, 20, 9, 12], ["MARKET", 24, 31, 8, 15],
+    ["CT A", 7, 15, 0, 6], ["CT B", 27, 37, 0, 7],
+    ["A SHORT", 8, 16, 16, 23], ["B CONNECT", 27, 35, 22, 26],
+    ["A MAIN", 0, 15, 16, 43], ["B MAIN", 28, 43, 16, 43],
+  ] as [string, number, number, number, number][],
 };
 
 export function area(x: number, z: number) {
-  if (z < -16.2) return "CT SPAWN";
-  if (z > 16.2) return "T SPAWN";
-
-  if (x < -11.5 && z <= -8.2) return "A SITE";
-  if (x > 11.5 && z <= -8.2) return "B SITE";
-
-  if (x >= -20.0 && x <= -15.8 && z > -8.2 && z <= 16.2) return "A MAIN";
-  if (x >= -13.5 && x < -5.8 && z > -10.4 && z < -4.6) return "A SHORT";
-
-  if (x >= 15.8 && x <= 20.0 && z > -8.2 && z <= 16.2) return "B MAIN";
-  if (x > 5.8 && x <= 14.5 && z > -10.4 && z < -4.6) return "MARKET / B SHORT";
-
-  if (Math.abs(x) <= 5.8 && z > -16.2 && z <= 16.2) return "MID";
-
-  return "MID";
+  const c = Math.floor(x + 22),
+    r = Math.floor(z + 22),
+    zone = mapInfo.zones.find((v) => c >= v[1] && c <= v[2] && r >= v[3] && r <= v[4]);
+  return zone ? zone[0] : "MID";
 }
 
 // ============================================================
@@ -155,8 +184,9 @@ function wallTop(x: number, z: number, r: number) {
   return top;
 }
 
-export function floorAt(_x: number, _z: number) {
-  return 0;
+// 足元の高さ。箱の上にいる時は、その箱の高さになる
+export function floorAt(x: number, z: number) {
+  return wallTop(x, z, actorRadius);
 }
 
 export const platforms: {
@@ -252,6 +282,135 @@ export function trace(
   }
 
   return Math.min(t, terrainRay(x, y, z, dx, dy, dz));
+}
+
+// ============================================================
+// PENETRATION
+// ============================================================
+
+// 弾で削れた穴（球の範囲は壁の厚さに数えない）
+type Hole = { x: number; y: number; z: number; r: number };
+const holes: Hole[] = [];
+export function clearHoles() {
+  holes.length = 0;
+}
+export function addHole(x: number, y: number, z: number, r: number) {
+  const near = holes.find((h) => Math.hypot(h.x - x, h.y - y, h.z - z) < h.r);
+  if (near) near.r = Math.min(0.22, near.r + r * 0.25); // 同じ所を撃つと少しずつ広がる
+  else {
+    if (holes.length >= 256) holes.shift();
+    holes.push({ x, y, z, r });
+  }
+}
+
+// 線が壁の中にいる区間 [入る距離, 出る距離]
+function span(b: (typeof walls)[number], x: number, y: number, z: number,
+  dx: number, dy: number, dz: number): [number, number] {
+  const a = (b.x - b.w / 2 - x) / (dx || 1e-10),
+    c = (b.x + b.w / 2 - x) / (dx || 1e-10),
+    e = (0 - y) / (dy || 1e-10),
+    f = (b.h - y) / (dy || 1e-10),
+    g = (b.z - b.d / 2 - z) / (dz || 1e-10),
+    h = (b.z + b.d / 2 - z) / (dz || 1e-10);
+  return [
+    Math.max(0, Math.min(a, c), Math.min(e, f), Math.min(g, h)),
+    Math.min(Math.max(a, c), Math.max(e, f), Math.max(g, h)),
+  ];
+}
+
+// 区間 [from, to] から、穴を通る部分を除いた残り
+function solidPieces(from: number, to: number, x: number, y: number, z: number,
+  dx: number, dy: number, dz: number) {
+  let pieces: [number, number][] = to > from ? [[from, to]] : [];
+  for (const h of holes) {
+    const t = (h.x - x) * dx + (h.y - y) * dy + (h.z - z) * dz,
+      miss = (x + dx * t - h.x) ** 2 + (y + dy * t - h.y) ** 2 + (z + dz * t - h.z) ** 2;
+    if (miss >= h.r * h.r) continue;
+    const half = Math.sqrt(h.r * h.r - miss);
+    pieces = pieces.flatMap(([a, b]) =>
+      ([[a, Math.min(b, t - half)], [Math.max(a, t + half), b]] as [number, number][])
+        .filter(([u, v]) => v > u));
+  }
+  return pieces;
+}
+
+export type Surface = {
+  dist: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  kind: 0 | 1 | 2; // 0=跡だけ, 1=貫通の入口, 2=貫通の出口
+  chip: number;
+  wallHeight: number;
+};
+
+// 弾が distance(m) 先まで届く時の威力の倍率、止まる距離、当たった壁の面。(dx, dy, dz) は長さ1。
+// 倍率 = 材質の残存率 × 銃の貫通力 × (1 - 通過した厚さ / 抜ける限界)
+// 限界 = 材質の depth × 銃の貫通力。複数の壁は、使った割合を足していく
+export function penetrate(
+  x: number, y: number, z: number,
+  dx: number, dy: number, dz: number,
+  gunPower: number,
+  distance = Infinity,
+) {
+  type Part = { from: number; to: number; wall: (typeof walls)[number] };
+  const parts: Part[] = [];
+  for (const wall of walls) {
+    const [from, to] = span(wall, x, y, z, dx, dy, dz);
+    if (to > from) parts.push({ from, to, wall });
+  }
+  parts.sort((u, v) => u.from - v.from);
+  // つながっている壁は、ひとかたまりとして扱う
+  const bodies: Part[][] = [];
+  for (const part of parts) {
+    const last = bodies[bodies.length - 1];
+    if (last && part.from <= last[last.length - 1].to + 1e-6) last.push(part);
+    else bodies.push([part]);
+  }
+  const surfaces: Surface[] = [];
+  const mark = (dist: number, wall: (typeof walls)[number], kind: 0 | 1 | 2) => {
+    const py = y + dy * dist;
+    if (dist <= 0 || py < 0.01) return;
+    const ox = (x + dx * dist - wall.x) / (wall.w / 2),
+      oz = (z + dz * dist - wall.z) / (wall.d / 2),
+      top = Math.abs(py - wall.h) < 1e-4,
+      alongX = !top && Math.abs(Math.abs(ox) - 1) * wall.w < Math.abs(Math.abs(oz) - 1) * wall.d;
+    surfaces.push({
+      dist,
+      nx: alongX ? Math.sign(ox) : 0,
+      ny: top ? 1 : 0,
+      nz: !top && !alongX ? Math.sign(oz) : 0,
+      kind,
+      chip: wall.material.chip,
+      wallHeight: wall.h,
+    });
+  };
+  let used = 0,
+    keep = 1,
+    through = false; // 的までの間に壁を抜けたか
+  for (const body of bodies) {
+    const first = body[0],
+      last = body[body.length - 1];
+    if (first.from >= distance) break;
+    for (const { from, to, wall } of body) {
+      if (from >= distance) break;
+      const limit = wall.material.depth * gunPower;
+      const stop = (dist: number) => {
+        mark(first.from, first.wall, 0);
+        return { scale: 0, end: dist, surfaces, through: false };
+      };
+      if (limit <= 0) return stop(from);
+      for (const [a, b] of solidPieces(from, Math.min(to, distance), x, y, z, dx, dy, dz)) {
+        if (used + (b - a) / limit >= 1) return stop(a + (1 - used) * limit);
+        used += (b - a) / limit;
+      }
+      keep = Math.min(keep, wall.material.keep * gunPower);
+    }
+    through = true;
+    mark(first.from, first.wall, 1);
+    if (last.to <= distance) mark(last.to, last.wall, 2);
+  }
+  return { scale: keep * (1 - used), end: Infinity, surfaces, through };
 }
 
 // ============================================================

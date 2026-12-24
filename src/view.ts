@@ -1,6 +1,6 @@
 ﻿import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { walls, platforms, floorAt } from "./world.ts";
+import { walls, floorAt, mapInfo } from "./world.ts";
 import {
   cameraPosition,
   viewActor,
@@ -14,7 +14,12 @@ import {
   equipTicks,
   droppedWeapons,
   tracers,
+  impacts,
+  shellReloadTicks,
+  bloodHits,
+  reloadTicks,
 } from "./game.ts";
+import { legPose, legLength, type Point } from "./pose.ts";
 
 const renderer = new T.WebGLRenderer({
   antialias: true,
@@ -133,88 +138,40 @@ for (let i = -20; i <= 20; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, 44, 0x756e61);
   box(world, 0, 0.002, i, 44, 0.004, 0.018, 0x756e61);
 }
+// 建物・遮蔽物・箱。高さで見た目を変える（world.ts の layout から作られる）
 for (const b of walls) {
   const { x, z, w, d, h } = b;
-  const big = h >= 5,
-    col = x < 0 ? red : blue;
-  box(world, x, h / 2, z, w, h, d, big ? 0xd1c4ab : col);
-  box(world, x, 0.13, z, w + 0.06, 0.26, d + 0.06, steel);
-  box(world, x, h - 0.05, z, w + 0.1, 0.15, d + 0.1, steel);
-  if (big) {
-    box(world, x, h - 1, z, w + 0.05, 1.7, d + 0.05, col);
-    for (let k = -w / 2 + 0.45; k <= w / 2 - 0.45; k += 1.12) {
-      box(world, x + k, h - 1, z, 0.9, 1, d + 0.08, steel);
-      box(world, x + k, h - 0.78, z, 0.78, 0.38, d + 0.09, 0x538292);
-    }
-    for (let k = -d / 2 + 0.55; k <= d / 2 - 0.445; k += 1.15)
-      box(world, x, h - 1, z + k, w + 0.1, 0.95, 0.89, steel);
-    box(world, x, h + 0.45, z, w * 0.52, 0.9, d * 0.55, 0x938977);
-    for (let k = -w / 2 + 0.3; k < w / 2; k += 2.75)
-      box(world, x + k, h / 2, z, 0.13, h, d + 0.14, 0x716f63);
+  if (h >= 4) {
+    // 建物：漆喰の壁、石の土台、瓦の縁
+    const plaster = x < -7 ? 0xc9975f : x > 7 ? 0xb9b0a0 : 0xd8c39a;
+    box(world, x, h / 2, z, w, h, d, plaster);
+    box(world, x, 0.25, z, w + 0.06, 0.5, d + 0.06, 0x6f665a);
+    box(world, x, h - 0.06, z, w + 0.16, 0.18, d + 0.16, 0x8f4a35);
+  } else if (h >= 2) {
+    // 高い遮蔽物：金属コンテナ
+    // 本体は縁取りより少し低くして、上の面が重ならないようにする
+    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, 0x4f6b72);
+    for (const y of [0.08, h - 0.08])
+      box(world, x, y, z, w + 0.06, 0.16, d + 0.06, steel);
   } else {
-    for (let k = -w / 2 + 0.12; k < w / 2; k += 0.27)
-      box(world, x + k, h / 2, z, 0.08, h - 0.2, d + 0.07, col);
-    for (let k = -d / 2 + 0.12; k < d / 2; k += 0.27)
-      box(world, x, h / 2, z + k, w + 0.07, h - 0.2, 0.08, col);
-    for (const side of [-1, 1]) {
-      box(world, x + side * (w / 2 - 0.08), h / 2, z, 0.13, h, d + 0.14, steel);
-      box(
-        world,
-        x + side * (w / 2 - 0.27),
-        h - 0.35,
-        z,
-        0.23,
-        0.26,
-        d + 0.11,
-        gold,
-      );
-    }
-    sign("N / 04", x, h * 0.55, z + d / 2 + 0.06, w * 0.65, "#ffe9bd");
+    // 乗れる低い箱：木箱
+    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, 0xa9713d);
+    for (const y of [0.06, h - 0.06])
+      box(world, x, y, z, w + 0.04, 0.12, d + 0.04, 0x6b4526);
   }
 }
-for (const side of [-1, 1]) {
-  const x = side * 15,
-    col = side < 0 ? red : blue,
-    label = side < 0 ? "A" : "B";
-  box(world, side * 15, 1.2, -17, 6, 2.4, 4, steel);
-  for (const b of platforms)
-    box(world, side * b.x, b.h / 2, -17, b.w, b.h, 4, steel);
-  const ramp = new T.BoxGeometry(6, 2.4, 4);
-  const pos = ramp.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    pos.setY(i, pos.getY(i) > 0 ? (3 + side * pos.getX(i)) * 0.4 : 0);
+// サイトの範囲を床に描き、上にサイト名の看板を出す
+mapInfo.sites.forEach((site, i) => {
+  const col = i === 0 ? red : blue,
+    label = i === 0 ? "A" : "B",
+    size = site.half * 2;
+  for (const j of [-site.half, site.half]) {
+    box(world, site.x + j, 0.012, site.z, 0.14, 0.02, size, col);
+    box(world, site.x, 0.012, site.z + j, size, 0.02, 0.14, col);
   }
-  ramp.computeVertexNormals();
-  const slope = new T.Mesh(
-    ramp,
-    new T.MeshStandardMaterial({ color: steel, flatShading: true }),
-  );
-  slope.position.set(side * 9, 0, -17);
-  world.add(slope);
-  sign(label + " / HEAVEN", side * 15, 1.2, -14.95, 4, "#ffcd64");
-  sign(label + " / LONG", side * 17, 2, 13.06, 1.9, "#fff2cf");
-  for (const j of [-3, 3]) {
-    box(world, x + j, 0.012, -9, 0.14, 0.02, 6, col);
-    box(world, x, 0.012, -9 + j, 6, 0.02, 0.14, col);
-  }
-
-  for (const j of [-1, 1]) {
-    sign(
-      label,
-      side * 7,
-      2.3,
-      j === 1 ? -9.88 : -14.12,
-      5,
-      side < 0 ? "#b52e15" : "#065a69",
-      j === 1 ? 0 : Math.PI,
-    );
-  }
-  sign(label, side * 7, 2.3, 16.11, 5, side < 0 ? "#b52e15" : "#065a69");
-  sign(label, side * 21.9, 2.7, -9, 7, "#fff2cf", (-side * Math.PI) / 2);
-  for (let i = -20; i < 22; i += 2)
-    box(world, side * 3.5, 0.008, i, 0.11, 0.01, 1.28, gold);
-}
-sign("MID", -1, 1.9, 1.58, 2.5, "white");
+  for (const angle of [0, Math.PI])
+    sign(label, site.x, 5.4, site.z, 2.6, i === 0 ? "#b52e15" : "#065a69", angle);
+});
 for (let i = 0; i < 42; i++) {
   const x = ((i * 13) % 61) - 30,
     h = 5 + ((i * 31) % 16);
@@ -235,12 +192,6 @@ for (const x of [-21, 12, 32]) {
   for (let i = -12; i < 12; i++)
     box(world, x + i, 16.65, z, 0.09, 1.38, 0.1, red, i % 2 ? 0.8 : -0.8);
   box(world, x, 17.1, z, 25, 0.11, 0.18, red);
-}
-for (const x of [-11, 20]) {
-  box(world, x, 6, -22.1, 0.16, 12, 0.16, steel);
-  box(world, x, 12, -22.1, 2, 0.45, 0.5, steel);
-  for (let j = -0.8; j < 1; j += 0.4)
-    box(world, x + j, 12, -21.83, 0.28, 0.28, 0.06, white);
 }
 const harbor = new T.Mesh(
   mergeGeometries(parts),
@@ -347,34 +298,43 @@ const bots = actors.map(() => {
     flash = new T.Group(),
     left = new T.Group(),
     right = new T.Group();
-  root.add(vest, flash, left, right);
+  // しゃがみで下がる部分（胴・頭・腕・武器）と、縮む脚を分ける
+  const upper = new T.Group();
+  upper.add(vest, flash);
+  root.add(upper, left, right);
   const guns = [0, 1, 2, 3, 4].map((g) => {
     const model = gunModel(g);
     model.position.set(0.17, 1.33, -0.48);
     model.scale.setScalar(1.15);
-    root.add(model);
+    upper.add(model);
     return model;
   });
   // 胴体（細く・縦長に：幅 0.55→0.40、高さ 0.75→0.84、奥行 0.37→0.26）
   // 胴体（y: 0.84〜1.44, 高さ0.60, 幅0.38, 奥行0.26）
-  box(root, 0, 1.14, 0, 0.38, 0.6, 0.26, steel);
+  box(upper, 0, 1.14, 0, 0.38, 0.6, 0.26, steel);
   // 頭（y: 1.46〜1.74, 高さ0.28, 幅0.26, 奥行0.26 / 中心1.60 = eye）
-  box(root, 0, 1.6, 0, 0.26, 0.28, 0.26, 0x182329);
-  box(root, 0, 1.62, -0.135, 0.22, 0.08, 0.035, 0xf9a342);
+  box(upper, 0, 1.6, 0, 0.26, 0.28, 0.26, 0x182329);
+  box(upper, 0, 1.62, -0.135, 0.22, 0.08, 0.035, 0xf9a342);
   box(vest, 0, 1.71, 0, 0.29, 0.09, 0.29, red);
   box(vest, 0, 1.22, 0, 0.42, 0.36, 0.3, red);
   for (const j of [-1, 1]) {
     const leg = j < 0 ? left : right;
-    leg.position.set(j * 0.1, 0.84, 0);
-    // 脚（y: 0〜0.84, 高さ0.84, 幅0.16, 奥行0.20）
-    box(leg, 0, -0.42, 0, 0.16, 0.84, 0.2, steel);
-    box(leg, 0, -0.77, -0.02, 0.17, 0.14, 0.24, 0x142329);
-    box(root, j * 0.22, 1.2, -0.18, 0.11, 0.16, 0.54, steel);
+    leg.position.set(j * 0.1, 0, 0);
+    // 太もも・すね・靴。位置と角度は毎フレーム pose.ts の姿勢に合わせる
+    box(leg, 0, 0.63, 0, 0.16, legLength, 0.2, steel);
+    box(leg, 0, 0.21, 0, 0.15, legLength, 0.18, steel);
+    box(leg, 0, 0.07, -0.02, 0.17, 0.14, 0.24, 0x142329);
+    box(upper, j * 0.22, 1.2, -0.18, 0.11, 0.16, 0.54, steel);
   }
   box(flash, 0.17, 1.33, 0, 0.15, 0.15, 0.2, gold);
   world.add(root);
-  return { root, vest, flash, left, right, guns };
+  return { root, upper, vest, flash, left, right, guns };
 });
+// 脚の骨1本を2点の間に置く
+function placeBone(mesh: T.Object3D, from: Point, to: Point) {
+  mesh.position.set(0, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
+  mesh.rotation.x = Math.atan2(from[1] - to[1], from[0] - to[0]);
+}
 const bomb = new T.Group();
 box(bomb, 0, 0.18, 0, 0.6, 0.36, 0.46, steel);
 box(bomb, 0, 0.37, 0, 0.46, 0.06, 0.3, gold);
@@ -470,7 +430,7 @@ function muzzlePosition(tracer: (typeof tracers)[number]) {
   if (first)
     // 手持ちモデルの銃口。画面上の位置を変えずに、体の近くまで縮めて置く
     muzzle.set(0.215, -0.217, -0.48 + z).multiplyScalar(0.5);
-  else muzzle.set(0.17, 1.33, -0.48 + z * 1.15);
+  else muzzle.set(0.17, 1.33 - Math.max(0, 1.6 - a.eye), -0.48 + z * 1.15);
   muzzleTurn.set(first ? a.pitch : 0, -a.yaw, 0);
   muzzle.applyEuler(muzzleTurn);
   muzzle.x += a.x;
@@ -540,6 +500,170 @@ function syncDroppedWeapons(title: boolean) {
       droppedModels.delete(id);
     }
 }
+// ---- 弾痕と貫通の跡 ----
+// deep=false: 黒い跡。deep=true: 縁が欠けて中がえぐれた穴
+function impactTexture(deep: boolean) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const c = canvas.getContext("2d")!;
+  const blob = (radius: number, jag: number, color: string, ox = 0, oy = 0) => {
+    c.fillStyle = color;
+    c.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const a = (i * Math.PI) / 9,
+        r = radius * (1 + jag * Math.sin(i * 7.3) * Math.cos(i * 3.1));
+      c.lineTo(64 + ox + Math.cos(a) * r, 64 + oy + Math.sin(a) * r);
+    }
+    c.closePath();
+    c.fill();
+  };
+  if (deep) {
+    c.strokeStyle = "rgba(20,14,10,0.8)";
+    c.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      const a = i * 0.93;
+      c.beginPath();
+      c.moveTo(64, 64);
+      c.lineTo(64 + Math.cos(a) * (44 + (i % 3) * 8), 64 + Math.sin(a) * (44 + (i % 3) * 8));
+      c.stroke();
+    }
+    blob(42, 0.35, "rgba(40,30,22,0.75)"); // 外側の欠け
+    blob(32, 0.3, "#efe3cc", 0, 5); // 下の縁は光が当たる
+    blob(31, 0.3, "#5a4636", 0, -2); // くぼみの内側
+    blob(21, 0.3, "#241a12", 0, -5);
+    blob(12, 0.2, "#000000", 0, -3);
+  } else {
+    blob(34, 0.3, "rgba(15,12,10,0.35)");
+    blob(21, 0.2, "rgba(10,8,6,0.85)");
+    blob(11, 0.1, "#000000");
+  }
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
+const impactMaterials = [false, true].map((deep) => new T.MeshBasicMaterial({
+    map: impactTexture(deep),
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  })),
+  impactPlane = new T.PlaneGeometry(1, 1),
+  impactMeshes = impacts.map(() => {
+    const mesh = new T.Mesh(impactPlane, impactMaterials[0]);
+    mesh.visible = false;
+    world.add(mesh);
+    return mesh;
+  }),
+  chipCount = 6,
+  chips = new T.InstancedMesh(cube, new T.MeshLambertMaterial(), impacts.length * chipCount),
+  chip = new T.Object3D(),
+  chipColor = new T.Color(),
+  faceAxis = new T.Vector3(0, 0, 1),
+  normal = new T.Vector3();
+chips.frustumCulled = false;
+chip.scale.setScalar(0);
+chip.updateMatrix();
+for (let i = 0; i < chips.count; i++) {
+  chips.setMatrixAt(i, chip.matrix);
+  chips.setColorAt(i, chipColor);
+}
+world.add(chips);
+function syncImpacts(title: boolean) {
+  chips.visible = !title;
+  let moved = false;
+  impacts.forEach((hit, i) => {
+    const mesh = impactMeshes[i];
+    mesh.visible = !title && hit.serial > 0;
+    const fresh = mesh.userData.serial !== hit.serial,
+      age = s.tick - hit.tick,
+      flying = hit.serial > 0 && hit.kind > 0 && age <= 48;
+    if (!fresh && !flying && !mesh.userData.flying) return;
+    mesh.userData.serial = hit.serial;
+    mesh.userData.flying = flying;
+    normal.set(hit.nx, hit.ny, hit.nz);
+    // 壁の飾り縁に埋まらないように、その分だけ手前に出す
+    const { y, wallHeight: h } = hit,
+      lip = h >= 4 ? (y > h - 0.15 ? 0.085 : y < 0.5 ? 0.035 : 0)
+        : h >= 2 ? (y < 0.16 || y > h - 0.16 ? 0.035 : 0)
+          : y < 0.12 || y > h - 0.12 ? 0.025 : 0,
+      out = 0.004 + (hit.serial % 8) * 0.0003 + (hit.ny ? 0 : lip);
+    if (fresh) {
+      mesh.material = impactMaterials[hit.kind ? 1 : 0];
+      mesh.position.set(hit.x, hit.y, hit.z).addScaledVector(normal, out);
+      mesh.quaternion.setFromUnitVectors(faceAxis, normal);
+      if (hit.ny) mesh.rotateZ(hit.serial);
+      mesh.scale.setScalar(hit.kind === 2 ? 0.34 : hit.kind === 1 ? 0.24 : 0.12);
+    }
+    // 破片：飛び散った後、数個が穴の縁に残る
+    for (let k = 0; k < chipCount; k++) {
+      const a = hit.serial * 2.4 + k * 1.05,
+        t = Math.min(age, 48) / 128,
+        stuck = !flying && k < 4,
+        radius = stuck ? 0.07 : 0.04 + t * (0.8 + (k % 3) * 0.3),
+        forward = stuck ? out + 0.012 : out + t * (1.2 + (k % 2) * 0.8);
+      chip.position.set(
+        hit.x + hit.nx * forward + Math.cos(a) * radius * (hit.nx ? 0 : 1),
+        hit.y + hit.ny * forward + Math.sin(a) * radius * (hit.ny ? 0 : 1) - (stuck ? 0 : 6 * t * t),
+        hit.z + hit.nz * forward + (hit.nz ? 0 : hit.nx ? Math.cos(a) * radius : Math.sin(a) * radius),
+      );
+      chip.rotation.set(a, a * 2 + t * 9, a * 3);
+      const show = hit.serial > 0 && hit.kind > 0 && (flying || stuck);
+      chip.scale.setScalar(show ? 0.018 + (k % 3) * 0.009 : 0);
+      chip.updateMatrix();
+      chips.setMatrixAt(i * chipCount + k, chip.matrix);
+      chips.setColorAt(i * chipCount + k, chipColor.setHex(hit.chip));
+    }
+    moved = true;
+  });
+  if (moved) {
+    chips.instanceMatrix.needsUpdate = true;
+    chips.instanceColor!.needsUpdate = true;
+  }
+}
+// ---- 血しぶき ----
+const bloodDrops = 8,
+  bloodTicks = 34,
+  blood = new T.InstancedMesh(
+    cube,
+    new T.MeshBasicMaterial({ color: 0xb3121b }),
+    bloodHits.length * bloodDrops,
+  ),
+  drop = new T.Object3D(),
+  bloodShown = bloodHits.map(() => false);
+blood.frustumCulled = false;
+drop.scale.setScalar(0);
+drop.updateMatrix();
+for (let i = 0; i < blood.count; i++) blood.setMatrixAt(i, drop.matrix);
+world.add(blood);
+function syncBlood(title: boolean) {
+  blood.visible = !title;
+  const viewerId = viewActor().id;
+  bloodHits.forEach((hit, i) => {
+    const age = s.tick - hit.tick,
+      // 自分に当たった血は、画面をふさぐので出さない
+      live = hit.serial > 0 && hit.target !== viewerId && age >= 0 && age < bloodTicks;
+    if (!live && !bloodShown[i]) return;
+    bloodShown[i] = live;
+    const t = age / 128;
+    for (let k = 0; k < bloodDrops; k++) {
+      const a = hit.serial * 2.4 + k * 0.8,
+        // 多くは弾の進む向きへ、一部は撃った側へはね返る
+        along = k % 3 === 0 ? -0.8 : 0.7 + (k % 4) * 0.35,
+        spread = 0.35 + (k % 3) * 0.3;
+      drop.position.set(
+        hit.x + (hit.dx * along + Math.cos(a) * spread) * t,
+        hit.y + (hit.dy * along + Math.sin(a) * spread) * t - 5 * t * t,
+        hit.z + (hit.dz * along + Math.sin(a * 1.7) * spread) * t,
+      );
+      drop.rotation.set(a, a * 2, 0);
+      drop.scale.setScalar(live ? (hit.head ? 0.05 : 0.038) * (1 - age / bloodTicks) * (1 + (k % 2) * 0.5) : 0);
+      drop.updateMatrix();
+      blood.setMatrixAt(i * bloodDrops + k, drop.matrix);
+    }
+    blood.instanceMatrix.needsUpdate = true;
+  });
+}
 export function resize() {
   renderer.setSize(innerWidth, innerHeight);
   cam.aspect = innerWidth / innerHeight;
@@ -549,6 +673,8 @@ resize();
 export function draw(title: boolean, seconds: number) {
   syncDroppedWeapons(title);
   syncTracers(title);
+  syncImpacts(title);
+  syncBlood(title);
   const viewer = viewActor();
   const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
   if (cam.fov !== fov) {
@@ -576,7 +702,8 @@ export function draw(title: boolean, seconds: number) {
   sky.position.copy(cam.position);
   bomb.visible = !title && s.bomb && s.carrier < 0;
   bomb.position.set(s.bx, floorAt(s.bx, s.bz), s.bz);
-  for (let i = 1; i < 10; i++) {
+  // 0番（プレイヤー自身）も含める。飛ばすと、モデルが原点に表示されたまま残る
+  for (let i = 0; i < 10; i++) {
     const a = actors[i],
       b = bots[i];
     // 演出中の相手は、切った後も崩れ落ちるまで表示する
@@ -588,13 +715,18 @@ export function draw(title: boolean, seconds: number) {
     b.root.rotation.order = "YXZ";
     b.root.rotation.x = finishing || a.heldBy >= 0 ? 0.1 + slump * 0.6 : 0;
     b.root.rotation.y = -a.yaw;
+    // 当たり判定と同じ高さまで下げる（目線 1.6 → 1.07）
+    const drop = Math.max(0, Math.min(0.53, 1.6 - a.eye));
+    b.upper.position.y = -drop;
     b.flash.visible = !!a.flash;
     b.flash.position.z = -0.48 + muzzleZ[a.gun] * 1.15;
     b.guns.forEach((model, g) => (model.visible = a.gun === g));
-    b.left.rotation.x =
-      Math.sin(a.step * 2.922) *
-      Math.min(0.52, 0.14 * Math.sqrt(a.vx * a.vx + a.vz * a.vz));
-    b.right.rotation.x = -b.left.rotation.x;
+    legPose(drop, a.step, Math.hypot(a.vx, a.vz)).forEach((pose, side) => {
+      const [thigh, shin, shoe] = (side ? b.right : b.left).children;
+      placeBone(thigh, pose.hip, pose.knee);
+      placeBone(shin, pose.knee, pose.foot);
+      shoe.position.set(0, Math.max(0.07, pose.foot[0]), pose.foot[1] - 0.02);
+    });
     const color = a.team === p.team ? blue : red;
     for (let j = 0; j < 2; j++)
       (b.vest.children[j] as T.Mesh).material =
@@ -605,7 +737,7 @@ export function draw(title: boolean, seconds: number) {
     v.root.visible =
       !title && viewer.hp > 0 && !viewer.knifeEquipped && viewer.gun === i && !s.zoom;
     if (!v.root.visible) continue;
-    const reloadTotal = viewer.gun === 4 ? 45 : 230,
+    const reloadTotal = viewer.gun === 4 ? shellReloadTicks : reloadTicks,
       r = viewer.reload ? Math.sin((viewer.reload * Math.PI) / reloadTotal) : 0,
       switchProgress = Math.max(
         0,

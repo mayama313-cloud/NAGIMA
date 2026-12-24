@@ -123,22 +123,92 @@ export function postPlantSpots(bomb: Pt) {
   return pickSpread(spots, 5, 4);
 }
 // 今いる場所から見える「敵がいそうな角」のうち、最も警戒すべきもの
+// 今いる場所から見える「敵がいそうな角」のうち、最も警戒すべきもの
 export function preaimTarget(from: Pt, heading: number, cleared: (i: number) => boolean) {
   const angles = getCtAngles();
   let best = -1,
     bestValue = -Infinity;
+  const eyeY = floorAt(from.x, from.z) + 1.6;
   for (let i = 0; i < angles.length; i++) {
     const c = angles[i],
       d = dist(from, c);
     if (d < 3 || d > 28 || cleared(i)) continue;
     const off = Math.atan2(c.x - from.x, -(c.z - from.z)) - heading,
       turn = Math.abs(Math.atan2(Math.sin(off), Math.cos(off)));
-    if (turn > 2) continue; // 真後ろは見ない
+    if (turn > 1.55) continue; // 横〜後ろ寄りの無理な角は除外
+    const targetY = floorAt(c.x, c.z) + 1.5;
+    const clearToSpot = trace(from.x, eyeY, from.z, c.x - from.x, targetY - eyeY, c.z - from.z) >= 1;
+    if (!clearToSpot) continue;
+    // 角のすぐ手前（0.6m手前）にも視線が通るか確認し、壁の縁に吸われにくくする
+    const midX = c.x - ((c.x - from.x) / Math.max(0.001, d)) * 0.6;
+    const midZ = c.z - ((c.z - from.z) / Math.max(0.001, d)) * 0.6;
+    const midY = floorAt(midX, midZ) + 1.5;
+    const clearBeforeCorner = trace(from.x, eyeY, from.z, midX - from.x, midY - eyeY, midZ - from.z) >= 1;
+    if (!clearBeforeCorner) continue;
     const value = c.score - d * 0.08 - turn * 1.2;
-    if (value > bestValue && sees(from, c)) {
+    if (value > bestValue) {
       bestValue = value;
       best = i;
     }
   }
   return best < 0 ? undefined : { index: best, x: angles[best].x, z: angles[best].z };
+}
+
+// ---- レベル6のボット用 ----
+const ambushCache = new Map<string, Pt[]>();
+// focus を撃てるが警戒されにくい場所。from は敵が来る方向
+export function ambushSpots(focus: Pt, from: Pt) {
+  const key = [focus.x, focus.z, from.x, from.z].map(Math.round).join();
+  let found = ambushCache.get(key);
+  if (found) return found;
+  const common = getCtAngles().slice(0, 40), // よく使われる強ポジは避ける
+    forward = Math.atan2(focus.x - from.x, focus.z - from.z);
+  const spots = cells
+    .filter((c) => dist(c, focus) >= 4 && dist(c, focus) <= 15 && sees(c, focus) &&
+      common.every((a) => dist(a, c) >= 2) && Number.isFinite(pathLength(focus, c)))
+    .map((c) => {
+      const turn = Math.atan2(c.x - from.x, c.z - from.z) - forward,
+        side = Math.min(1, Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))));
+      // 隠れ場所があり、進行方向の横にあって、遠くからは見えないほど良い
+      return { ...c, sees: [], value: cover(c) * 3 + side * 2 + (sees(from, c) ? 0 : 1.5) };
+    })
+    .sort((a, b) => b.value - a.value);
+  ambushCache.set(key, (found = pickSpread(spots, 6, 3)));
+  return found;
+}
+// threat から見えない、近くの逃げ場所
+export function retreatSpot(self: Pt, threat: Pt): Pt | undefined {
+  const now = dist(self, threat);
+  return cells
+    .filter((c) => dist(c, self) <= 9 && dist(c, threat) >= now && !sees(threat, c))
+    .sort((a, b) => dist(self, a) - dist(a, threat) * 0.3 - (dist(self, b) - dist(b, threat) * 0.3))
+    .slice(0, 12)
+    .find((c) => pathLength(self, c) <= 14);
+}
+// target への射線が通る場所(peek)と、そのすぐ横の隠れ場所(hide)
+export function peekSpot(self: Pt, target: Pt, avoid?: Pt) {
+  const near = cells
+    .filter((c) => dist(c, self) <= 6 && dist(c, target) > 3 &&
+      (!avoid || dist(c, avoid) >= 1.8) && sees(c, target))
+    .sort((a, b) => dist(self, a) - dist(self, b))
+    .slice(0, 40);
+  for (const peek of near) {
+    const hide = cells.find((h) => dist(h, peek) <= 1.5 && !sees(h, target) && pathLength(self, h) <= 9);
+    if (hide) return { hide, peek };
+  }
+  return undefined;
+}
+// 設置・解除の音がした場所(target)を覗ける、一番近い場所。hide はそのすぐ横の隠れ場所
+export function objectiveSpot(self: Pt, target: Pt, taken: Pt[]) {
+  const near = cells
+    .filter((c) => dist(c, target) > 3 && dist(c, target) <= 18 &&
+      taken.every((t) => dist(c, t) >= 1.8))
+    .sort((a, b) => dist(self, a) - dist(self, b));
+  for (const peek of near) {
+    if (!sees(peek, target) || !Number.isFinite(pathLength(self, peek))) continue;
+    const hide = cells.find((h) => dist(h, peek) <= 1.5 && !sees(h, target) &&
+      Number.isFinite(pathLength(self, h)));
+    return { hide: hide ?? peek, peek };
+  }
+  return undefined;
 }

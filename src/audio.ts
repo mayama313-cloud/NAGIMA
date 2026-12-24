@@ -8,7 +8,7 @@ export const titles = [
   "Pistol",
   "Deagle",
   "足音",
-  "ヘッドショット",
+  "命中",
   "リロード",
   "C4",
   "メニュー BGM",
@@ -19,6 +19,8 @@ export const titles = [
   "キル",
   "ACE",
   "足音・鋼板",
+  "解除開始",
+  "設置開始",
 ];
 
 const ctx = new AudioContext({ latencyHint: "interactive" }),
@@ -45,8 +47,8 @@ function synth(id: number) {
     v = b.getChannelData(0);
 
   const freq = [
-      112, 74, 180, 86, 95, 1450, 680, 990, 0, 810, 75, 230, 105, 1260, 1840,
-      310,
+      112, 74, 180, 86, 95, 55, 680, 990, 0, 810, 75, 230, 105, 1260, 1840,
+      310, 1900, 420,
     ][id],
     notes = [110, 130.81, 82.41, 98];
 
@@ -75,6 +77,25 @@ function synth(id: number) {
           lp +
           0.52 * Math.sin(6.283 * freq * t + 10 * (1 - Math.exp(-t * 75)))) *
         Math.exp(-t * (id === 1 ? 7 : 15));
+    } else if (id === 5) {
+      // 命中音「ドン」：低い音が下がりながら響き、最初に短い打撃音が入る
+      const phase = 6.283 * (freq * t + (110 / 35) * (1 - Math.exp(-t * 35)));
+      v[i] = Math.max(-1, Math.min(1,
+        (1.1 * Math.sin(phase) + 1.2 * lp * Math.exp(-t * 60)) *
+          Math.exp(-t * 14) * Math.min(1, t * 700),
+      ));
+    } else if (id === 16) {
+      // 解除開始「ピピッ」：短い高音を2回
+      v[i] = t % 0.11 < 0.06 && t < 0.17
+        ? 0.5 * Math.sin(6.283 * freq * t) * Math.min(1, (t % 0.11) * 400, (0.06 - (t % 0.11)) * 400)
+        : 0;
+    } else if (id === 17) {
+      // 設置開始：カチッという音の後、低い電子音が上がる
+      const tone = t < 0.16 ? freq : freq * 1.5;
+      v[i] = noise * 0.5 * Math.exp(-t * 120) +
+        (t > 0.04 && t < 0.34
+          ? 0.3 * Math.sign(Math.sin(6.283 * tone * t)) * Math.min(1, (t - 0.04) * 100, (0.34 - t) * 40)
+          : 0);
     } else if (id === 6) {
       v[i] =
         noise *
@@ -100,11 +121,14 @@ const nodes = Array.from({ length: 48 }, () => {
 
   pan.panningModel = "HRTF";
   pan.distanceModel = "inverse";
-  pan.refDistance = 4;
-  pan.rolloffFactor = 0.6;
+  pan.refDistance = 3.2;
+  pan.rolloffFactor = 0.72;
+  pan.coneInnerAngle = 360;
+  pan.coneOuterAngle = 360;
+  pan.coneOuterGain = 1;
 
   filter.type = "lowpass";
-  filter.Q.value = -3;
+  filter.Q.value = -2;
 
   pan.connect(filter).connect(gain).connect(main);
 
@@ -118,6 +142,32 @@ const nodes = Array.from({ length: 48 }, () => {
   };
 });
 
+let reloadNode: (typeof nodes)[number] | null = null,
+  reloadSource: AudioBufferSourceNode | null = null;
+
+export function stopReloadSound() {
+  const src = reloadSource,
+    slot = reloadNode;
+  reloadSource = null;
+  reloadNode = null;
+  if (!src) return;
+  try {
+    src.stop();
+  } catch {
+    // 既に停止済みの場合は無視する。
+  }
+  try {
+    src.disconnect();
+  } catch {
+    // 切断済みの場合は無視する。
+  }
+  if (slot && slot.source === src) {
+    slot.source = null;
+    slot.started = false;
+    slot.until = 0;
+  }
+}
+
 let foot = 1;
 
 s.sound = (id, x, y, z, self, ally) => {
@@ -126,38 +176,39 @@ s.sound = (id, x, y, z, self, ally) => {
   const ear = viewActor();
   const gun = id < 4;
   const step = id === 4 || id === 15;
+  // 銃声と、設置・解除の開始音はマップ全体に届く
+  const far = gun || id >= 16;
 
   const listenerX = ear.x;
   const listenerY = ear.y + ear.eye;
   const listenerZ = ear.z;
 
+  const dx = x - listenerX;
+  const dy = y - listenerY;
+  const dz = z - listenerZ;
+
   const horizontalDistance = self
     ? 0
-    : Math.hypot(listenerX - x, listenerZ - z);
+    : Math.hypot(dx, dz);
 
-  // 銃声以外の音は従来どおり24m以内でのみ再生する。
-  if (!self && !gun && horizontalDistance > 24) return;
+  // 遠くまで届く音以外は、24m以内でのみ再生する。
+  if (!self && !far && horizontalDistance > 24) return;
 
   const distance = self
     ? 0
-    : Math.hypot(
-        listenerX - x,
-        listenerY - y,
-        listenerZ - z,
-      );
+    : Math.hypot(dx, dy, dz);
 
-  // 音源からリスナーまでの間に壁や地形があるか判定する。
-  // trace()には音源からリスナーまでの変位を渡す。
+  // 足音などの地面付近の音源は、足元と耳の高さの中間からレイを飛ばして壁越えを判定する。
   const occluded =
     !self &&
     trace(
       x,
-      y,
+      step ? y + 0.45 : y,
       z,
-      listenerX - x,
-      listenerY - y,
-      listenerZ - z,
-    ) < 1;
+      -dx,
+      step ? listenerY - (y + 0.45) : -dy,
+      -dz,
+    ) < 0.96;
 
   const now = ctx.currentTime;
 
@@ -182,6 +233,10 @@ s.sound = (id, x, y, z, self, ally) => {
 
   // 古い音源の終了イベントで新しい音源の状態を壊さない。
   src.onended = () => {
+    if (reloadSource === src) {
+      reloadSource = null;
+      reloadNode = null;
+    }
     if (n.source === src) {
       n.source = null;
       n.started = false;
@@ -191,7 +246,7 @@ s.sound = (id, x, y, z, self, ally) => {
   src.buffer = bank[id];
 
   // 距離による音量減衰。
-  const distanceGain = gun
+  const distanceGain = far
     ? 1 / (1 + distance * 0.035)
     : Math.max(0, 1 - (horizontalDistance / 24) ** 2);
 
@@ -204,7 +259,10 @@ s.sound = (id, x, y, z, self, ally) => {
   src.playbackRate.value =
     (1 + pitch) * (ally && step && !self ? 1.12 : 1);
 
-  const baseGain = gun
+  // 命中音は銃声に埋もれないように大きめ
+  const baseGain = id === 5
+    ? 1.3
+    : gun
     ? self
       ? 0.44
       : 0.65
@@ -212,13 +270,29 @@ s.sound = (id, x, y, z, self, ally) => {
       ? self
         ? 0.48
         : 1.1
-      : 0.78;
+      // 他人のリロード音は聞き取れるように大きくする
+      : id === 6 && !self
+        ? 1.2
+        : 0.78;
+
+  // 水平方向の前後・左右成分を算出し、HRTF の前後混同を軽減する。
+  let frontness = 0; // -1（真後ろ）〜 +1（真前）
+  if (!self && horizontalDistance > 1e-4) {
+    const fwdX = Math.sin(ear.yaw);
+    const fwdZ = -Math.cos(ear.yaw);
+    frontness = (dx * fwdX + dz * fwdZ) / horizontalDistance;
+  }
+
+  // 前方の音は少し明瞭に、後方の音はわずかに抑えて前後判別をしやすくする。
+  const directionalGain = self
+    ? 1
+    : 1 + frontness * (step ? 0.14 : 0.08);
 
   // 壁越しの場合は音量を22%にする。
   const occlusionGain = occluded ? 0.22 : 1;
 
   n.gain.gain.value =
-    baseGain * distanceGain * occlusionGain;
+    baseGain * distanceGain * directionalGain * occlusionGain;
 
   // 距離による高音の減衰。
   const distanceFilter = Math.max(
@@ -226,17 +300,25 @@ s.sound = (id, x, y, z, self, ally) => {
     19000 / (1 + distance * 0.13),
   );
 
+  // 前方は高域を少し通し、後方はわずかに丸めて前後差をつける。
+  const frontFilterScale = self
+    ? 1
+    : 1 + frontness * 0.18;
+
   // 壁越しの場合はさらに高音をカットしてこもらせる。
   n.filter.frequency.value = occluded
     ? Math.min(distanceFilter, 1100)
-    : distanceFilter;
+    : Math.max(1200, distanceFilter * frontFilterScale);
 
   if (self) {
     src.connect(n.filter);
   } else {
-    n.pan.positionX.value = x;
-    n.pan.positionY.value = y;
-    n.pan.positionZ.value = z;
+    // 近距離で真前・真後ろの定位が曖昧にならないよう、最低限の距離感を保つ。
+    const panDist = Math.max(distance, 0.35);
+    const scale = panDist / Math.max(distance, 1e-4);
+    n.pan.positionX.value = listenerX + dx * scale;
+    n.pan.positionY.value = listenerY + dy * scale;
+    n.pan.positionZ.value = listenerZ + dz * scale;
 
     src.connect(n.pan);
   }
@@ -247,7 +329,15 @@ s.sound = (id, x, y, z, self, ally) => {
   try {
     src.start();
     n.started = true;
+    if (id === 6 && self) {
+      reloadSource = src;
+      reloadNode = n;
+    }
   } catch {
+    if (reloadSource === src) {
+      reloadSource = null;
+      reloadNode = null;
+    }
     if (n.source === src) {
       n.source = null;
       n.started = false;
@@ -265,12 +355,12 @@ export function listen() {
 
   l.forwardX.value = Math.sin(v.yaw) * Math.cos(v.pitch);
   l.forwardY.value = Math.sin(v.pitch);
-
-  l.upX.value = -Math.sin(v.yaw) * Math.sin(v.pitch);
-  l.upY.value = Math.cos(v.pitch);
-  l.upZ.value = Math.cos(v.yaw) * Math.sin(v.pitch);
-
   l.forwardZ.value = -Math.cos(v.yaw) * Math.cos(v.pitch);
+
+  // pitch で up をねじらずワールド上方向に固定し、水平面の前後・左右定位を安定させる。
+  l.upX.value = 0;
+  l.upY.value = 1;
+  l.upZ.value = 0;
 }
 
 let bg: AudioBufferSourceNode | undefined,
@@ -328,7 +418,7 @@ function report() {
       c = item.credit;
 
     const row = document.createElement("div");
-    row.textContent = titles[i] + "　" + item.name + " " + item.error;
+    row.textContent = titles[i] + " " + item.name + " " + item.error;
     status.append(row);
 
     if (c) {
@@ -427,7 +517,8 @@ async function load(i: number, mode: string, rev: number) {
 
   for (;;) {
     try {
-      if (mode === "synth") break;
+      // 命中・解除・設置の音は外部の音源に置き換えず、常に合成音を使う
+      if (mode === "synth" || i === 5 || i >= 16) break;
 
       const data = await resolveTrack(i, mode);
 

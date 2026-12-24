@@ -228,6 +228,7 @@ function render() {
       "KeyF",
       "KeyG",
       "KeyE",
+      "KeyM",
       "KeyB",
       "Digit3",
     ]
