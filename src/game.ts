@@ -129,9 +129,9 @@ export const botDifficultyProfiles = [
   { reactionSeconds: 0.34, scanTicks: 12, viewRange: 25, viewFov: 105, aimRate: 1.5, initialError: 0.12, tracking: 0.12, prediction: 0.3, aimTolerance: 0.04, headChance: 0.04, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0, crouch: 0.12, walk: 0 },
   { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 3, initialError: 0.09, tracking: 0.3, prediction: 0.42, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 0.7, awareness: 0.48, step: 0.08, crouch: 0.2, walk: 0.2 },
   { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 6, initialError: 0.06, tracking: 0.52, prediction: 0.58, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 0.5, awareness: 0.68, step: 0.36, crouch: 0.3, walk: 0.48 },
-  { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 160, aimRate: 10, initialError: 0.045, tracking: 0.72, prediction: 0.62, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 0.3, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
-  { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 170, aimRate: 16, initialError: 0.025, tracking: 0.9, prediction: 0.88, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 0.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
-  { reactionSeconds: 0.07, scanTicks: 1, viewRange: 62, viewFov: 180, aimRate: 30, initialError: 0.008, tracking: 0.99, prediction: 1, aimTolerance: 0.006, headChance: 0.94, hearing: 1, noiseError: 0, awareness: 1, step: 1, crouch: 0.8, walk: 1 },
+  { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 160, aimRate: 9, initialError: 0.045, tracking: 0.72, prediction: 0.62, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 0.3, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
+  { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 170, aimRate: 14, initialError: 0.025, tracking: 0.9, prediction: 0.88, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 0.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
+  { reactionSeconds: 0.07, scanTicks: 1, viewRange: 62, viewFov: 180, aimRate: 20, initialError: 0.008, tracking: 0.99, prediction: 1, aimTolerance: 0.006, headChance: 0.94, hearing: 1, noiseError: 0, awareness: 1, step: 1, crouch: 0.8, walk: 1 },
 ];
 export let botDifficulty = 3;
 export function setBotDifficulty(level: number) {
