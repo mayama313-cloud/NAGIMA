@@ -26,8 +26,8 @@ export const dt = 1 / 128,
   armorPrice = 1000,
   bruteArmorPrice = 4000,
   cap = [30, 5, 20, 7, 6],
-  damage = [39, 145, 27, 68, 13], // BirdStoneは1発あたり
-  headDamage = [156, 200, 88, 182, 26],
+  damage = [39, 150, 27, 68, 13], // BirdStoneは1発あたり
+  headDamage = [206, 250, 88, 222, 26],
   delay = [13, 175, 16, 32, 110],
   equipTicks = [52, 103, 13, 26, 77],
   kick = [0.016, 0.061, 0.008, 0.044, 0.05];
@@ -117,7 +117,6 @@ const spawns: { x: number; z: number }[] = [];
 for (let x = -20.5; x <= 21; x += 2)
   for (let z = -20.5; z <= 21; z += 2)
     if (!blocked(x, z, 0, 0.48) && !floorAt(x, z)) spawns.push({ x, z });
-// AKの反動（発射順、ラジアン）。4発目までは軽く、5発目から急に跳ね上がり、後半は左右に振れる
 const akPitch = [
     0.0035, 0.0045, 0.006, 0.0075, 0.013, 0.017, 0.02, 0.021, 0.019, 0.015,
     0.01, 0.007, 0.005, 0.004, 0.003, 0.003, 0.002, 0.002, 0.002, 0.002,
@@ -130,7 +129,6 @@ const akPitch = [
   ];
 function applyRecoil(a: Actor, g: number) {
   const n = a.burst,
-    // 拳銃は連打すると4発目以降の反動が大きくなる
     ramp = g === 2 || g === 3 ? Math.min(1.8, n < 4 ? 0.7 : 0.7 + (n - 3) * 0.3) : 1,
     up = g === 0 ? akPitch[Math.min(n, 29)] : kick[g] * ramp,
     side = g === 0 ? akYaw[Math.min(n, 29)] : 0,
@@ -139,10 +137,8 @@ function applyRecoil(a: Actor, g: number) {
   a.yaw += side;
   a.recoilPitch += a.pitch - before;
   a.recoilYaw += side;
-  // この時間撃たなければ、照準が戻り始める
   a.recoilTicks = g === 0 ? 24 : Math.min(delay[g] + 12, 44);
 }
-// 撃ち終わった後、反動で動いた分だけ照準を戻す
 function recoverRecoil(a: Actor) {
   if (a.recoilTicks) {
     a.recoilTicks--;
@@ -197,7 +193,6 @@ class Actor {
   aimPitch = 0;
   aimTarget = -1;
   aimHead = false;
-  // Bot AWP scope-in state. The timer is restarted when its visible target changes.
   sniperScopeTarget = -1;
   sniperScopeUntil = 0;
   lastNoiseSerial = 0;
@@ -207,11 +202,18 @@ class Actor {
   heardTick = -Infinity;
   heardTarget = -1;
   heardError = 0;
+  // 足音や「警戒」ピンで高まる自信とプリエイム目標
+  suspicionConfidence = 0;
+  suspicionX = NaN;
+  suspicionZ = NaN;
+  suspicionUntil = 0;
+  // 「行け」ピンで割り当てられた移動先
+  goGoalX = NaN;
+  goGoalZ = NaN;
   walkUntil = 0;
   walkDecisionTick = 0;
   strafeUntil = 0;
   strafeCooldown = 0;
-  // Visibility-triggered peek movement. 1=normal, 2=overpeek, 3=jiggle-out, 4=jiggle-return.
   peekMode = 0;
   peekUntil = 0;
   peekReturnUntil = 0;
@@ -252,7 +254,7 @@ class Actor {
   jumpPeekDirX = 0;
   jumpPeekDirZ = 0;
   jumpPeekBlocked = 0;
-  jumpPeekState = 0; // 0=inactive, 1=jumping out, 2=returning to cover
+  jumpPeekState = 0;
   jumpPeekConfidence = 0;
   jumpPeekDecisionTick = 0;
   diedLastRound = false;
@@ -279,6 +281,84 @@ export const actors = Array.from({ length: 10 }, (_, i) => new Actor(i)),
 type NoiseEvent = { serial: number; actor: number; team: number; id: number; x: number; z: number; tick: number };
 export const botNoiseEvents: NoiseEvent[] = [];
 let noiseSerial = 0;
+
+// ピンは「行け」と「警戒」のみ。複数個所に同時設置可能
+export type MapPingKind = "go" | "caution";
+export type MapPing = {
+  id: number;
+  kind: MapPingKind;
+  x: number;
+  z: number;
+  createdAt: number;
+};
+export const mapPings: MapPing[] = [];
+let nextPingId = 1;
+
+const FOOTSTEP_CONFIDENCE = 0.88;
+const CAUTION_PING_CONFIDENCE = 0.55; // 足音より少し弱い自信
+
+function setBotSuspicion(a: Actor, x: number, z: number, confidence: number, durationTicks = 280) {
+  if (confidence <= 0) return;
+  const now = s.tick;
+  if (now >= a.suspicionUntil || confidence >= a.suspicionConfidence) {
+    a.suspicionConfidence = Math.min(1, Math.max(a.suspicionConfidence * 0.6, confidence));
+    a.suspicionX = x;
+    a.suspicionZ = z;
+    a.suspicionUntil = now + durationTicks;
+  }
+}
+
+function assignNearestBotForGo(x: number, z: number) {
+  let bestBot: Actor | undefined;
+  let bestDist = Infinity;
+  for (let i = 1; i < s.count; i++) {
+    const bot = actors[i];
+    if (bot.hp <= 0) continue;
+    // 爆破モードでは自チーム、FFAでは自分以外のボットを対象にする
+    if (s.bomb && bot.team !== p.team) continue;
+    const dist = Math.hypot(bot.x - x, bot.z - z);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestBot = bot;
+    }
+  }
+  if (bestBot) {
+    bestBot.goGoalX = x;
+    bestBot.goGoalZ = z;
+    bestBot.navGoalX = NaN;
+    bestBot.navGoalZ = NaN;
+  }
+}
+
+function applyCautionPingToBots(x: number, z: number) {
+  for (let i = 1; i < s.count; i++) {
+    const bot = actors[i];
+    if (bot.hp <= 0) continue;
+    if (s.bomb && bot.team !== p.team) continue;
+    const dist = Math.hypot(bot.x - x, bot.z - z);
+    if (dist <= 28) {
+      // 足音（0.88）より少し弱い自信（0.55）を与える
+      setBotSuspicion(bot, x, z, CAUTION_PING_CONFIDENCE, 240);
+    }
+  }
+}
+
+export function addMapPing(kind: MapPingKind, x: number, z: number) {
+  const clampedX = Math.max(-22, Math.min(22, x));
+  const clampedZ = Math.max(-22, Math.min(22, z));
+  if (mapPings.length >= 24) mapPings.shift();
+  const ping: MapPing = {
+    id: nextPingId++,
+    kind,
+    x: clampedX,
+    z: clampedZ,
+    createdAt: performance.now(),
+  };
+  mapPings.push(ping);
+  if (kind === "go") assignNearestBotForGo(clampedX, clampedZ);
+  else applyCautionPingToBots(clampedX, clampedZ);
+}
+
 export const input = {
   keys: new Set<string>(),
   taps: new Set<string>(),
@@ -295,8 +375,6 @@ export const input = {
   sens: 1,
   mult: 0.75,
 };
-// Keep only the newest press. The browser deadline also bounds long stalls
-// where the fixed-step catch-up loop discards part of the elapsed time.
 export const jumpBufferTicks = 12;
 const jumpSpeed = 6.2,
   apexCrouchImpulse = 1.05;
@@ -657,7 +735,6 @@ export function tryPickup(a: Actor, targetId?: number) {
   if (current >= 0) dropHeldWeapon(a, current);
   if (isPrimary(drop.gun)) a.primaryGun = drop.gun;
   else a.sideGun = drop.gun;
-  // ボットはサブ武器を拾っても、メイン武器を構え続ける
   a.gun = a !== p && a.primaryGun >= 0 ? a.primaryGun : drop.gun;
   a.knifeEquipped = false;
   a.cool = 0;
@@ -754,19 +831,15 @@ export function buyWeapon(gun: number) {
 export function buyArmor() {
   return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseArmor(p);
 }
-// 買える時に実際に選ぶ確率（team 1 = T、2 = CT）
 export const botBuyChance = {
   awp: { t: 0.1, ct: 0.15 },
   shotgun: { t: 0.03, ct: 0.1 },
 };
-// 購入の優先順位：メイン武器 → ブルートアーマー → 通常アーマー → Deagle
 export function botBuy(a: Actor) {
   if (a.primaryGun < 0) {
-    // AWPは各チーム1人まで
     const teamHasAwp = actors.some(
       (b) => b.id < s.count && b.team === a.team && b.primaryGun === 1,
     );
-    // 抽選は1回だけ。AWPとBirdStoneの両方が買える時も、指定の割合になる
     const side = a.team === 1 ? "t" : "ct",
       awp = !teamHasAwp && a.cash >= weaponPrices[1] ? botBuyChance.awp[side] : 0,
       shotgun = a.cash >= weaponPrices[4] ? botBuyChance.shotgun[side] : 0,
@@ -777,7 +850,6 @@ export function botBuy(a: Actor) {
   }
   if (a.armor < 100 && !purchaseBruteArmor(a)) purchaseArmor(a);
   if (a.sideGun !== 3) purchaseWeapon(a, 3);
-  // サブ武器を後から買っても、メイン武器があればそれを構える
   a.gun = a.primaryGun >= 0 ? a.primaryGun : a.sideGun;
 }
 function spawn(a: Actor) {
@@ -788,6 +860,10 @@ function spawn(a: Actor) {
   a.ctAngleIdx = -1;
   a.ctHoldUntil = 0;
   a.ctRoamCooldown = 0;
+  a.suspicionConfidence = 0;
+  a.suspicionX = a.suspicionZ = NaN;
+  a.suspicionUntil = 0;
+  a.goGoalX = a.goGoalZ = NaN;
   if (s.bomb) {
     a.x = ((a.id % 5) - 2) * 2.5;
     a.z = (a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn).z;
@@ -802,7 +878,6 @@ function spawn(a: Actor) {
           dz = z - b.z,
           d = Math.hypot(dx, dz),
           eye = b.y + b.eye;
-        // Reject exposed shoulders as well as the centre, regardless of facing.
         if (
           d < 9 ||
           trace(b.x, eye, b.z, dx, 1.6 - eye, dz) >= 1 ||
@@ -926,6 +1001,7 @@ function round() {
   clearEnemySightings();
   botNoiseEvents.length = 0;
   noiseSerial = 0;
+  mapPings.length = 0;
   s.end = s.winner = s.kills = s.killFx = 0;
   s.ace = false;
   droppedWeapons.length = 0;
@@ -933,7 +1009,6 @@ function round() {
     s.round++;
     s.buyTicks = 15 * 128;
     if (s.round > 1 && (s.round - 1) % roundsPerSide === 0) swapSides();
-    // 支給額はサイドごとに数え直す（交代直後は1ラウンド目と同じ）
     const income = (((s.round - 1) % roundsPerSide) + 1) * 500;
     for (let i = 0; i < s.count; i++) actors[i].cash += income;
   } else {
@@ -957,6 +1032,7 @@ export function start(bomb: boolean, team: number) {
   s.round = s.buyTicks = s.matchWinner = 0;
   s.log.length = 0;
   droppedWeapons.length = 0;
+  mapPings.length = 0;
   for (let i = 0; i < 10; i++) {
     const a = actors[i];
     a.team = bomb ? (i < 5 ? team : 3 - team) : i + 3;
@@ -970,13 +1046,17 @@ export function start(bomb: boolean, team: number) {
   round();
 }
 export function spread(a: Actor) {
-  const v = Math.sqrt(a.vx * a.vx + a.vz * a.vz);
+  const v = Math.hypot(a.vx, a.vz);
+  const moveFactor =
+    a.gun === 2 ? 0.006 : a.gun === 0 ? 0.022 : a.gun === 3 ? 0.018 : 0.014;
+  const runPenalty = Math.max(0, v - movementTuning.walkSpeed) * (moveFactor * 1.4);
   return (
     0.001 +
     (a.gun === 1 && (a !== p || !s.zoom) ? 0.14 : 0) +
-    v * (a.gun === 2 ? 0.002 : a.gun === 0 ? 0.009 : 0.006) +
+    v * moveFactor +
+    runPenalty +
     a.bloom +
-    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.09 : 0)
+    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.12 : 0)
   );
 }
 function playerSpeed() {
@@ -1018,7 +1098,6 @@ function damageTarget(
     if (head) sound(a, 5);
   }
   if (b.hp) return;
-  // 掴んでいる側・掴まれている側がやられたら拘束を解く
   cancelFinisher(b);
   if (b.heldBy >= 0) cancelFinisher(actors[b.heldBy]);
   b.heldBy = -1;
@@ -1062,7 +1141,6 @@ function damageTarget(
     expiry: s.tick + 500,
   });
 }
-// 1本の弾が最初に当たるもの（壁か敵）を調べる
 function castShot(a: Actor, dx: number, dy: number, dz: number) {
   const y = a.y + a.eye;
   let dist = trace(a.x, y, a.z, dx, dy, dz),
@@ -1071,7 +1149,6 @@ function castShot(a: Actor, dx: number, dy: number, dz: number) {
   for (let i = 0; i < s.count; i++) {
     const b = actors[i];
     if (a === b || b.hp <= 0) continue;
-    // しゃがみ時は b.eye が 1.07 まで下がるので、それに合わせて頭・胴体の高さを縮める
     const crouchScale = Math.min(1, Math.max(0.66, b.eye / 1.6));
     const headHalfH = 0.14 * crouchScale;
     const headCenterY = b.y + b.eye;
@@ -1100,7 +1177,6 @@ function addTracer(a: Actor, dx: number, dy: number, dz: number, dist: number) {
   slot.team = a.team;
   slot.shooter = a.id;
   slot.gun = a.gun;
-  // 始点は描画側で銃口に置き換える
   slot.x = a.x;
   slot.y = y;
   slot.z = a.z;
@@ -1121,7 +1197,6 @@ function shoot(a: Actor) {
     let yaw = a.yaw,
       pitch = a.pitch;
     if (shotgun) {
-      // 円の中に均等に散らす
       const radius = cone * Math.sqrt(Math.random()),
         angle = Math.random() * Math.PI * 2;
       yaw += (radius * Math.cos(angle)) / Math.max(0.2, Math.cos(pitch));
@@ -1142,7 +1217,7 @@ function shoot(a: Actor) {
     total.hits++;
     totals.set(hit.target, total);
   }
-  sound(a, shotgun ? 3 : g); // BirdStoneはDeagleの発射音を使う
+  sound(a, shotgun ? 3 : g);
   a.ammo[g]--;
   a.cool = delay[g] + (a === p ? 0 : 24);
   a.safe = 0;
@@ -1156,12 +1231,10 @@ function shoot(a: Actor) {
       a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : g === 0 && early ? 0.004 : 0.016),
     );
   }
-  // 散弾は相手ごとに合計して、まとめてダメージを与える
   for (const [target, total] of totals)
     damageTarget(a, actors[target], total.amount,
       total.heads * 2 >= total.hits, undefined, total.amount);
 }
-// バックスタブ演出：約0.8秒。途中の finisherCutAt で切る
 export const finisherTicks = 102,
   finisherCutAt = 38;
 function startFinisher(a: Actor, b: Actor) {
@@ -1171,7 +1244,6 @@ function startFinisher(a: Actor, b: Actor) {
   a.eye = b.eye = 1.6;
   a.y = floorAt(a.x, a.z);
   b.y = floorAt(b.x, b.z);
-  // 相手の真後ろへ寄せる（壁があれば今の位置のまま）
   const x = b.x - Math.sin(yaw) * 0.75,
     z = b.z + Math.cos(yaw) * 0.75;
   if (canMoveTo(x, z, a.y)) {
@@ -1296,7 +1368,6 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
       -movementTuning.groundAccelerationRate * dt,
     );
   }
-  // Acceleration on the held axis can outpace friction on the released one.
   const x = accelerate(side), z = accelerate(front),
     limit = Math.max(speed, Math.hypot(p.vx, p.vz)),
     factor = Math.min(1, limit / (Math.hypot(x, z) || 1));
@@ -1321,7 +1392,6 @@ function actorCanMoveTo(a: Actor, x: number, z: number) {
   return true;
 }
 
-// Preview the fractional tick without advancing physics or consuming input.
 export function cameraPosition(seconds: number, yaw: number) {
   if (!seconds || !p.hp || s.end || planting(p) || p.finisher || p.heldBy >= 0)
     return p;
@@ -1497,7 +1567,6 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   } else {
     a.navDetourUntil = 0;
   }
-  // 目的地が低い箱の上なら、経路が「隣のマス」で終わらないようジャンプに切り替える
   const rise = floorAt(goalX, goalZ) - a.y,
     needsJump = a.botJumpUntil > s.tick ||
       (rise > 0.22 && rise <= botJumpTuning.maxRise && remaining < 3.5 &&
@@ -1591,8 +1660,6 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   }
   return true;
 }
-// Start a deliberate peek when an enemy first becomes visible. Lower difficulties
-// use a simple forward peek; higher difficulties mix normal, over- and jiggle-peeks.
 function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botProfile>, now: number) {
   if (now < a.peekCooldown || a.peekMode !== 0) return;
   const level = botDifficulty;
@@ -1605,9 +1672,6 @@ function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botPro
   } else if (level >= 5) {
     mode = roll < 0.36 ? 3 : roll < 0.68 ? 2 : 1;
   }
-
-  // Preserve the bot's current travel direction when it is already moving.
-  // If it was stationary at the instant of spotting the enemy, advance toward them.
   const velocity = Math.hypot(a.vx, a.vz);
   const towardX = target.x - a.x;
   const towardZ = target.z - a.z;
@@ -1616,7 +1680,6 @@ function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botPro
   const directionZ = velocity > 0.2 ? a.vz / velocity : towardZ / towardLength;
   a.peekDirX = directionX;
   a.peekDirZ = directionZ;
-  // Jiggle movement is perpendicular to the enemy's line of sight.
   const side = Math.random() < 0.5 ? -1 : 1;
   a.peekSideX = (-towardZ / towardLength) * side;
   a.peekSideZ = (towardX / towardLength) * side;
@@ -1657,8 +1720,6 @@ function updateBotPeekMovement(a: Actor, now: number, speed: number) {
   const beforeX = a.x;
   const beforeZ = a.z;
   move(a, x, z, speed);
-  // A wall or another actor can block a peek. Do not keep forcing movement
-  // against the obstruction; end this peek cleanly instead.
   if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001) {
     a.peekMode = 0;
     a.peekTarget = -1;
@@ -1671,7 +1732,7 @@ function planting(a: Actor) {
     s.bomb && !s.planted && s.carrier === a.id &&
     (a !== p || input.keys.has("KeyE")) &&
     mapInfo.sites.some(
-      (p) => Math.abs(a.x - p.x) < p.half && Math.abs(a.z - p.z) < p.half,
+      (pt) => Math.abs(a.x - pt.x) < pt.half && Math.abs(a.z - pt.z) < pt.half,
     ) &&
     a.y === floorAt(a.x, a.z) && a.vy === 0
   );
@@ -1688,7 +1749,6 @@ function takeOff() {
 function player(locked: boolean, now?: number) {
   const k = input.keys,
     speed = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
-  // 自分でマウスを引いて打ち消した分は、後で戻さない
   if (input.my > 0)
     p.recoilPitch = Math.max(0, p.recoilPitch - input.my * speed);
   if (input.mx * p.recoilYaw < 0)
@@ -1720,7 +1780,6 @@ function player(locked: boolean, now?: number) {
   const oldX = p.vx, oldZ = p.vz;
   move(p);
   latency?.motion(s.tick, p.yaw, p.vx - oldX, p.vz - oldZ);
-  // Landing consumes the buffered press in this tick, without integrating twice.
   if (jumpUntil >= s.tick) takeOff();
   if (!p.knifeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
     p.reload = p.gun === 4 ? 45 : 230;
@@ -1744,8 +1803,6 @@ function player(locked: boolean, now?: number) {
   if (input.pickup) tryPickup(p);
   if (input.drop) dropCurrentWeapon(p);
 }
-// Enemy-location confidence decays continuously with the age of each clue.
-// Direct sight is strongest; teammate sightings and sound are weaker memories.
 function botEnemyConfidence(
   a: Actor,
   personallyVisible: boolean,
@@ -1753,11 +1810,9 @@ function botEnemyConfidence(
   now: number,
 ) {
   if (personallyVisible) return 1;
-  let confidence = 0;
+  let confidence = now < a.suspicionUntil ? a.suspicionConfidence : 0;
   if (shared) {
     const ageSeconds = shared.visible ? 0 : Math.max(0, now * dt - shared.lostAt);
-    // Teammate sighting confidence scales with bot difficulty: level 1 starts
-    // lower, while level 5 trusts a teammate's live visual confirmation fully.
     const teammateVisualConfidence = 0.55 + ((botDifficulty - 1) / 4) * 0.45;
     confidence = Math.max(
       confidence,
@@ -1766,8 +1821,6 @@ function botEnemyConfidence(
   }
   if (Number.isFinite(a.heardTick) && a.heardTick >= 0) {
     const ageSeconds = Math.max(0, (now - a.heardTick) * dt);
-    // A sound starts below visual confidence. At five seconds it remains a
-    // medium-strength clue, then gradually fades instead of expiring abruptly.
     confidence = Math.max(
       confidence,
       0.66 * Math.exp(-ageSeconds / 12),
@@ -1778,8 +1831,6 @@ function botEnemyConfidence(
 
 function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence: number, now: number) {
   const ground = floorAt(a.x, a.z);
-  // Avoid exact floating-point equality: tiny floor-height differences must not
-  // prevent a grounded bot from starting a jump peek.
   if (a.jumpPeekState !== 0 || now < a.jumpPeekCooldown ||
       a.y > ground + 0.025 || a.vy > 0.05) return false;
   const dx = targetX - a.x,
@@ -1796,7 +1847,6 @@ function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence
   a.jumpPeekUntil = now + 112;
   a.jumpPeekBlocked = 0;
   a.jumpPeekCooldown = now + 1024 + Math.round((1 - botProfile().awareness) * 512);
-  // Give jump-peek movement priority over a normal peek controller.
   a.peekMode = 0;
   a.peekTarget = -1;
   a.y = ground;
@@ -1850,9 +1900,13 @@ function updateBotJumpPeek(a: Actor, now: number, speed: number) {
 export function updateBot(a: Actor) {
   const profile = botProfile(),
     now = s.tick;
+  if (now >= a.suspicionUntil && a.suspicionConfidence > 0) {
+    a.suspicionConfidence = Math.max(0, a.suspicionConfidence - 0.02);
+    if (a.suspicionConfidence === 0) {
+      a.suspicionX = a.suspicionZ = NaN;
+    }
+  }
   let crouching = now < a.crouchUntil;
-  // Crouch posture is maintained outside combat too, so a bot cannot remain
-  // visually crouched after its investigation/engagement branch ends.
   a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
   let nearest = Infinity,
     enemy = -1;
@@ -1871,7 +1925,7 @@ export function updateBot(a: Actor) {
     if (enemy !== a.target) {
       a.target = enemy;
       a.aimTarget = enemy;
-        a.aimHead = enemy >= 0 && Math.random() < profile.headChance;
+      a.aimHead = enemy >= 0 && Math.random() < profile.headChance;
       a.reaction = Math.round(
         profile.reactionSeconds * 128 * (0.82 + Math.random() * 0.36),
       );
@@ -1892,12 +1946,10 @@ export function updateBot(a: Actor) {
   }
   const b = actors[a.target],
     personallyVisible = !!b && b.hp > 0 && canSee(a, b);
-  // AWP bots must spend time scoped in on the current target before firing.
-  // Once scoped, they plant their feet; movement and airborne shots are forbidden.
   if (a.gun === 1 && personallyVisible && b) {
     if (a.sniperScopeTarget !== b.id) {
       a.sniperScopeTarget = b.id;
-      a.sniperScopeUntil = now + 48; // 0.375 seconds at 128 ticks per second
+      a.sniperScopeUntil = now + 48;
     }
   } else {
     a.sniperScopeTarget = -1;
@@ -1907,7 +1959,6 @@ export function updateBot(a: Actor) {
     a.sniperScopeTarget === b.id && now >= a.sniperScopeUntil;
   if (sniperScoped) move(a, 0, 0, 0);
   if (!a.peekVisibilityInitialized) {
-    // Do not mistake an enemy already visible at round start for a wall peek.
     a.peekVisibilityInitialized = true;
     a.peekWasVisible = personallyVisible;
   } else if (personallyVisible && b) {
@@ -1928,8 +1979,6 @@ export function updateBot(a: Actor) {
       const dx = noise.x - a.x,
         dz = noise.z - a.z,
         distance = Math.hypot(dx, dz),
-        // Gunshots (weapon sound IDs 0-3) travel across the entire map.
-        // Other sounds are limited to the same half-map hearing radius as the player.
         radius = noise.id < 4 ? 100 : 24;
       if (distance > radius) continue;
       a.heardTarget = noise.actor;
@@ -1938,6 +1987,13 @@ export function updateBot(a: Actor) {
       a.heardZ = noise.z + (Math.random() * 2 - 1) * a.heardError;
       a.heardTick = noise.tick;
       a.heardUntil = now + Math.round((1.2 + profile.awareness * 2.4) * 128);
+      // 足音（4, 15, 10）や物音が聞こえたら自信を上げ、その方向へプリエイムさせる
+      const isFootstep = noise.id === 4 || noise.id === 15 || noise.id === 10;
+      const proximity = Math.max(0.45, 1 - distance / radius);
+      const stepConfidence = FOOTSTEP_CONFIDENCE * proximity;
+      if (isFootstep || noise.id < 4) {
+        setBotSuspicion(a, a.heardX, a.heardZ, stepConfidence, 280);
+      }
     }
     a.lastNoiseSerial = noiseSerial;
   }
@@ -1959,21 +2015,19 @@ export function updateBot(a: Actor) {
   const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
   if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
       now >= a.jumpPeekCooldown && !personallyVisible && !a.safe) {
-    // Re-evaluate several times per second. Strong teammate sightings are also
-    // valid clues, rather than being excluded by a low confidence ceiling.
     a.jumpPeekDecisionTick = now + 32;
     const hasLocationClue = shared !== undefined ||
-      (Number.isFinite(a.heardTick) && a.heardTick >= 0);
+      (Number.isFinite(a.heardTick) && a.heardTick >= 0) ||
+      Number.isFinite(a.suspicionX);
     if (hasLocationClue && enemyConfidence >= 0.22 && enemyConfidence <= 1) {
-      const clueX = shared?.x ?? a.heardX;
-      const clueZ = shared?.z ?? a.heardZ;
+      const clueX = shared?.x ?? (Number.isFinite(a.suspicionX) ? a.suspicionX : a.heardX);
+      const clueZ = shared?.z ?? (Number.isFinite(a.suspicionZ) ? a.suspicionZ : a.heardZ);
       const confidenceFit = 0.45 + 0.55 *
         (1 - Math.min(1, Math.abs(enemyConfidence - 0.55) / 0.55));
       const chance = 0.055 * profile.awareness * confidenceFit;
       if (Math.random() < chance)
         startBotJumpPeek(a, clueX, clueZ, enemyConfidence, now);
     } else if (!hasLocationClue && Math.random() < 0.0015 * profile.awareness) {
-      // With no information at all, jump-peeking is deliberately exceptional.
       const directionX = Math.sin(a.yaw),
         directionZ = -Math.cos(a.yaw);
       startBotJumpPeek(
@@ -1985,17 +2039,19 @@ export function updateBot(a: Actor) {
       );
     }
   }
+  const hasSuspicion = Number.isFinite(a.suspicionX) && Number.isFinite(a.suspicionZ) &&
+    a.suspicionConfidence > 0.15;
   const investigateX = personallyVisible ? b!.x : shared?.x ??
-    (now < a.heardUntil ? a.heardX : undefined),
+    (hasSuspicion ? a.suspicionX : now < a.heardUntil ? a.heardX : undefined),
     investigateZ = personallyVisible ? b!.z : shared?.z ??
-      (now < a.heardUntil ? a.heardZ : undefined),
+      (hasSuspicion ? a.suspicionZ : now < a.heardUntil ? a.heardZ : undefined),
     bombObjective = s.bomb && !s.planted,
     bombAttacker = bombObjective && a.team === 1,
     retrieving = bombAttacker && s.carrier < 0,
     investigating = investigateX !== undefined && investigateZ !== undefined &&
-      !(bombObjective && !personallyVisible && !shared) &&
+      !(bombObjective && !personallyVisible && !shared && !hasSuspicion) &&
       !(retrieving && !personallyVisible) &&
-      !(s.bomb && a.team === 1 && !personallyVisible);
+      !(s.bomb && a.team === 1 && !personallyVisible && !hasSuspicion);
   if (investigating) {
     const dx = investigateX! - a.x,
       dz = investigateZ! - a.z,
@@ -2019,15 +2075,16 @@ export function updateBot(a: Actor) {
         targetHeight - a.y - a.eye,
         Math.hypot(aimDx, aimDz),
       ) + movingError * (Math.random() * 2 - 1) + crouchError;
+    const preaimBoost = personallyVisible ? 1 : (0.8 + a.suspicionConfidence * 0.9);
     a.aimYaw = approachAngle(
       a.aimYaw,
       desiredYaw,
-      profile.aimRate * dt,
+      profile.aimRate * preaimBoost * dt,
     );
     a.aimPitch += clamp(
       desiredPitch - a.aimPitch,
-      -profile.aimRate * dt * 0.72,
-      profile.aimRate * dt * 0.72,
+      -profile.aimRate * preaimBoost * dt * 0.72,
+      profile.aimRate * preaimBoost * dt * 0.72,
     );
     a.yaw = a.aimYaw;
     a.pitch = a.aimPitch;
@@ -2087,11 +2144,8 @@ export function updateBot(a: Actor) {
       ? false
       : jumpPeeking || updateBotPeekMovement(a, now, peekSpeed);
     if (sniperScoped) {
-      // Keep the AWP user stationary after scope-in until the target is lost.
       move(a, 0, 0, 0);
     } else if (peeking) {
-      // The peek movement intentionally takes precedence over reactive strafing:
-      // spotting an enemy must not instantly cancel the direction of the peek.
     } else if (s.planted && a.team !== 1) {
       moveBotTo(
         a,
@@ -2107,7 +2161,7 @@ export function updateBot(a: Actor) {
             ? movementTuning.walkSpeed
             : 3.5;
       move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, speed);
-    } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil)) {
+    } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil || hasSuspicion)) {
       moveBotTo(
         a,
         investigateX!,
@@ -2119,9 +2173,27 @@ export function updateBot(a: Actor) {
     }
     return;
   }
-  const clueX = shared?.x ?? (now < a.heardUntil ? a.heardX : undefined);
-  const clueZ = shared?.z ?? (now < a.heardUntil ? a.heardZ : undefined);
+  const clueX = shared?.x ?? (hasSuspicion ? a.suspicionX : now < a.heardUntil ? a.heardX : undefined);
+  const clueZ = shared?.z ?? (hasSuspicion ? a.suspicionZ : now < a.heardUntil ? a.heardZ : undefined);
   const hasClue = clueX !== undefined && clueZ !== undefined;
+  // 「行け」ピンが指定されている場合は、その地点へ向かう
+  if (Number.isFinite(a.goGoalX) && Number.isFinite(a.goGoalZ)) {
+    const distGo = Math.hypot(a.goGoalX - a.x, a.goGoalZ - a.z);
+    if (distGo < 0.6) {
+      a.goGoalX = a.goGoalZ = NaN;
+      move(a, 0, 0, 0);
+      return;
+    }
+    if (hasClue) {
+      const yawToClue = Math.atan2(clueX! - a.x, -(clueZ! - a.z));
+      a.aimYaw = approachAngle(a.aimYaw, yawToClue, profileAimRateForHold() * dt);
+      a.yaw = a.aimYaw;
+    } else {
+      a.yaw = Math.atan2(a.goGoalX - a.x, -(a.goGoalZ - a.z));
+    }
+    if (moveBotTo(a, a.goGoalX, a.goGoalZ, 3.5)) return;
+    a.goGoalX = a.goGoalZ = NaN;
+  }
   if (updateCtHold(a, now, hasClue, clueX, clueZ)) return;
   if (a.aimTarget !== -1) {
     a.aimTarget = -1;
@@ -2178,11 +2250,10 @@ export function updateBot(a: Actor) {
     }
   }
 }
-// ---- T側の作戦（地形の計算は tactics.ts） ----
 type TRound = {
   go: boolean;
   lurked: Set<number>;
-  cleared: Map<string, number>; // 確認済みの角（"ボット:角" → 有効期限tick）
+  cleared: Map<string, number>;
   posts?: Pt[];
   look: Map<number, { index: number; x: number; z: number; until: number }>;
 };
@@ -2191,7 +2262,6 @@ function newTRound(): TRound {
 }
 let tRound = newTRound();
 function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
-  // 爆弾が落ちている間は、今まで通り回収を優先する
   if (!s.bomb || a.team !== 1 || (!s.planted && s.carrier < 0)) return false;
   const squad = actors.filter(
     (b, i) => i > 0 && i < s.count && b.team === 1 && b.hp > 0,
@@ -2199,7 +2269,6 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   const plan = attackPlan(s.site),
     mates = squad.filter((b) => b.id !== s.carrier),
     order = a.id === s.carrier ? 0 : mates.indexOf(a) + 1,
-    // 3人目の味方は、敵スポーン側へ回り込む
     lurker = !s.planted && order === 3;
   let goal: Pt;
   if (s.planted) {
@@ -2210,7 +2279,6 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
     if (Math.hypot(a.x - goal.x, a.z - goal.z) < 4) tRound.lurked.add(a.id);
   } else if (!tRound.go) {
     goal = plan.entries[order % Math.max(1, plan.entries.length)] ?? plan.site;
-    // 全員が配置についたら（または20秒で）同時に突入する
     const ready = squad.every((b) => {
       const n = b.id === s.carrier ? 0 : mates.indexOf(b) + 1,
         spot = plan.entries[n % Math.max(1, plan.entries.length)];
@@ -2224,12 +2292,10 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   }
 
   const arrived = Math.hypot(goal.x - a.x, goal.z - a.z) < 0.55;
-  // 進む向き。到着後は、敵の拠点の方を向く
   const hop = arrived ? -1 : next(a.x, a.z, goal.x, goal.z),
     ahead = arrived ? mapInfo.ctSpawn : hop >= 0 ? { x: px(hop), z: pz(hop) } : goal,
     heading = Math.atan2(ahead.x - a.x, -(ahead.z - a.z));
 
-  // 0.25秒ごとに、警戒する角を選び直す。0.8秒見た角は5秒間は後回し
   let look = tRound.look.get(a.id);
   if (!look || now >= look.until) {
     const found = preaimTarget(a, heading,
@@ -2242,7 +2308,6 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
       now % 128 === 0 && !arrived)
     tRound.cleared.set(a.id + ":" + look.index, now + 640);
 
-  // 音や味方の情報があれば、その方向を優先して狙う
   const near = clueX !== undefined && clueZ !== undefined &&
       Math.hypot(clueX - a.x, clueZ - a.z) < 18,
     aimX = near ? clueX! : look?.x ?? ahead.x,
@@ -2275,7 +2340,6 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
     const cand = angles[i];
     if (next(a.x, a.z, cand.x, cand.z) === -2) continue;
 
-    // 他の生きているCTボットと近すぎるアングルは避ける
     let crowded = false;
     for (let j = 1; j < s.count; j++) {
       const other = actors[j];
@@ -2292,7 +2356,6 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
       ? Math.max(0, 14 - Math.hypot(cand.lookX - focusX, cand.lookZ - focusZ)) * 0.25
       : Math.max(0, 18 - travelDist) * 0.08;
 
-    // 難易度が高いほど高スコアのアングルを優先しやすい
     const weight = 0.5 + (botDifficulty / 5) * 0.8;
     const value =
       cand.score * weight +
@@ -2311,14 +2374,12 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
     a.ctAngleIdx = Math.floor(Math.random() * angles.length);
     best = angles[a.ctAngleIdx];
   }
-  // 約2.5〜5秒ホールド
   a.ctHoldUntil = now + Math.round((2.5 + Math.random() * 2.5) * 128);
   return best;
 }
 
 function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, clueZ?: number) {
   if (a.team !== 2) return false;
-  // 爆弾設置後で解除に向かうフェーズは objective / 解除優先を邪魔しない
   if (s.bomb && s.planted && now >= a.ctRoamCooldown) return false;
 
   const angles = getCtAngles();
@@ -2332,7 +2393,6 @@ function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, c
   const distToSpot = Math.hypot(current.x - a.x, current.z - a.z);
   const arrived = distToSpot < 0.55;
 
-  // プリエイム先：気配があるときは気配方向へ寄せ、通常は強アングルの lookAt（頭〜胸高）を狙う
   let lookTargetX = current.lookX;
   let lookTargetY = current.lookY;
   let lookTargetZ = current.lookZ;
@@ -2364,7 +2424,7 @@ function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, c
   const walkWhenClose = distToSpot < 3.5 && botProfile().walk > 0.3;
   const speed = walkWhenClose ? movementTuning.walkSpeed : 3.5;
   if (!moveBotTo(a, current.x, current.z, speed)) {
-    a.ctHoldUntil = 0; // 到達できない場合はすぐ別アングルへ切り替え
+    a.ctHoldUntil = 0;
   }
   return true;
 }
@@ -2403,7 +2463,6 @@ function win(team: number) {
   }
   s.buyTicks = 0;
 }
-// 解除より高低差を広めに取る（高さ1.15の箱の上にも手が届く）
 function canTakeBomb(a: Actor) {
   const floor = floorAt(s.bx, s.bz);
   return (
@@ -2461,7 +2520,6 @@ function objective(planter: number) {
   if (!ct || (s.planted && s.time <= 0)) win(1);
   else if (!s.planted && (!t || s.time <= 0)) win(2);
 }
-// 爆破モードで死亡した後の味方観戦（死亡1.5秒後から）
 function spectateTargets() {
   return actors.filter(
     (a) => a !== p && a.id < s.count && a.team === p.team && a.hp > 0,
@@ -2561,28 +2619,4 @@ export function tick(now?: number) {
   resolveActorCollisions();
   if (s.bomb) objective(planter);
   updateEnemySightings();
-}
-export type MapPingKind = "go" | "alert";
-export type MapPing = {
-  id: number;
-  kind: MapPingKind;
-  x: number;
-  z: number;
-  createdAt: number;
-};
-
-export const mapPings: MapPing[] = [];
-let nextPingId = 1;
-
-export function addMapPing(kind: MapPingKind, x: number, z: number) {
-  const clampedX = Math.max(-22, Math.min(22, x));
-  const clampedZ = Math.max(-22, Math.min(22, z));
-  if (mapPings.length >= 16) mapPings.shift();
-  mapPings.push({
-    id: nextPingId++,
-    kind,
-    x: clampedX,
-    z: clampedZ,
-    createdAt: performance.now(),
-  });
 }

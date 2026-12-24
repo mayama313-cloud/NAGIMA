@@ -65,7 +65,7 @@ function showBotDifficulty(level: number) {
     button.setAttribute("aria-pressed", String(i === level));
   }
   el("bot-level-label").textContent =
-    "LEVEL " + level + "　" + botLevelNames[level - 1];
+    "LEVEL " + level + " " + botLevelNames[level - 1];
 }
 let savedDifficulty = 3;
 try {
@@ -105,7 +105,7 @@ function options(show: boolean) {
   home.hidden = show;
   settings.hidden = !show;
   el(show ? "creditSlot" : "footSlot").append(credits);
-  el("preferences").textContent = show ? "閉じる" : "⚙　設定";
+  el("preferences").textContent = show ? "閉じる" : "⚙ 設定";
 }
 el("preferences").onclick = () => options(settings.hidden == true);
 el("back").onclick = () => options(false);
@@ -155,7 +155,6 @@ async function lockGame() {
   el("hint").textContent = "";
   try {
     try {
-      // 2つともクリックの操作中に呼ぶ必要があるため、待たずに続けて呼ぶ
       const lock = document.body.requestPointerLock({ unadjustedMovement: true });
       applyFullscreen();
       await lock;
@@ -174,14 +173,13 @@ el("shopResume").onclick = lockGame;
 let last = 0,
   acc = 0,
   shop = false;
-// index.htmlを変えずに、BirdStoneとブルートアーマーの項目を追加する
 const shopButton = (after: string, id: string, label: string) =>
   el(after).insertAdjacentHTML("afterend",
     `<button id="${id}" class="shopItem"><span>${label}</span><small id="${id}-detail"></small></button>`);
 shopButton("buy-awp", "buy-birdstone", "BirdStone");
 shopButton("buy-armor", "buy-brute", "ブルートアーマー");
 primary.add(new Option("BirdStone"));
-const primaryGuns = [0, 1, 4]; // 選択欄の順番と武器番号の対応
+const primaryGuns = [0, 1, 4];
 const shopWeapons = [
   { gun: 2, id: "buy-pistol" },
   { gun: 3, id: "buy-deagle" },
@@ -192,7 +190,7 @@ const shopWeapons = [
 const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
-  el("shopBalance").textContent = "所持金　" + dollars(p.cash);
+  el("shopBalance").textContent = "所持金 " + dollars(p.cash);
   el("shopStatus").textContent = message;
   for (const item of shopWeapons) {
     const price = weaponPrices[item.gun],
@@ -200,10 +198,10 @@ function refreshShop(message = "") {
       button = el(item.id) as HTMLButtonElement;
     button.disabled = !s.buyTicks || p.cash < price || owned;
     el(item.id + "-detail").textContent = owned
-      ? dollars(price) + "　所持中"
+      ? dollars(price) + " 所持中"
       : p.cash < price
-        ? dollars(price) + "　資金不足"
-        : dollars(price) + "　購入後 " + dollars(p.cash - price);
+        ? dollars(price) + " 資金不足"
+        : dollars(price) + " 購入後 " + dollars(p.cash - price);
   }
   const armorButton = el("buy-armor") as HTMLButtonElement;
   armorButton.disabled = !s.buyTicks || p.cash < armorPrice || p.armor >= 50;
@@ -231,7 +229,6 @@ const moveKeys = [
   "KeyW", "KeyA", "KeyS", "KeyD",
   "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
 ];
-// 購入パネルの開閉では、押しっぱなしの移動キーを引き継ぐ
 function resetInput() {
   mapOpen = false;
   pinDrag = null;
@@ -240,14 +237,11 @@ function resetInput() {
   clear();
   for (const k of held) input.keys.add(k);
 }
-// Mキーの全体マップ。カーソルはワールド座標で持つ
 let mapOpen = false,
   cursorX = 0,
   cursorZ = 0,
-  pinDrag: number | null = null; // 左クリック中の縦の移動量(px)
-// 通常画面でホイールを押した時の、照準の先の地点
+  pinDrag: number | null = null;
 let aimPin: { x: number; y: number; z: number } | null = null;
-// 照準で置いたピンの高さ（全体マップから置いたピンは床の高さを使う）
 const pinHeights = new WeakMap<object, number>();
 function aimPoint() {
   const v = viewActor(),
@@ -255,7 +249,6 @@ function aimPoint() {
     dx = Math.sin(v.yaw) * Math.cos(v.pitch),
     dy = Math.sin(v.pitch),
     dz = -Math.cos(v.yaw) * Math.cos(v.pitch);
-  // 壁・段差、地面、最大60mのうち一番手前
   const t = Math.min(
     trace(v.x, eye, v.z, dx, dy, dz),
     dy < 0 ? -eye / dy : Infinity,
@@ -265,9 +258,10 @@ function aimPoint() {
 }
 const pinThreshold = 30,
   pinLife = 10000,
-  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", alert: "#ff3b3b" };
+  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", caution: "#ff3b3b" },
+  pinNames: Record<MapPingKind, string> = { go: "行け", caution: "警戒" };
 const dragKind = (dy: number): MapPingKind | null =>
-  dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "alert" : null;
+  dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "caution" : null;
 const bigMap = () => {
   const size = Math.min(hud.width, hud.height) * 0.76;
   return {
@@ -288,7 +282,7 @@ function toggleMap() {
 }
 function mapMouse(dx: number, dy: number) {
   if (pinDrag !== null) {
-    pinDrag += dy; // ドラッグ中はピンの位置を固定する
+    pinDrag += dy;
     return;
   }
   const { k } = bigMap();
@@ -318,19 +312,17 @@ function drawPin(kind: MapPingKind, x: number, y: number, r: number) {
   c.fill();
   c.stroke();
 }
-// originは、ワールド座標(0,0)が画面上のどこかを表す
 function drawPins(originX: number, originY: number, k: number, r: number) {
   const now = performance.now();
   for (const pin of mapPings)
     if (now - pin.createdAt < pinLife)
       drawPin(pin.kind, originX + pin.x * k, originY + pin.z * k, r);
 }
-// ゲーム画面上のピン。画面外や背後の時は端に寄せて方向を示す
 function drawWorldPins() {
   const v = viewActor(),
     w = hud.width,
     h = hud.height,
-    fov = s.zoom === 1 ? 32 : s.zoom ? 14 : 76, // view.ts の画角と同じ値
+    fov = s.zoom === 1 ? 32 : s.zoom ? 14 : 76,
     focal = h / 2 / Math.tan((fov * Math.PI) / 360),
     sy = Math.sin(v.yaw),
     cy = Math.cos(v.yaw),
@@ -357,7 +349,7 @@ function drawWorldPins() {
     y = Math.max(margin + 30, Math.min(h - 110, y));
     drawPin(pin.kind, x, y, 9);
     text(
-      (pin.kind === "go" ? "行け " : "警戒 ") + Math.round(Math.hypot(dx, dz)) + "m",
+      pinNames[pin.kind] + " " + Math.round(Math.hypot(dx, dz)) + "m",
       x, y + 17, pinColors[pin.kind], small, "center",
     );
   }
@@ -390,11 +382,11 @@ function drawBigMap() {
   if (pinDrag !== null) {
     const kind = dragKind(pinDrag);
     text(
-      kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
+      kind ? pinNames[kind] : "上下に動かして離す",
       x, y - 22, kind ? pinColors[kind] : white, small, "center",
     );
   }
-  text("左クリックを押したまま 上：行け／下：警戒　　M：閉じる",
+  text("左クリックを押したまま 上：行け／下：警戒  M：閉じる",
     cx, top + size + 22, white, small, "center");
 }
 const shopOpen = () => !running && !shopPanel.hidden;
@@ -482,7 +474,6 @@ function press(code: string, event: Event) {
   }
   const key = action(code);
   if (!key) return;
-  // マップ表示中は、クリックはピン操作にして射撃やズームをしない
   if (mapOpen && key.startsWith("Mouse")) {
     if (key === "Mouse0") pinDrag = 0;
     return;
@@ -556,7 +547,6 @@ document.addEventListener("keydown", (e) => {
   if (shopOpen()) {
     const key = action(e.code);
     if (key === "KeyB" || moveKeys.includes(key)) {
-      // Space でフォーカス中の購入ボタンが押されるのを防ぐ
       e.preventDefault();
       if (e.repeat) return;
       if (key === "KeyB") lockGame();
@@ -587,7 +577,6 @@ document.addEventListener(
   (e) => {
     if (running) {
       const m = e as MouseEvent;
-      // ピン操作中は視点を動かさない
       if (mapOpen || aimPin) mapMouse(m.movementX, m.movementY);
       else mouse(m.movementX, m.movementY);
     }
@@ -624,7 +613,7 @@ const nums = Array.from({ length: 5000 }, (_, i) => String(i)),
   clock = nums.map(
     (_, i) => Math.floor(i / 60) + ":" + String(i % 60).padStart(2, "0"),
   );
-const carriers = names.map((n) => "C4　" + n),
+const carriers = names.map((n) => "C4 " + n),
   scores = nums.map((n) => n + " KILLS"),
   rates = nums.map((n) => n + " FPS"),
   ticks = nums.map((n) => n + " TICK");
@@ -675,8 +664,6 @@ function radar() {
   const x = 91 + p.x * 3,
     y = 118 + p.z * 3;
   c.drawImage(map, 19, 46);
-  // The normal-sound hearing radius is half the minimap's 48-unit width.
-  // Clip the translucent circle to the minimap viewport.
   c.save();
   c.beginPath();
   c.rect(19, 46, 144, 144);
@@ -754,7 +741,7 @@ function overlay() {
   text("AR", 142, h - 46, gold);
   text(nums[v.armor], 172, h - 45, white, large);
   if (s.bomb)
-    text((p.team === 1 ? "T" : "CT") + "　" + dollars(p.cash), 22, h - 96, gold);
+    text((p.team === 1 ? "T" : "CT") + " " + dollars(p.cash), 22, h - 96, gold);
   text(v.knifeEquipped ? "KNIFE" : guns[v.gun], w - 220, h - 46, gold);
   if (v.knifeEquipped)
     text("MELEE", w - 126, h - 45, white, large);
@@ -823,7 +810,7 @@ function overlay() {
     );
     text(
       s.planted
-        ? "C4 設置済み　" + keyName("KeyE") + " 長押しで解除"
+        ? "C4 設置済み " + keyName("KeyE") + " 長押しで解除"
         : s.carrier < 0
           ? "C4 回収"
           : carriers[s.carrier],
@@ -848,7 +835,7 @@ function overlay() {
     }
     const pickup = p.hp && aimedDroppedWeapon(p);
     if (s.buyTicks <= 0 && pickup)
-      text(keyName("KeyF") + "　拾得 " + guns[pickup.gun], x, y + 92, gold, small, "center");
+      text(keyName("KeyF") + " 拾得 " + guns[pickup.gun], x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
@@ -866,7 +853,7 @@ function overlay() {
   }
   if (s.end || s.matchWinner || !p.hp) {
     if (v !== p && !s.end && !s.matchWinner) {
-      text("観戦中　" + names[v.id] + "（左クリックで切替）", x, h - 110, white, small, "center");
+      text("観戦中 " + names[v.id] + "（左クリックで切替）", x, h - 110, white, small, "center");
       return;
     }
     text(
@@ -891,7 +878,7 @@ function overlay() {
       c.fillStyle = "#091518dc";
       c.fillRect(x - 216, y - 18, 432, 76);
       text(
-        guns.map((g, i) => keyName("Digit" + (i + 1), 1) + " " + g).join("　"),
+        guns.map((g, i) => keyName("Digit" + (i + 1), 1) + " " + g).join(" "),
         x,
         y + 8,
         white,
@@ -908,7 +895,6 @@ function overlay() {
     c.fillRect(0, y, w, 1);
     c.fillRect(x, 0, 1, h);
   } else {
-    // 画角76度で、角度(ラジアン)を画面上の半径(px)に直す
     if (p.gun !== 4 || p.knifeEquipped ||
         !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
       cross(c, x, y, spread(p) * h * 0.58);
@@ -947,7 +933,7 @@ function frame(now: number) {
     if (aimPin) {
       const kind = dragKind(pinDrag ?? 0);
       text(
-        kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
+        kind ? pinNames[kind] : "上下に動かして離す",
         hud.width / 2, hud.height / 2 - 36,
         kind ? pinColors[kind] : white, small, "center",
       );
