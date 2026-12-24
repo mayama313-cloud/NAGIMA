@@ -1,3 +1,4 @@
+
 export const walls: {
   x: number;
   z: number;
@@ -11,160 +12,118 @@ function wall(x: number, z: number, w: number, d: number, h = 5) {
 }
 
 // ============================================================
-// MAP: ASYMMETRIC TWO-SITE
-// Ascent / Dust2 inspired
-// T Spawn: South
-// CT Spawn: North
-// A: West / Long approach
-// B: East / Short approach
+// NAGIMA - ASYMMETRIC TWO SITE MAP
+// A: West / Long
+// B: East / Main
+// T: South
+// CT: North
 // ============================================================
 
 // Outer boundaries
 wall(-23, 0, 2, 48, 7);
 wall(23, 0, 2, 48, 7);
-wall(0, 23, 44, 2, 7);
-wall(0, -23, 44, 2, 7);
+wall(0, -23, 48, 2, 7);
+wall(0, 23, 48, 2, 7);
 
-// ------------------------------------------------------------
+// ============================================================
 // A SITE - WEST
-// Larger site with multiple cover positions.
-// ------------------------------------------------------------
+// Three approaches: A LONG / A SHORT / CT
+// ============================================================
 
-// A site outer cover
-wall(-20, -9, 2, 12, 5);
-wall(-14, -15, 10, 2, 5);
-wall(-9, -9, 2, 8, 4);
-wall(-16, -3, 8, 2, 4);
+// Site back boundary. Large gaps remain on both sides.
+wall(-14, -15.5, 9, 1, 4);
+wall(-20, -9, 1, 12, 4);
+wall(-8, -9, 1, 12, 4);
 
-// A site containers
-wall(-15, -10, 4, 3, 3);
-wall(-18, -8, 2, 4, 2.5);
-wall(-12, -7, 2, 4, 2.5);
-wall(-15, -5, 4, 2, 2.5);
+// Site cover: two large, separated boxes.
+wall(-15.5, -9, 3, 3, 3.2);
+wall(-11.5, -6, 3, 2.5, 2.8);
+wall(-17, -4, 2.5, 2, 2.5);
 
-// A site back cover
-wall(-19, -14, 3, 2, 3);
-wall(-11, -13, 2, 3, 3);
+// A LONG: broad western approach.
+wall(-20, 5, 2, 4, 3);
+wall(-17, 12, 3, 2, 3.2);
+wall(-21, -1, 2, 3, 2.5);
 
-// A site approach from A Long
-wall(-19, 0, 2, 8, 5);
-wall(-15, 4, 6, 2, 4);
-wall(-12, 8, 2, 8, 4);
-wall(-17, 10, 6, 2, 3);
+// A SHORT: direct route from MID.
+wall(-7, -3, 2, 4, 3);
+wall(-7, -11, 2, 3, 3);
 
-// A Long cover
-wall(-20, 6, 2, 4, 3);
-wall(-17, 14, 4, 2, 3);
-wall(-14, 17, 2, 4, 2.5);
+// CT-side A approach.
+wall(-12, -18, 5, 1.5, 3);
+wall(-19, -18, 3, 1.5, 3);
 
-// A Short / connector
-wall(-7, -5, 2, 8, 4);
-wall(-6, -11, 4, 2, 3);
-wall(-5, -1, 4, 2, 2.5);
-
-// ------------------------------------------------------------
-// MID
-// Central area connecting both sides.
-// ------------------------------------------------------------
-
-// Mid central cover
-wall(-2, 1, 3, 3, 3);
-wall(3, -2, 3, 3, 3);
-wall(0, -7, 5, 2, 3);
-wall(0, 7, 5, 2, 3);
-
-// Mid side cover
-wall(-5, 5, 2, 4, 2.5);
-wall(6, 1, 2, 5, 3);
-wall(-4, -10, 2, 3, 2.5);
-wall(5, -10, 2, 3, 2.5);
-
-// Mid connector walls
-wall(-8, 0, 2, 8, 4);
-wall(8, 0, 2, 8, 4);
-
-// Mid upper passage cover
-wall(-4, 13, 4, 2, 3);
-wall(4, 13, 4, 2, 3);
-
-// ------------------------------------------------------------
+// ============================================================
 // B SITE - EAST
-// Smaller and more compact than A.
-// ------------------------------------------------------------
+// Three approaches: B MAIN / B SHORT / CT
+// ============================================================
 
-// B site outer structure
-wall(20, 5, 2, 12, 5);
-wall(14, 12, 10, 2, 5);
-wall(9, 6, 2, 10, 4);
-wall(16, -1, 8, 2, 4);
+// Site boundary. Intentionally different from A.
+wall(14, -15, 7, 1, 4);
+wall(20, -8, 1, 10, 4);
+wall(8, -8, 1, 10, 4);
 
-// B site cover
-wall(14, 5, 4, 3, 3);
-wall(18, 7, 2, 4, 2.5);
-wall(12, 8, 2, 3, 2.5);
-wall(15, 2, 4, 2, 2.5);
+// Site cover.
+wall(12, -9, 3, 3, 3);
+wall(17, -5, 3, 2.5, 2.8);
+wall(13, -3, 2, 2, 2.5);
 
-// B site back cover
-wall(19, 11, 3, 2, 3);
-wall(11, 11, 2, 3, 3);
+// B MAIN: open eastern approach.
+wall(20, 5, 2, 4, 3);
+wall(17, 13, 3, 2, 3);
+wall(21, -1, 2, 3, 2.5);
 
-// B Main approach
-wall(20, 16, 4, 2, 3);
-wall(15, 18, 2, 4, 3);
-wall(10, 16, 4, 2, 3);
+// B SHORT: route from MID.
+wall(7, -4, 2, 4, 3);
+wall(7, -12, 2, 3, 3);
 
-// B Main cover
-wall(18, 19, 2, 3, 2.5);
-wall(11, 19, 3, 2, 2.5);
+// CT-side B approach.
+wall(12, -18, 5, 1.5, 3);
+wall(19, -18, 3, 1.5, 3);
 
-// B Short connector
-wall(8, 5, 2, 5, 4);
-wall(7, -2, 4, 2, 3);
-wall(11, -5, 2, 4, 3);
+// ============================================================
+// MID
+// Wide, readable central area.
+// No narrow maze-like corridors.
+// ============================================================
 
-// ------------------------------------------------------------
-// CT SIDE
-// Defensive positions and rotation routes.
-// ------------------------------------------------------------
+// Main central cover.
+wall(-2.5, -1, 2.5, 3, 3);
+wall(3, 5, 2.5, 3, 3);
 
-// CT spawn cover
-wall(-4, -20, 5, 2, 3);
-wall(5, -20, 5, 2, 3);
+// Secondary cover.
+wall(-4, 8, 2, 2.5, 2.5);
+wall(5, -8, 2, 2.5, 2.5);
 
-// CT defensive structures
-wall(-10, -19, 2, 4, 3);
-wall(10, -19, 2, 4, 3);
+// MID-to-A/B connector cover.
+wall(-6, 1, 2, 3, 2.8);
+wall(7, 2, 2, 3, 2.8);
 
-// CT A connector
-wall(-15, -19, 4, 2, 3);
-wall(-8, -16, 3, 2, 3);
+// ============================================================
+// CT SPAWN
+// Large open spawn with two broad site routes and MID access.
+// ============================================================
 
-// CT B connector
-wall(14, -19, 4, 2, 3);
-wall(8, -16, 3, 2, 3);
+wall(-5, -20, 4, 1.5, 3);
+wall(5, -20, 4, 1.5, 3);
 
-// CT mid connector
-wall(0, -16, 5, 2, 3);
+wall(-9, -17, 2, 2, 2.5);
+wall(9, -17, 2, 2, 2.5);
 
-// ------------------------------------------------------------
-// T SIDE
-// Spawn cover and initial route separation.
-// ------------------------------------------------------------
+// ============================================================
+// T SPAWN
+// Three broad initial routes.
+// ============================================================
 
-wall(-5, 20, 4, 2, 3);
-wall(5, 20, 4, 2, 3);
+wall(-5, 20, 4, 1.5, 3);
+wall(5, 20, 4, 1.5, 3);
 
-wall(-9, 17, 2, 4, 3);
-wall(9, 17, 2, 4, 3);
+wall(-10, 16, 2, 2, 2.5);
+wall(10, 16, 2, 2, 2.5);
 
-wall(-3, 15, 2, 3, 2.5);
-wall(3, 15, 2, 3, 2.5);
-
-// Additional small cover
-wall(-1, 10, 2, 2, 1.15);
-wall(2, 4, 2, 2, 1.15);
-wall(-3, -3, 2, 2, 2.5);
-wall(3, 9, 2, 2, 2.5);
+// Spawn-side cover.
+wall(-3, 12, 2, 2, 2);
+wall(4, 12, 2, 2, 2);
 
 // ============================================================
 // MAP INFORMATION
@@ -172,8 +131,8 @@ wall(3, 9, 2, 2, 2.5);
 
 export const mapInfo = {
   sites: [
-    { x: -15, z: -9, half: 3 }, // A
-    { x: 15, z: 5, half: 3 },   // B
+    { x: -14, z: -9, half: 3 }, // A
+    { x: 14, z: -8, half: 3 }, // B
   ],
   tSpawn: { x: 0, z: 20 },
   ctSpawn: { x: 0, z: -20 },
@@ -181,35 +140,35 @@ export const mapInfo = {
 
 export function area(x: number, z: number) {
   const u = Math.abs(x);
-  const side = x < 0 ? "A " : "B ";
 
   if (z > 17 && u < 7) return "T SPAWN";
   if (z < -17 && u < 7) return "CT SPAWN";
 
-  // Sites
-  if (x < -10 && z >= -13 && z <= -5) return "A SITE";
-  if (x > 10 && z >= 2 && z <= 10) return "B SITE";
+  if (x < -9 && z >= -13 && z <= -4) return "A SITE";
+  if (x > 9 && z >= -13 && z <= -3) return "B SITE";
 
-  // Mid
-  if (u < 4 && z > -13 && z < 14) return "MID";
+  if (u < 5 && z > -14 && z < 14) return "MID";
 
-  // Long routes
-  if (x < -17 && z > -5 && z < 17) return "A LONG";
-  if (x > 17 && z > 10 && z < 21) return "B MAIN";
+  if (x < -16 && z >= -3 && z < 17) return "A LONG";
+  if (x > 16 && z >= -3 && z < 17) return "B MAIN";
 
-  // Connectors
-  if (x < -7 && x > -12 && z > -12 && z < 3) return "A SHORT";
-  if (x > 7 && x < 12 && z > -5 && z < 5) return "B SHORT";
+  if (x < -5 && x >= -10 && z > -13 && z < 5) {
+    return "A SHORT";
+  }
 
-  // CT-side areas
-  if (z <= -15) return side + "HEAVEN";
-  if (z <= -12) return side + "LINK";
+  if (x > 5 && x <= 10 && z > -13 && z < 5) {
+    return "B SHORT";
+  }
 
-  if (z < -3) return side + "SHORT";
-  if (z > 10) return side + "MAIN";
+  if (z <= -14) return "CT LINK";
+  if (z >= 14) return "T MAIN";
 
-  return side + "MAIN";
+  return "MID";
 }
+
+// ============================================================
+// COLLISION
+// ============================================================
 
 export const actorRadius = 0.34;
 
@@ -225,8 +184,6 @@ function overlaps(
   );
 }
 
-// Side collisions and landings must use exactly the same footprint.
-// Only the highest top supports us.
 function wallTop(x: number, z: number, r: number) {
   let top = 0;
 
@@ -239,97 +196,27 @@ function wallTop(x: number, z: number, r: number) {
   return top;
 }
 
-export function floorAt(x: number, z: number) {
-  return Math.max(wallTop(x, z, actorRadius), terrainHeight(x, z));
+// The new map has a flat floor.
+// Old ramp and stair geometry have been removed.
+export function floorAt(_x: number, _z: number) {
+  return 0;
 }
 
-function terrainHeight(x: number, z: number) {
-  const u = Math.abs(x);
-
-  if (
-    Math.abs(z + 17) >= 2 + actorRadius ||
-    u <= 6 ||
-    u >= 21.6
-  ) {
-    return 0;
-  }
-
-  if (u < 12) return (u - 6) * 0.4;
-  return u <= 18 ? 2.4 : Math.ceil((21.6 - u) / 0.3) * 0.2;
-}
-
-export const platforms = Array.from({ length: 12 }, (_, i) => ({
-  x: 18 + (i + 0.5) * 0.3,
-  w: 0.3,
-  h: (12 - i) * 0.2,
-}));
+export const platforms: {
+  x: number;
+  w: number;
+  h: number;
+}[] = [];
 
 function terrainRay(
-  x: number,
-  y: number,
-  z: number,
-  dx: number,
-  dy: number,
-  dz: number,
+  _x: number,
+  _y: number,
+  _z: number,
+  _dx: number,
+  _dy: number,
+  _dz: number,
 ) {
-  let t = Infinity;
-
-  for (const side of [-1, 1]) {
-    if (
-      ray(
-        x, y, z, dx, dy, dz,
-        14 * side, 1.2, -17, 8, 1.2, 2,
-      ) === Infinity
-    ) {
-      continue;
-    }
-
-    t = Math.min(
-      t,
-      ray(
-        x, y, z, dx, dy, dz,
-        15 * side, 1.2, -17, 3, 1.2, 2,
-      ),
-    );
-
-    for (const b of platforms) {
-      t = Math.min(
-        t,
-        ray(
-          x, y, z, dx, dy, dz,
-          b.x * side, b.h / 2, -17,
-          b.w / 2, b.h / 2, 2,
-        ),
-      );
-    }
-
-    const entry = ray(
-      x, y, z, dx, dy, dz,
-      9 * side, 1.2, -17, 3, 1.2, 2,
-    );
-
-    if (!Number.isFinite(entry)) continue;
-
-    const above = y - 0.4 * (side * x - 6);
-    const slope = dy - 0.4 * side * dx;
-
-    if (above + slope * entry <= 0) {
-      t = Math.min(t, entry);
-    } else if (slope < 0) {
-      const k = -above / slope;
-      const u = side * (x + k * dx);
-
-      if (
-        u >= 6 &&
-        u <= 12 &&
-        Math.abs(z + k * dz + 17) <= 2
-      ) {
-        t = Math.min(t, k);
-      }
-    }
-  }
-
-  return t;
+  return Infinity;
 }
 
 export function blocked(
@@ -341,11 +228,13 @@ export function blocked(
   return wallTop(x, z, r) > y;
 }
 
-// Steps can be climbed from below.
-// Vertical wall faces require clearing the top.
 export function canMoveTo(x: number, z: number, y: number) {
-  return !blocked(x, z, y) && terrainHeight(x, z) <= y + 0.22;
+  return !blocked(x, z, y);
 }
+
+// ============================================================
+// RAYCAST
+// ============================================================
 
 export function ray(
   x: number,
@@ -394,9 +283,7 @@ export function trace(
 ) {
   let t = Infinity;
 
-  for (let i = 0; i < walls.length; i++) {
-    const b = walls[i];
-
+  for (const b of walls) {
     t = Math.min(
       t,
       ray(
@@ -414,7 +301,6 @@ export function trace(
 // PATHFINDING
 // ============================================================
 
-// One shared next-hop table for all destinations on a metre grid.
 const N = 44;
 const L = N * N;
 
@@ -451,6 +337,8 @@ for (let goal = 0; goal < L; goal++) {
       const b = a + offsets[k];
 
       if (
+        b < 0 ||
+        b >= L ||
         !open[b] ||
         Math.abs(heights[a] - heights[b]) > (k < 2 ? 0.81 : 0.21) ||
         routes[base + b] >= 0 ||
@@ -469,7 +357,9 @@ function cell(x: number, z: number) {
   const gx = Math.floor(x + 22);
   const gz = Math.floor(z + 22);
 
-  if (gx < 0 || gx >= N || gz < 0 || gz >= N) return -1;
+  if (gx < 0 || gx >= N || gz < 0 || gz >= N) {
+    return -1;
+  }
 
   const a = gx + N * gz;
 
@@ -653,9 +543,7 @@ function buildCtAngles(): CtAngle[] {
         Math.abs(x) < 4.5 ||
         Math.abs(lookX) < 4.5;
 
-      const nearBack =
-        z < -13 ||
-        lookZ < -13;
+      const nearBack = z < -13 || lookZ < -13;
 
       const defenseBonus =
         (nearSite ? 1.4 : 0) +
