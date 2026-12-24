@@ -9,7 +9,10 @@ import {
   pz,
   ray,
   trace,
+  getCtAngles,
+  type CtAngle,
 } from "./world.ts";
+
 export const dt = 1 / 128,
   guns = ["AK", "AWP", "Pistol", "Deagle"],
   weaponPrices = [3000, 5000, 0, 1000],
@@ -209,6 +212,9 @@ class Actor {
   pickupTarget = -1;
   apexCrouch = false;
   apexCrouchUsed = false;
+  ctAngleIdx = -1;
+  ctHoldUntil = 0;
+  ctRoamCooldown = 0;
   constructor(i: number) {
     this.id = i;
   }
@@ -703,6 +709,9 @@ function spawn(a: Actor) {
     a.primaryGun = -1;
     a.sideGun = 2;
   }
+  a.ctAngleIdx = -1;
+  a.ctHoldUntil = 0;
+  a.ctRoamCooldown = 0;
   if (s.bomb) {
     a.x = ((a.id % 5) - 2) * 2.5;
     a.z = a.team === 1 ? 20 : -20;
@@ -2000,6 +2009,10 @@ export function updateBot(a: Actor) {
     }
     return;
   }
+  const clueX = shared?.x ?? (now < a.heardUntil ? a.heardX : undefined);
+  const clueZ = shared?.z ?? (now < a.heardUntil ? a.heardZ : undefined);
+  const hasClue = clueX !== undefined && clueZ !== undefined;
+  if (updateCtHold(a, now, hasClue, clueX, clueZ)) return;
   if (a.aimTarget !== -1) {
     a.aimTarget = -1;
     a.target = -1;
@@ -2062,6 +2075,119 @@ export function updateBot(a: Actor) {
       moveBotTo(a, goalX, goalZ, patrolSpeed);
     }
   }
+}
+function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
+  const angles = getCtAngles();
+  if (!angles.length) return undefined;
+
+  const focusX = s.bomb && s.planted ? s.bx : a.x;
+  const focusZ = s.bomb && s.planted ? s.bz : a.z;
+
+  let best: CtAngle | undefined;
+  let bestValue = -Infinity;
+
+  for (let i = 0; i < angles.length; i++) {
+    if (i === a.ctAngleIdx) continue;
+    const cand = angles[i];
+    if (next(a.x, a.z, cand.x, cand.z) === -2) continue;
+
+    // 他の生きているCTボットと近すぎるアングルは避ける
+    let crowded = false;
+    for (let j = 1; j < s.count; j++) {
+      const other = actors[j];
+      if (other === a || other.hp <= 0 || other.team !== a.team) continue;
+      if (Math.hypot(other.x - cand.x, other.z - cand.z) < 3.0) {
+        crowded = true;
+        break;
+      }
+    }
+    if (crowded) continue;
+
+    const travelDist = Math.hypot(cand.x - a.x, cand.z - a.z);
+    const siteRelevance = s.bomb && s.planted
+      ? Math.max(0, 14 - Math.hypot(cand.lookX - focusX, cand.lookZ - focusZ)) * 0.25
+      : Math.max(0, 18 - travelDist) * 0.08;
+
+    // 難易度が高いほど高スコアのアングルを優先しやすい
+    const weight = 0.5 + (botDifficulty / 5) * 0.8;
+    const value =
+      cand.score * weight +
+      siteRelevance -
+      travelDist * 0.06 +
+      Math.random() * 0.85;
+
+    if (value > bestValue) {
+      bestValue = value;
+      a.ctAngleIdx = i;
+      best = cand;
+    }
+  }
+
+  if (!best) {
+    a.ctAngleIdx = Math.floor(Math.random() * angles.length);
+    best = angles[a.ctAngleIdx];
+  }
+  // 約2.5〜5秒ホールド
+  a.ctHoldUntil = now + Math.round((2.5 + Math.random() * 2.5) * 128);
+  return best;
+}
+
+function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, clueZ?: number) {
+  if (a.team !== 2) return false;
+  // 爆弾設置後で解除に向かうフェーズは objective / 解除優先を邪魔しない
+  if (s.bomb && s.planted && now >= a.ctRoamCooldown) return false;
+
+  const angles = getCtAngles();
+  let current = a.ctAngleIdx >= 0 ? angles[a.ctAngleIdx] : undefined;
+
+  if (!current || now >= a.ctHoldUntil) {
+    current = pickCtAngle(a, now);
+  }
+  if (!current) return false;
+
+  const distToSpot = Math.hypot(current.x - a.x, current.z - a.z);
+  const arrived = distToSpot < 0.55;
+
+  // プリエイム先：気配があるときは気配方向へ寄せ、通常は強アングルの lookAt（頭〜胸高）を狙う
+  let lookTargetX = current.lookX;
+  let lookTargetY = current.lookY;
+  let lookTargetZ = current.lookZ;
+  if (hasClue && clueX !== undefined && clueZ !== undefined) {
+    lookTargetX = clueX;
+    lookTargetY = floorAt(clueX, clueZ) + 1.48;
+    lookTargetZ = clueZ;
+  }
+
+  const desiredYaw = Math.atan2(lookTargetX - a.x, -(lookTargetZ - a.z));
+  const horiz = Math.max(0.05, Math.hypot(lookTargetX - a.x, lookTargetZ - a.z));
+  const desiredPitch = Math.atan2(lookTargetY - (a.y + a.eye), horiz);
+
+  const preAimRate = profileAimRateForHold();
+  a.aimYaw = approachAngle(a.aimYaw, desiredYaw, preAimRate * dt);
+  a.aimPitch += clamp(
+    desiredPitch - a.aimPitch,
+    -preAimRate * dt * 0.75,
+    preAimRate * dt * 0.75,
+  );
+  a.yaw = a.aimYaw;
+  a.pitch = a.aimPitch;
+
+  if (arrived) {
+    move(a, 0, 0, 0);
+    return true;
+  }
+
+  const walkWhenClose = distToSpot < 3.5 && botProfile().walk > 0.3;
+  const speed = walkWhenClose ? movementTuning.walkSpeed : 3.5;
+  if (!moveBotTo(a, current.x, current.z, speed)) {
+    a.ctHoldUntil = 0; // 到達できない場合はすぐ別アングルへ切り替え
+  }
+  return true;
+}
+
+function profileAimRateForHold() {
+  const base = botProfile().aimRate;
+  return base * (0.65 + (botDifficulty / 5) * 0.55);
 }
 function angleDelta(from: number, to: number) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -2244,4 +2370,28 @@ export function tick(now?: number) {
   resolveActorCollisions();
   if (s.bomb) objective(planter);
   updateEnemySightings();
+}
+export type MapPingKind = "go" | "alert";
+export type MapPing = {
+  id: number;
+  kind: MapPingKind;
+  x: number;
+  z: number;
+  createdAt: number;
+};
+
+export const mapPings: MapPing[] = [];
+let nextPingId = 1;
+
+export function addMapPing(kind: MapPingKind, x: number, z: number) {
+  const clampedX = Math.max(-22, Math.min(22, x));
+  const clampedZ = Math.max(-22, Math.min(22, z));
+  if (mapPings.length >= 16) mapPings.shift();
+  mapPings.push({
+    id: nextPingId++,
+    kind,
+    x: clampedX,
+    z: clampedZ,
+    createdAt: performance.now(),
+  });
 }

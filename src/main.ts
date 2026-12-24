@@ -24,6 +24,9 @@ import {
   armorPrice,
   aimedDroppedWeapon,
   viewActor,
+  addMapPing,
+  mapPings,
+  type MapPingKind,
 } from "./game.ts";
 import { draw, resize } from "./view.ts";
 import {
@@ -35,7 +38,7 @@ import {
   cancelCapture,
   applyFullscreen,
 } from "./settings.ts";
-import { walls, area } from "./world.ts";
+import { walls, area, trace, floorAt } from "./world.ts";
 import { listen, music, selectAudio, titles, unlock } from "./audio.ts";
 const el = (id: string) => document.getElementById(id)!;
 const menu = document.querySelector("main")!,
@@ -207,9 +210,169 @@ const moveKeys = [
 ];
 // 購入パネルの開閉では、押しっぱなしの移動キーを引き継ぐ
 function resetInput() {
+  mapOpen = false;
+  pinDrag = null;
+  aimPin = null;
   const held = shop ? [...input.keys].filter((k) => moveKeys.includes(k)) : [];
   clear();
   for (const k of held) input.keys.add(k);
+}
+// Mキーの全体マップ。カーソルはワールド座標で持つ
+let mapOpen = false,
+  cursorX = 0,
+  cursorZ = 0,
+  pinDrag: number | null = null; // 左クリック中の縦の移動量(px)
+// 通常画面でホイールを押した時の、照準の先の地点
+let aimPin: { x: number; y: number; z: number } | null = null;
+// 照準で置いたピンの高さ（全体マップから置いたピンは床の高さを使う）
+const pinHeights = new WeakMap<object, number>();
+function aimPoint() {
+  const v = viewActor(),
+    eye = v.y + v.eye,
+    dx = Math.sin(v.yaw) * Math.cos(v.pitch),
+    dy = Math.sin(v.pitch),
+    dz = -Math.cos(v.yaw) * Math.cos(v.pitch);
+  // 壁・段差、地面、最大60mのうち一番手前
+  const t = Math.min(
+    trace(v.x, eye, v.z, dx, dy, dz),
+    dy < 0 ? -eye / dy : Infinity,
+    60,
+  );
+  return { x: v.x + dx * t, y: eye + dy * t, z: v.z + dz * t };
+}
+const pinThreshold = 30,
+  pinLife = 10000,
+  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", alert: "#ff3b3b" };
+const dragKind = (dy: number): MapPingKind | null =>
+  dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "alert" : null;
+const bigMap = () => {
+  const size = Math.min(hud.width, hud.height) * 0.76;
+  return {
+    size,
+    k: size / 48,
+    left: (hud.width - size) / 2,
+    top: (hud.height - size) / 2,
+  };
+};
+function toggleMap() {
+  mapOpen = !mapOpen;
+  pinDrag = null;
+  aimPin = null;
+  if (!mapOpen) return;
+  cursorX = p.x;
+  cursorZ = p.z;
+  input.held = input.shot = input.zoom = false;
+}
+function mapMouse(dx: number, dy: number) {
+  if (pinDrag !== null) {
+    pinDrag += dy; // ドラッグ中はピンの位置を固定する
+    return;
+  }
+  const { k } = bigMap();
+  cursorX = Math.max(-22, Math.min(22, cursorX + dx / k));
+  cursorZ = Math.max(-22, Math.min(22, cursorZ + dy / k));
+}
+function releasePin() {
+  const kind = dragKind(pinDrag ?? 0);
+  const at = aimPin ?? { x: cursorX, z: cursorZ };
+  if (kind) {
+    addMapPing(kind, at.x, at.z);
+    if (aimPin) pinHeights.set(mapPings[mapPings.length - 1], aimPin.y);
+  }
+  pinDrag = null;
+  aimPin = null;
+}
+function drawPin(kind: MapPingKind, x: number, y: number, r: number) {
+  c.fillStyle = pinColors[kind];
+  c.strokeStyle = white;
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.moveTo(x, y);
+  c.lineTo(x - r, y - r * 1.6);
+  c.lineTo(x, y - r * 2.6);
+  c.lineTo(x + r, y - r * 1.6);
+  c.closePath();
+  c.fill();
+  c.stroke();
+}
+// originは、ワールド座標(0,0)が画面上のどこかを表す
+function drawPins(originX: number, originY: number, k: number, r: number) {
+  const now = performance.now();
+  for (const pin of mapPings)
+    if (now - pin.createdAt < pinLife)
+      drawPin(pin.kind, originX + pin.x * k, originY + pin.z * k, r);
+}
+// ゲーム画面上のピン。画面外や背後の時は端に寄せて方向を示す
+function drawWorldPins() {
+  const v = viewActor(),
+    w = hud.width,
+    h = hud.height,
+    fov = s.zoom === 1 ? 32 : s.zoom ? 14 : 76, // view.ts の画角と同じ値
+    focal = h / 2 / Math.tan((fov * Math.PI) / 360),
+    sy = Math.sin(v.yaw),
+    cy = Math.cos(v.yaw),
+    sp = Math.sin(v.pitch),
+    cp = Math.cos(v.pitch),
+    now = performance.now(),
+    margin = 36;
+  for (const pin of mapPings) {
+    if (now - pin.createdAt >= pinLife) continue;
+    const py = pinHeights.get(pin) ?? floorAt(pin.x, pin.z),
+      dx = pin.x - v.x,
+      dy = py - (v.y + v.eye),
+      dz = pin.z - v.z,
+      depth = dx * sy * cp + dy * sp - dz * cy * cp,
+      right = dx * cy + dz * sy,
+      up = -dx * sy * sp + dy * cp + dz * cy * sp;
+    let x = w / 2 + (right * focal) / Math.max(depth, 0.1),
+      y = h / 2 - (up * focal) / Math.max(depth, 0.1);
+    if (depth <= 0.1) {
+      x = right < 0 ? margin : w - margin;
+      y = h / 2;
+    }
+    x = Math.max(margin, Math.min(w - margin, x));
+    y = Math.max(margin + 30, Math.min(h - 110, y));
+    drawPin(pin.kind, x, y, 9);
+    text(
+      (pin.kind === "go" ? "行け " : "警戒 ") + Math.round(Math.hypot(dx, dz)) + "m",
+      x, y + 17, pinColors[pin.kind], small, "center",
+    );
+  }
+}
+function drawBigMap() {
+  const { size, k, left, top } = bigMap(),
+    cx = left + size / 2,
+    cy = top + size / 2;
+  c.drawImage(map, left, top, size, size);
+  c.fillStyle = "#77edfa";
+  if (s.bomb)
+    for (let j = 1; j < 5; j++) {
+      const other = actors[j];
+      if (other.hp) c.fillRect(cx + other.x * k - 4, cy + other.z * k - 4, 8, 8);
+    }
+  c.fillStyle = white;
+  c.fillRect(cx + p.x * k - 5, cy + p.z * k - 5, 10, 10);
+  drawPins(cx, cy, k, 8);
+  const x = cx + cursorX * k,
+    y = cy + cursorZ * k;
+  c.strokeStyle = gold;
+  c.lineWidth = 2;
+  c.beginPath();
+  c.arc(x, y, 9, 0, Math.PI * 2);
+  c.moveTo(x - 14, y);
+  c.lineTo(x + 14, y);
+  c.moveTo(x, y - 14);
+  c.lineTo(x, y + 14);
+  c.stroke();
+  if (pinDrag !== null) {
+    const kind = dragKind(pinDrag);
+    text(
+      kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
+      x, y - 22, kind ? pinColors[kind] : white, small, "center",
+    );
+  }
+  text("左クリックを押したまま 上：行け／下：警戒　　M：閉じる",
+    cx, top + size + 22, white, small, "center");
 }
 const shopOpen = () => !running && !shopPanel.hidden;
 function pause(buy: boolean) {
@@ -271,6 +434,13 @@ window.addEventListener("blur", () => {
 });
 const pulses = new Set<string>();
 function press(code: string, event: Event) {
+  if (code === "Mouse1") {
+    if (!mapOpen) {
+      aimPin = aimPoint();
+      pinDrag = 0;
+    }
+    return;
+  }
   const received = latency ? performance.now() : 0;
   if (!p.hp && !s.bomb) {
     const choice = action(code, true);
@@ -286,6 +456,11 @@ function press(code: string, event: Event) {
   }
   const key = action(code);
   if (!key) return;
+  // マップ表示中は、クリックはピン操作にして射撃やズームをしない
+  if (mapOpen && key.startsWith("Mouse")) {
+    if (key === "Mouse0") pinDrag = 0;
+    return;
+  }
   input.keys.add(key);
   const moving = ["KeyW", "KeyA", "KeyS", "KeyD"].includes(key);
   if (moving) input.taps.add(key);
@@ -332,7 +507,12 @@ function press(code: string, event: Event) {
   }
 }
 function release(code: string) {
+  if (code === "Mouse1") {
+    if (aimPin) releasePin();
+    return;
+  }
   const key = action(code);
+  if (key === "Mouse0" && mapOpen && pinDrag !== null) releasePin();
   input.keys.delete(key);
   if (key === "Mouse0") input.held = false;
 }
@@ -366,6 +546,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!e.repeat) {
     if (e.code === "Escape") pause(false);
+    else if (e.code === "KeyM") toggleMap();
     else press(e.code, e);
   }
 });
@@ -380,7 +561,9 @@ document.addEventListener(
   (e) => {
     if (running) {
       const m = e as MouseEvent;
-      mouse(m.movementX, m.movementY);
+      // ピン操作中は視点を動かさない
+      if (mapOpen || aimPin) mapMouse(m.movementX, m.movementY);
+      else mouse(m.movementX, m.movementY);
     }
   },
 );
@@ -403,7 +586,7 @@ document.addEventListener(
   (e) => {
     if (!active(e)) return;
     e.preventDefault();
-    if (!e.deltaY || e.timeStamp - lastWheel < 125) return;
+    if (aimPin || !e.deltaY || e.timeStamp - lastWheel < 125) return;
     lastWheel = e.timeStamp;
     const code = e.deltaY < 0 ? "WheelUp" : "WheelDown";
     press(code, e);
@@ -522,6 +705,12 @@ function radar() {
   c.moveTo(x, y);
   c.lineTo(x + Math.sin(p.yaw) * 11, y - Math.cos(p.yaw) * 11);
   c.stroke();
+  c.save();
+  c.beginPath();
+  c.rect(19, 46, 144, 144);
+  c.clip();
+  drawPins(91, 118, 3, 4);
+  c.restore();
 }
 function overlay() {
   const w = hud.width,
@@ -730,6 +919,16 @@ function frame(now: number) {
   }
   if (running) {
     overlay();
+    if (mapOpen) drawBigMap();
+    else drawWorldPins();
+    if (aimPin) {
+      const kind = dragKind(pinDrag ?? 0);
+      text(
+        kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
+        hud.width / 2, hud.height / 2 - 36,
+        kind ? pinColors[kind] : white, small, "center",
+      );
+    }
     count++;
     if (scoped !== !!s.zoom || (s.zoom && scope.style.display !== "block")) {
       scoped = !!s.zoom;

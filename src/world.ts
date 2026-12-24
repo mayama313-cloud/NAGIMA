@@ -209,3 +209,144 @@ export function next(x: number, z: number, tx: number, tz: number) {
   const hop = routes[b * L + a];
   return hop < 0 ? -2 : hop;
 }
+export interface CtAngle {
+  x: number;
+  z: number;
+  lookX: number;
+  lookY: number;
+  lookZ: number;
+  score: number;
+}
+
+const ctAngles: CtAngle[] = [];
+
+function buildCtAngles(): CtAngle[] {
+  const candidates: CtAngle[] = [];
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [Math.SQRT1_2, Math.SQRT1_2],
+    [Math.SQRT1_2, -Math.SQRT1_2],
+    [-Math.SQRT1_2, Math.SQRT1_2],
+    [-Math.SQRT1_2, -Math.SQRT1_2],
+  ];
+
+  for (let i = 0; i < L; i++) {
+    if (!open[i]) continue;
+    const x = px(i),
+      z = pz(i);
+    // CTスポーン真裏や外周壁ギリギリは除外
+    if (Math.abs(x) > 20.5 || Math.abs(z) > 20.5) continue;
+
+    const baseFloor = floorAt(x, z);
+    const eyeY = baseFloor + 1.6;
+
+    // 周囲の遮蔽度（すぐ隠れられる壁/段差が多いほど高い）
+    let blockedNeighbors = 0;
+    for (const [dx, dz] of dirs) {
+      const nx = x + dx * 0.85,
+        nz = z + dz * 0.85;
+      if (blocked(nx, nz, baseFloor) || floorAt(nx, nz) > baseFloor + 0.25) {
+        blockedNeighbors++;
+      }
+    }
+    if (blockedNeighbors === 0) continue; // 完全な開けた場所は除外
+
+    // 高所ボーナス（箱上・HEAVEN・ランプ上など）
+    const highGroundGain = Math.max(0, baseFloor);
+    const coverScore = blockedNeighbors / dirs.length;
+
+    // 36方向へレイを飛ばし、中〜遠距離（5m〜24m）まで視線が抜けるアングルを探す
+    for (let a = 0; a < 36; a++) {
+      const ang = (a * Math.PI * 2) / 36;
+      const rx = Math.sin(ang),
+        rz = -Math.cos(ang);
+
+      // 自分のすぐ目の前に壁がある方向はスキップ
+      const nearHit = trace(x, eyeY, z, rx * 2.2, 0, rz * 2.2);
+      if (nearHit < 1) continue;
+
+      // 少し横へずらしたレイと突き合わせ、壁の端（コーナー）付近の視線を検出
+      const sideX = Math.cos(ang),
+        sideZ = Math.sin(ang);
+      const hitCenter = trace(x, eyeY, z, rx * 26, 0, rz * 26);
+      const hitLeft = trace(
+        x + sideX * 0.45,
+        eyeY,
+        z + sideZ * 0.45,
+        rx * 26,
+        0,
+        rz * 26,
+      );
+      const hitRight = trace(
+        x - sideX * 0.45,
+        eyeY,
+        z - sideZ * 0.45,
+        rx * 26,
+        0,
+        rz * 26,
+      );
+
+      const maxDist = Math.max(hitCenter, hitLeft, hitRight) * 26;
+      const minDist = Math.min(hitCenter, hitLeft, hitRight) * 26;
+      if (maxDist < 5.5) continue;
+
+      // 片側だけ遮られている（＝コーナー/遮蔽越しのアングル）ほど加点
+      const edgeContrast = Math.min(1, Math.max(0, (maxDist - minDist) / 5));
+
+      // 狙う座標は射線が通る範囲の少し手前〜中距離に置き、敵の頭高に合わせる
+      const lookDist = Math.min(maxDist - 0.5, Math.max(4.5, minDist + 1.2));
+      const lookX = x + rx * lookDist;
+      const lookZ = z + rz * lookDist;
+      const lookFloor = floorAt(lookX, lookZ);
+      const lookY = lookFloor + 1.5;
+
+      // 実際に目線から lookY へ視線が通るか確認
+      const aimDx = lookX - x,
+        aimDy = lookY - eyeY,
+        aimDz = lookZ - z;
+      if (trace(x, eyeY, z, aimDx, aimDy, aimDz) < 0.98) continue;
+
+      // 防衛エリア（サイト・MID・LINK/HEAVEN・SHORT付近）へのボーナス
+      const nearSiteA = Math.hypot(x + 15, z + 9) < 7 || Math.hypot(lookX + 15, lookZ + 9) < 6;
+      const nearSiteB = Math.hypot(x - 15, z + 9) < 7 || Math.hypot(lookX - 15, lookZ + 9) < 6;
+      const nearMid = Math.abs(x) < 4.5 || Math.abs(lookX) < 4.5;
+      const nearBack = z < -13 || lookZ < -13;
+      const defenseBonus =
+        (nearSiteA || nearSiteB ? 1.4 : 0) +
+        (nearMid ? 0.8 : 0) +
+        (nearBack ? 0.6 : 0);
+
+      const score =
+        coverScore * 2.2 +
+        highGroundGain * 1.35 +
+        edgeContrast * 1.6 +
+        defenseBonus +
+        Math.min(1.5, maxDist * 0.05);
+
+      candidates.push({ x, z, lookX, lookY, lookZ, score });
+    }
+  }
+
+  // 近すぎる重複候補を間引きつつ、スコア上位を残す
+  candidates.sort((u, v) => v.score - u.score);
+  const picked: CtAngle[] = [];
+  for (const c of candidates) {
+    const tooClose = picked.some(
+      (p) =>
+        Math.hypot(p.x - c.x, p.z - c.z) < 2.2 &&
+        Math.abs(Math.atan2(p.lookX - p.x, -(p.lookZ - p.z)) -
+          Math.atan2(c.lookX - c.x, -(c.lookZ - c.z))) < 0.45,
+    );
+    if (!tooClose) picked.push(c);
+    if (picked.length >= 160) break;
+  }
+  return picked;
+}
+
+export function getCtAngles(): readonly CtAngle[] {
+  if (!ctAngles.length) ctAngles.push(...buildCtAngles());
+  return ctAngles;
+}
