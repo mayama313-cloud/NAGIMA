@@ -612,6 +612,10 @@ export function equip(slot: number) {
       p.vz *= speed / current;
     }
   }
+  if (changedGun) {
+    cancelReload(p);
+    p.bloom = p.burst = 0;
+  }
   if (changedGun || wasKnife) {
     p.gun = g;
     sound(p, 9);
@@ -653,7 +657,7 @@ function dropHeldWeapon(a: Actor, gun: number) {
   );
 }
 export function dropCurrentWeapon(a: Actor = p) {
-  if (!s.bomb || !a.hp) return false;
+  if (!a.hp) return false;
   const gun = a.gun,
     primary = isPrimary(gun) && a.primaryGun === gun,
     side = !isPrimary(gun) && a.sideGun === gun,
@@ -672,6 +676,8 @@ export function dropCurrentWeapon(a: Actor = p) {
     else s.side = a.sideGun;
     s.zoom = 0;
   }
+  cancelReload(a);
+  a.bloom = a.burst = 0;
   return true;
 }
 function updateDroppedWeapons() {
@@ -744,7 +750,7 @@ export function aimedDroppedWeapon(a: Actor, range = pickupRange) {
   return best;
 }
 export function tryPickup(a: Actor, targetId?: number) {
-  if (!s.bomb || !a.hp) return false;
+  if (!a.hp) return false;
   const drop = aimedDroppedWeapon(a);
   if (!drop || (targetId !== undefined && drop.id !== targetId) ||
       !canPickUpDroppedWeapon(a, drop)) return false;
@@ -767,6 +773,8 @@ export function tryPickup(a: Actor, targetId?: number) {
     else s.side = drop.gun;
     s.zoom = 0;
   }
+  cancelReload(a);
+  a.bloom = a.burst = 0;
   return true;
 }
 function updateBotPickup(a: Actor) {
@@ -801,14 +809,21 @@ function updateBotPickup(a: Actor) {
   }
   const desiredYaw = Math.atan2(dx, -dz),
     desiredPitch = Math.atan2(target.y + 0.22 - a.y - a.eye, distance || 0.001);
-  a.aimYaw = approachAngle(a.aimYaw, desiredYaw, 5 * dt);
-  a.aimPitch += clamp(desiredPitch - a.aimPitch, -5 * dt, 5 * dt);
+  a.aimYaw = approachAngle(a.aimYaw, desiredYaw, 10 * dt);
+  a.aimPitch += clamp(desiredPitch - a.aimPitch, -10 * dt, 10 * dt);
   a.yaw = a.aimYaw;
   a.pitch = a.aimPitch;
   move(a, 0, 0, 0);
-  if (Math.abs(angleDelta(a.yaw, desiredYaw)) < 0.045 &&
-      Math.abs(a.pitch - desiredPitch) < 0.045 && tryPickup(a, target.id))
+  if (Math.abs(angleDelta(a.yaw, desiredYaw)) < 0.08 &&
+      Math.abs(a.pitch - desiredPitch) < 0.08) {
+    if (tryPickup(a, target.id)) {
+      a.pickupTarget = -1;
+      return true;
+    }
+    // 拾えない状態（遮蔽や判定ズレなど）ならターゲットを解除して固まらないようにする
     a.pickupTarget = -1;
+    return false;
+  }
   return true;
 }
 function purchaseWeapon(a: Actor, gun: number) {
@@ -948,8 +963,8 @@ function spawn(a: Actor) {
   a.hp = 100;
   if (!s.bomb) {
     a.armor = 50;
-    a.primaryGun = s.primary;
-    a.sideGun = s.side;
+    a.primaryGun = s.primary != undefined ? s.primary : 0;
+    a.sideGun = s.side != undefined ? s.side : 2;
   }
   a.eye = 1.6;
   a.yaw = a.z < 0 ? Math.PI : 0;
@@ -1000,7 +1015,7 @@ function spawn(a: Actor) {
   a.safe = s.bomb ? 0 : 128;
   a.gun = s.bomb
     ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun
-    : a === p ? s.primary : a.id % 5;
+    : a === p ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun : a.id % 5;
   a.ammo.set(cap);
   a.diedLastRound = false;
   a.finisher = 0;
@@ -2217,8 +2232,7 @@ function updateQuickSwap(a: Actor) {
   a.pitch = a.aimPitch = Math.atan2(best.y + 0.22 - a.y - a.eye, distance || 0.001);
   if (distance > 2.2) return moveBotTo(a, best.x, best.z, movementTuning.runSpeed);
   move(a, 0, 0, 0);
-  tryPickup(a, best.id);
-  return true;
+  return tryPickup(a, best.id);
 }
 export function updateBot(a: Actor) {
   const profile = botProfile(),
@@ -3004,7 +3018,6 @@ function hasLineOfSight(a: Actor, tx: number, ty: number, tz: number) {
   return trace(ox, oy, oz, tx - ox, ty - oy, tz - oz) >= 1;
 }
 function cancelReload(a: Actor) {
-  if (!a.reload) return;
   a.reload = 0;
   if (a === p) s.stopReloadSound();
 }
