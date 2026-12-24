@@ -153,11 +153,11 @@ for (const b of walls) {
       box(world, x + k, h / 2, z, 0.13, h, d + 0.14, 0x716f63);
   } else {
     for (let k = -w / 2 + 0.12; k < w / 2; k += 0.27)
-      box(world, x + k, h / 2, z, 0.08, h - 0.2, d + 0.07, col);
+      box(world, x + k, h / 2, z, 0.08, h - 0.2, d, col);
     for (let k = -d / 2 + 0.12; k < d / 2; k += 0.27)
-      box(world, x, h / 2, z + k, w + 0.07, h - 0.2, 0.08, col);
+      box(world, x, h / 2, z + k, w, h - 0.2, 0.08, col);
     for (const side of [-1, 1]) {
-      box(world, x + side * (w / 2 - 0.08), h / 2, z, 0.13, h, d + 0.14, steel);
+      box(world, x + side * (w / 2 - 0.08), h / 2, z, 0.13, h, d, steel);
       box(
         world,
         x + side * (w / 2 - 0.27),
@@ -165,11 +165,11 @@ for (const b of walls) {
         z,
         0.23,
         0.26,
-        d + 0.11,
+        d,
         gold,
       );
     }
-    sign("N / 04", x, h * 0.55, z + d / 2 + 0.06, w * 0.65, "#ffe9bd");
+    sign("N / 04", x, h * 0.55, z + d / 2 + 0.02, w * 0.65, "#ffe9bd");
   }
 }
 for (const side of [-1, 1]) {
@@ -355,17 +355,21 @@ const bots = actors.map(() => {
     root.add(model);
     return model;
   });
-  box(root, 0, 1, 0, 0.55, 0.75, 0.37, steel);
-  box(root, 0, 1.59, 0, 0.35, 0.37, 0.35, 0x182329);
-  box(root, 0, 1.63, -0.18, 0.31, 0.115, 0.055, 0xf9a342);
-  box(vest, 0, 1.76, 0, 0.4, 0.15, 0.41, red);
-  box(vest, 0, 1.23, 0, 0.62, 0.36, 0.43, red);
+  // 胴体（細く・縦長に：幅 0.55→0.40、高さ 0.75→0.84、奥行 0.37→0.26）
+  // 胴体（y: 0.84〜1.44, 高さ0.60, 幅0.38, 奥行0.26）
+  box(root, 0, 1.14, 0, 0.38, 0.6, 0.26, steel);
+  // 頭（y: 1.46〜1.74, 高さ0.28, 幅0.26, 奥行0.26 / 中心1.60 = eye）
+  box(root, 0, 1.6, 0, 0.26, 0.28, 0.26, 0x182329);
+  box(root, 0, 1.62, -0.135, 0.22, 0.08, 0.035, 0xf9a342);
+  box(vest, 0, 1.71, 0, 0.29, 0.09, 0.29, red);
+  box(vest, 0, 1.22, 0, 0.42, 0.36, 0.3, red);
   for (const j of [-1, 1]) {
     const leg = j < 0 ? left : right;
-    leg.position.set(j * 0.16, 0.78, 0);
-    box(leg, 0, -0.39, 0, 0.24, 0.78, 0.28, steel);
-    box(leg, 0, -0.69, -0.04, 0.25, 0.17, 0.36, 0x142329);
-    box(root, j * 0.31, 1.19, -0.21, 0.16, 0.22, 0.6, steel);
+    leg.position.set(j * 0.1, 0.84, 0);
+    // 脚（y: 0〜0.84, 高さ0.84, 幅0.16, 奥行0.20）
+    box(leg, 0, -0.42, 0, 0.16, 0.84, 0.2, steel);
+    box(leg, 0, -0.77, -0.02, 0.17, 0.14, 0.24, 0x142329);
+    box(root, j * 0.22, 1.2, -0.18, 0.11, 0.16, 0.54, steel);
   }
   box(flash, 0.17, 1.33, 0, 0.15, 0.15, 0.2, gold);
   world.add(root);

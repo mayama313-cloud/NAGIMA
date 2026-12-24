@@ -20,6 +20,7 @@ const labels: Record<string, string> = {
   Digit2: "サブ武器",
   Digit3: "ナイフ",
   KeyE: "設置 / 解除",
+  KeyM: "全体マップ",
   KeyB: "装備",
   KeyP: "設定",
 };

@@ -572,7 +572,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!e.repeat) {
     if (e.code === "Escape") pause(false);
-    else if (e.code === "KeyM") toggleMap();
+    else if (action(e.code) === "KeyM") toggleMap();
     else press(e.code, e);
   }
 });

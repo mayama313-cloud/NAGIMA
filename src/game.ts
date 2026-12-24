@@ -1071,10 +1071,17 @@ function castShot(a: Actor, dx: number, dy: number, dz: number) {
   for (let i = 0; i < s.count; i++) {
     const b = actors[i];
     if (a === b || b.hp <= 0) continue;
+    // しゃがみ時は b.eye が 1.07 まで下がるので、それに合わせて頭・胴体の高さを縮める
+    const crouchScale = Math.min(1, Math.max(0.66, b.eye / 1.6));
+    const headHalfH = 0.14 * crouchScale;
+    const headCenterY = b.y + b.eye;
     const h = ray(a.x, y, a.z, dx, dy, dz,
-      b.x, b.y + b.eye, b.z, 0.18, 0.19, 0.18);
+      b.x, headCenterY, b.z, 0.13, headHalfH, 0.13);
+
+    const bodyTopY = b.y + 1.44 * crouchScale;
+    const bodyHalfH = Math.max(0.15, bodyTopY / 2);
     const body = ray(a.x, y, a.z, dx, dy, dz,
-      b.x, b.y + (b.eye - 0.18) / 2, b.z, 0.31, (b.eye - 0.18) / 2, 0.28);
+      b.x, b.y + bodyHalfH, b.z, 0.19, bodyHalfH, 0.13);
     if (Math.min(h, body) < dist) {
       target = i;
       dist = Math.min(h, body);
