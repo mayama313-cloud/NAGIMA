@@ -1,0 +1,102 @@
+// 投げものの種類・飛び方・煙と炎の範囲。効果（ダメージなど）は game.ts
+import { topAt } from "./world.ts";
+
+export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ"],
+  nadePrices = [200, 300, 300, 400];
+export const FLASH = 0, FRAG = 1, SMOKE = 2, MOLOTOV = 3;
+export const nadeTuning = {
+  gravity: 14,
+  throwSpeed: 17,
+  lobSpeed: 8,
+  smokeRadius: 3,
+  smokeTicks: 18 * 128,
+  fireRadius: 2.6,
+  fireTicks: 7 * 128,
+};
+export type Nade = {
+  id: number; type: number; owner: number; team: number;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  age: number;
+  land?: { x: number; y: number; z: number; ticks: number };
+  landTick?: number;
+};
+export type Zone = {
+  type: number; owner: number; x: number; y: number; z: number; age: number; life: number; r: number;
+};
+export const nades: Nade[] = [];
+export const zones: Zone[] = [];
+// 爆発の見た目用
+export const blasts = Array.from({ length: 16 }, () => ({ serial: 0, tick: 0, type: 0, x: 0, y: 0, z: 0 }));
+let nextId = 0,
+  blastSerial = 0;
+export function clearNades() {
+  nades.length = zones.length = 0;
+  for (const blast of blasts) blast.serial = 0;
+}
+export function addBlast(n: Nade, tick: number) {
+  const serial = ++blastSerial;
+  Object.assign(blasts[serial % blasts.length], { serial, tick, type: n.type, x: n.x, y: n.y, z: n.z });
+}
+export function makeNade(type: number, owner: number, team: number, x: number, y: number, z: number,
+  yaw: number, pitch: number, speed: number, vx = 0, vz = 0): Nade {
+  return {
+    id: ++nextId, type, owner, team, x, y, z, age: 0,
+    vx: Math.sin(yaw) * Math.cos(pitch) * speed + vx,
+    vy: Math.sin(pitch) * speed,
+    vz: -Math.cos(yaw) * Math.cos(pitch) * speed + vz,
+  };
+}
+// 1tick進める。起爆する時は true
+export function stepNade(n: Nade, dt: number) {
+  const size = 0.08;
+  let floorHit = false;
+  n.age++;
+  const nx = Math.max(-21.8, Math.min(21.8, n.x + n.vx * dt));
+  if (topAt(nx, n.z, size) > n.y) n.vx *= -0.45;
+  else n.x = nx;
+  const nz = Math.max(-21.8, Math.min(21.8, n.z + n.vz * dt));
+  if (topAt(n.x, nz, size) > n.y) n.vz *= -0.45;
+  else n.z = nz;
+  n.vy -= nadeTuning.gravity * dt;
+  n.y += n.vy * dt;
+  const floor = topAt(n.x, n.z, size) + size;
+  if (n.y <= floor) {
+    n.y = floor;
+    floorHit = true;
+    if (n.vy < -1.5) {
+      n.vy *= -0.4;
+      n.vx *= 0.72;
+      n.vz *= 0.72;
+    } else {
+      n.vy = 0;
+      n.vx *= 0.985;
+      n.vz *= 0.985;
+    }
+  }
+  if (n.type === MOLOTOV) return floorHit || n.age >= 320; // 床に当たると割れる
+  if (n.type === SMOKE) // 止まってから開く
+    return (n.age >= 192 && Math.hypot(n.vx, n.vy, n.vz) < 0.6) || n.age >= 768;
+  return n.age >= 205; // フラッシュ・フラグは約1.6秒
+}
+// このまま飛ぶとどこで起爆するか
+export function predictNade(n: Nade, dt: number) {
+  const copy = { ...n };
+  let ticks = 1;
+  while (!stepNade(copy, dt) && ticks < 800) ticks++;
+  return { x: copy.x, y: copy.y, z: copy.z, ticks };
+}
+// 2点の間を煙が遮っているか
+export function smokeBlocks(ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az,
+    length = dx * dx + dy * dy + dz * dz;
+  if (length < 1.44) return false; // ごく近距離は煙の中でも見える
+  for (const zone of zones) {
+    if (zone.type !== SMOKE) continue;
+    const cy = zone.y + 1,
+      t = Math.max(0, Math.min(1, ((zone.x - ax) * dx + (cy - ay) * dy + (zone.z - az) * dz) / length)),
+      r = zone.r * Math.min(1, zone.age / 80);
+    if (Math.hypot(ax + dx * t - zone.x, ay + dy * t - cy, az + dz * t - zone.z) < r) return true;
+  }
+  return false;
+}

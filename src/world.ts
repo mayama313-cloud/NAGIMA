@@ -184,6 +184,9 @@ function wallTop(x: number, z: number, r: number) {
   return top;
 }
 
+// 投げもの用：半径rで見た地面や壁の上面
+export const topAt = wallTop;
+
 // 足元の高さ。箱の上にいる時は、その箱の高さになる
 export function floorAt(x: number, z: number) {
   return wallTop(x, z, actorRadius);

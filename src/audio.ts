@@ -21,6 +21,10 @@ export const titles = [
   "足音・鋼板",
   "解除開始",
   "設置開始",
+  "フラッシュ爆発",
+  "フラグ爆発",
+  "スモーク展開",
+  "モロトフ着火",
 ];
 
 const ctx = new AudioContext({ latencyHint: "interactive" }),
@@ -48,7 +52,7 @@ function synth(id: number) {
 
   const freq = [
       112, 74, 180, 86, 95, 55, 680, 990, 0, 810, 75, 230, 105, 1260, 1840,
-      310, 1900, 420,
+      310, 1900, 420, 2400, 48, 300, 200,
     ][id],
     notes = [110, 130.81, 82.41, 98];
 
@@ -96,6 +100,20 @@ function synth(id: number) {
         (t > 0.04 && t < 0.34
           ? 0.3 * Math.sign(Math.sin(6.283 * tone * t)) * Math.min(1, (t - 0.04) * 100, (0.34 - t) * 40)
           : 0);
+    } else if (id === 18) {
+      // フラッシュ：破裂音と耳鳴り
+      v[i] = noise * 0.8 * Math.exp(-t * 40) + 0.25 * Math.sin(6.283 * freq * t) * Math.exp(-t * 4);
+    } else if (id === 19) {
+      // フラグ：低く重い爆発
+      v[i] = Math.max(-1, Math.min(1,
+        (1.6 * lp + Math.sin(6.283 * freq * t) + 0.5 * noise * Math.exp(-t * 25)) * Math.exp(-t * 5)));
+    } else if (id === 20) {
+      // スモーク：吹き出す音
+      v[i] = (noise - lp) * 0.35 * Math.min(1, t * 30) * Math.exp(-t * 5);
+    } else if (id === 21) {
+      // モロトフ：瓶が割れて燃え上がる
+      v[i] = noise * 0.5 * Math.exp(-t * 60) + 0.9 * lp * Math.min(1, t * 6) * Math.exp(-t * 4) +
+        0.15 * Math.sin(6.283 * 3100 * t) * Math.exp(-t * 30);
     } else if (id === 6) {
       v[i] =
         noise *

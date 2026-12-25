@@ -20,6 +20,7 @@ import {
   names,
   buyWeapon,
   buyArmor,
+  buyNade,
   weaponPrices,
   armorPrice,
   buyBruteArmor,
@@ -33,6 +34,7 @@ import {
   adr,
   type MapPingKind,
 } from "./game.ts";
+import { nadeNames, nadePrices, zones, SMOKE } from "./grenade.ts";
 import { draw, resize } from "./view.ts";
 import {
   cross,
@@ -193,14 +195,45 @@ const shopButton = (after: string, id: string, label: string) =>
 shopButton("buy-awp", "buy-birdstone", "BirdStone");
 shopButton("buy-armor", "buy-brute", "ブルートアーマー");
 primary.add(new Option("BirdStone"));
-const primaryGuns = [0, 1, 4]; // 選択欄の順番と武器番号の対応
+primary.add(new Option("M4A1"));
+const primaryGuns = [0, 1, 4, 5]; // 選択欄の順番と武器番号の対応
 const shopWeapons = [
   { gun: 2, id: "buy-pistol" },
   { gun: 3, id: "buy-deagle" },
   { gun: 0, id: "buy-ak" },
   { gun: 1, id: "buy-awp" },
   { gun: 4, id: "buy-birdstone" },
+  { gun: 5, id: "buy-m4" },
 ];
+shopButton("buy-ak", "buy-m4", "M4A1");
+nadeNames.forEach((name, type) => shopButton("buy-brute", "buy-nade" + type, name));
+// 購入画面を「武器」「アーマー」「投げもの」に分けて並べ直す
+const shopGroups: [string, string[]][] = [
+  ["武器", ["buy-pistol", "buy-deagle", "buy-birdstone", "buy-m4", "buy-ak", "buy-awp"]],
+  ["アーマー", ["buy-armor", "buy-brute"]],
+  ["投げもの（1人1つ）", nadeNames.map((_, type) => "buy-nade" + type)],
+];
+const shopRoot = document.createElement("div");
+shopRoot.style.cssText = "grid-column:1/-1;width:100%;display:flex;flex-direction:column;gap:10px";
+el("buy-pistol").before(shopRoot);
+for (const [title, ids] of shopGroups) {
+  const section = document.createElement("section"),
+    heading = document.createElement("h3"),
+    items = document.createElement("div");
+  heading.textContent = title;
+  heading.style.cssText = "margin:0 0 4px;font-size:14px;text-align:left";
+  items.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px";
+  items.append(...ids.map(el));
+  section.append(heading, items);
+  shopRoot.append(section);
+}
+// DMで持つ投げもの
+const nadeSelect = document.createElement("select");
+nadeSelect.setAttribute("aria-label", "DMの投げもの");
+for (const name of nadeNames) nadeSelect.add(new Option("投げもの: " + name));
+nadeSelect.selectedIndex = s.nade;
+side.after(nadeSelect);
+nadeSelect.onchange = () => (s.nade = nadeSelect.selectedIndex);
 const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
@@ -217,6 +250,17 @@ function refreshShop(message = "") {
         ? dollars(price) + " 資金不足"
         : dollars(price) + " 購入後 " + dollars(p.cash - price);
   }
+  nadePrices.forEach((price, type) => {
+    const button = el("buy-nade" + type) as HTMLButtonElement;
+    button.disabled = !s.buyTicks || p.cash < price || p.nade >= 0;
+    el("buy-nade" + type + "-detail").textContent = p.nade === type
+      ? dollars(price) + " 所持中"
+      : p.nade >= 0
+        ? dollars(price) + " 投げもの所持中"
+        : p.cash < price
+          ? dollars(price) + " 資金不足"
+          : dollars(price) + " 購入後 " + dollars(p.cash - price);
+  });
   const armorButton = el("buy-armor") as HTMLButtonElement;
   armorButton.disabled = !s.buyTicks || p.cash < armorPrice || p.armor >= 50;
   (el("buy-brute") as HTMLButtonElement).disabled =
@@ -232,6 +276,10 @@ function refreshShop(message = "") {
       ? dollars(armorPrice) + " 資金不足"
       : dollars(armorPrice) + " AR 50 (購入後 " + dollars(p.cash - armorPrice) + ")";
 }
+nadeNames.forEach((name, type) => {
+  el("buy-nade" + type).onclick = () =>
+    refreshShop(buyNade(type) ? name + " を購入しました" : "購入できません");
+});
 for (const item of shopWeapons)
   el(item.id).onclick = () =>
     refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
@@ -719,6 +767,9 @@ function press(code: string, event: Event) {
     case "Digit3":
       input.slot = 3;
       break;
+    case "Digit4":
+      input.slot = 4;
+      break;
     case "Space":
       requestJump(latency ? received : performance.now());
       break;
@@ -1010,6 +1061,15 @@ function overlay() {
     y = h / 2;
   c.clearRect(0, 0, w, h);
   const v = viewActor();
+  if (v.hp > 0 && zones.some((z) => z.type === SMOKE &&
+      Math.hypot(v.x - z.x, v.y + v.eye - z.y - 1, v.z - z.z) < z.r * Math.min(1, z.age / 80))) {
+    c.fillStyle = "#aab2b4f2";
+    c.fillRect(0, 0, w, h);
+  }
+  if (v.hp > 0 && v.blind) {
+    c.fillStyle = `rgba(255,255,255,${Math.min(1, v.blind / 160)})`;
+    c.fillRect(0, 0, w, h);
+  }
   c.fillStyle = "#06121bd9";
   c.fillRect(x - 152, 14, 304, 64);
   c.fillRect(22, h - 85, 218, 60);
@@ -1020,8 +1080,13 @@ function overlay() {
   text(nums[v.armor], 172, h - 45, white, large);
   if (s.bomb)
     text((p.team === 1 ? "T" : "CT") + " " + dollars(p.cash), 22, h - 96, gold);
-  text(v.knifeEquipped ? "KNIFE" : guns[v.gun], w - 220, h - 46, gold);
-  if (v.knifeEquipped)
+  text(v.nadeEquipped ? nadeNames[v.nade] : v.knifeEquipped ? "KNIFE" : guns[v.gun],
+    w - 220, h - 46, gold);
+  if (v.nade >= 0 && !v.nadeEquipped)
+    text(keyName("Digit4") + ": " + nadeNames[v.nade], w - 220, h - 94, white);
+  if (v.nadeEquipped)
+    text("左:遠投 右:近く", w - 126, h - 46);
+  else if (v.knifeEquipped)
     text("MELEE", w - 126, h - 45, white, large);
   else {
     text(nums[v.ammo[v.gun]], w - 126, h - 45, white, large);
@@ -1175,9 +1240,9 @@ function overlay() {
     );
     if (!p.hp && !s.bomb) {
       c.fillStyle = "#091518dc";
-      c.fillRect(x - 216, y - 18, 432, 76);
+      c.fillRect(x - 290, y - 18, 580, 76);
       text(
-        guns.map((g, i) => keyName("Digit" + (i + 1), 1) + " " + g).join(" "),
+        guns.map((g, i) => keyName("Digit" + (i + 1), 1) + " " + g).join("  "),
         x,
         y + 8,
         white,

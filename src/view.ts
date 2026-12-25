@@ -15,10 +15,10 @@ import {
   droppedWeapons,
   tracers,
   impacts,
-  shellReloadTicks,
+  reloadTimeOf,
   bloodHits,
-  reloadTicks,
 } from "./game.ts";
+import { nades, zones, blasts, FLASH, FRAG, SMOKE, MOLOTOV } from "./grenade.ts";
 import { legPose, legLength, type Point } from "./pose.ts";
 
 const renderer = new T.WebGLRenderer({
@@ -203,7 +203,7 @@ for (const g of parts) g.dispose();
 parts.length = 0;
 // 武器モデル。手持ち・ボット・落ちている武器で共通。前方は -Z。
 const tube = new T.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2);
-const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62];
+const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62, -0.58];
 function part(
   parent: T.Object3D,
   geo: T.BufferGeometry,
@@ -272,6 +272,16 @@ function gunModel(gun: number) {
     b(black, -0.082, 0.052, 0.052, 0.12, 0.065, -0.22);
     b(black, -0.052, -0.005, 0.014, 0.012, 0.07);
     b(black, 0.053, -0.125, 0.012, 0.018, 0.015);
+  } else if (gun === 5) {
+    // M4A1: 黒い本体、太い消音器、まっすぐなマガジン
+    b(dark, 0, 0, 0.085, 0.11, 0.36);
+    b(black, 0.085, 0.02, 0.045, 0.045, 0.24);
+    b(black, 0.005, -0.27, 0.09, 0.09, 0.2);
+    t(dark, 0.012, -0.47, 0.034, 0.22);
+    b(black, -0.13, -0.08, 0.052, 0.19, 0.08, -0.08);
+    b(black, -0.095, 0.11, 0.055, 0.13, 0.065, -0.3);
+    b(black, -0.005, 0.27, 0.045, 0.045, 0.2);
+    b(dark, -0.04, 0.37, 0.07, 0.15, 0.06);
   } else if (gun === 4) {
     // BirdStone: 上下2連の太い銃身と、青いポンプ
     b(dark, 0, -0.01, 0.1, 0.12, 0.3);
@@ -302,7 +312,7 @@ const bots = actors.map(() => {
   const upper = new T.Group();
   upper.add(vest, flash);
   root.add(upper, left, right);
-  const guns = [0, 1, 2, 3, 4].map((g) => {
+  const guns = [0, 1, 2, 3, 4, 5].map((g) => {
     const model = gunModel(g);
     model.position.set(0.17, 1.33, -0.48);
     model.scale.setScalar(1.15);
@@ -349,14 +359,15 @@ const equipMotions = [
   { x: 0.08, y: 0.09, z: 0.02, pitch: -0.12, yaw: -0.04, roll: -0.18 },
   { x: 0.18, y: 0.22, z: 0.05, pitch: 0.32, yaw: -0.5, roll: 0.82 },
   { x: 0.16, y: 0.24, z: 0.06, pitch: 0.18, yaw: -0.25, roll: 0.45 },
+  { x: 0.13, y: 0.16, z: 0.03, pitch: -0.22, yaw: -0.1, roll: -0.34 },
 ];
-const weapons = [0, 1, 2, 3, 4].map((g) => {
+const weapons = [0, 1, 2, 3, 4, 5].map((g) => {
   const root = gunModel(g),
     skin = 0x493e36;
   // 右手
   box(root, 0, -0.14, 0.09, 0.118, 0.11, 0.13, skin);
   box(root, 0, -0.21, 0.24, 0.14, 0.15, 0.32, steel);
-  if (g < 2 || g === 4) {
+  if (g < 2 || g >= 4) {
     // 左手
     box(root, -0.023, -0.076, -0.27, 0.145, 0.09, 0.12, skin);
     box(root, -0.127, -0.165, -0.19, 0.34, 0.125, 0.14, steel, 0.56);
@@ -664,6 +675,119 @@ function syncBlood(title: boolean) {
     blood.instanceMatrix.needsUpdate = true;
   });
 }
+// ---- 投げもの ----
+const ball = new T.SphereGeometry(1, 14, 10),
+  cone = new T.ConeGeometry(1, 1, 7);
+const nadeColors = [0xdfe5e8, 0x55632f, 0x8fa39a, 0xd9661f];
+function nadeModel(type: number) {
+  const g = new T.Group(),
+    body = new T.Mesh(ball, new T.MeshStandardMaterial({ color: nadeColors[type] }));
+  if (type === MOLOTOV) {
+    body.scale.set(0.07, 0.11, 0.07);
+    box(g, 0, 0.14, 0, 0.04, 0.09, 0.04, 0x8b5a2b);
+    box(g, 0, 0.2, 0, 0.05, 0.05, 0.05, gold);
+  } else {
+    body.scale.set(0.085, type === SMOKE ? 0.13 : 0.085, 0.085);
+    box(g, 0, type === SMOKE ? 0.14 : 0.1, 0, 0.05, 0.04, 0.05, steel);
+  }
+  g.add(body);
+  world.add(g);
+  g.visible = false;
+  return g;
+}
+const nadePool = [FLASH, FRAG, SMOKE, MOLOTOV].map((type) =>
+    Array.from({ length: 10 }, () => nadeModel(type))),
+  heldNades = [FLASH, FRAG, SMOKE, MOLOTOV].map((type) => {
+    const model = nadeModel(type);
+    box(model, 0.02, -0.08, 0.06, 0.12, 0.1, 0.13, 0x493e36);
+    box(model, 0.05, -0.16, 0.22, 0.14, 0.15, 0.32, steel);
+    hands.add(model);
+    model.position.set(0.24, -0.2, -0.5);
+    return model;
+  });
+const smokeMaterial = new T.MeshLambertMaterial({ color: 0xaab2b4, side: T.DoubleSide }),
+  fireMaterials = [0xff5a14, 0xffa21f, 0xffd95a].map((color) =>
+    new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }));
+const smokePool = Array.from({ length: 10 }, () => {
+    const g = new T.Group();
+    // 中心と、そのまわりに重ねた球で煙の塊を作る
+    for (let i = 0; i < 22; i++) {
+      const puff = new T.Mesh(ball, smokeMaterial),
+        a = i * 2.4,
+        y = 1 - (i / 21) * 1.7,
+        r = Math.sqrt(Math.max(0, 1 - y * y)) * 0.6;
+      puff.position.set(Math.cos(a) * r, y * 0.45 + 0.3, Math.sin(a) * r);
+      puff.scale.setScalar(i ? 0.48 : 0.8);
+      g.add(puff);
+    }
+    world.add(g);
+    return g;
+  }),
+  firePool = Array.from({ length: 10 }, () => {
+    const g = new T.Group();
+    for (let i = 0; i < 30; i++) {
+      const flame = new T.Mesh(cone, fireMaterials[i % 3]),
+        a = i * 2.4,
+        r = Math.sqrt(i / 30);
+      flame.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      g.add(flame);
+    }
+    world.add(g);
+    return g;
+  }),
+  blastPool = blasts.map(() => {
+    const mesh = new T.Mesh(ball, new T.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+    world.add(mesh);
+    return mesh;
+  });
+function syncNades(title: boolean) {
+  const used = [0, 0, 0, 0];
+  for (const pool of nadePool) for (const model of pool) model.visible = false;
+  if (!title)
+    for (const n of nades) {
+      const model = nadePool[n.type][used[n.type]++];
+      if (!model) continue;
+      model.visible = true;
+      model.position.set(n.x, n.y, n.z);
+      model.rotation.set(n.age * 0.09, 0, n.age * 0.06);
+    }
+  let smokes = 0, fires = 0;
+  for (const g of [...smokePool, ...firePool]) g.visible = false;
+  if (!title)
+    for (const zone of zones) {
+      const fire = zone.type === MOLOTOV,
+        g = fire ? firePool[fires++] : smokePool[smokes++];
+      if (!g) continue;
+      g.visible = true;
+      g.position.set(zone.x, zone.y, zone.z);
+      const fade = Math.min(1, (zone.life - zone.age) / 128);
+      if (fire) {
+        g.scale.set(zone.r, 1, zone.r);
+        g.children.forEach((flame, i) => {
+          const h = (0.25 + 0.3 * Math.abs(Math.sin(zone.age * 0.07 + i * 1.7))) * fade;
+          flame.position.y = h / 2;
+          flame.scale.set(0.11, h, 0.11);
+        });
+      } else g.scale.setScalar(zone.r * Math.min(1, zone.age / 80) * fade);
+    }
+  blasts.forEach((blast, i) => {
+    const mesh = blastPool[i],
+      age = s.tick - blast.tick,
+      // 煙とモロトフは残る効果があるので、爆発の光はフラッシュとフラグだけ
+      live = !title && blast.serial > 0 && age >= 0 && age < 40 && blast.type <= FRAG;
+    mesh.visible = live;
+    if (!live) return;
+    const t = age / 40,
+      material = mesh.material as T.MeshBasicMaterial;
+    mesh.position.set(blast.x, blast.y, blast.z);
+    mesh.scale.setScalar(blast.type === FRAG ? 0.4 + t * 2.6 : 0.3 + t * 1.2);
+    material.color.setHex(blast.type === FRAG ? 0xff8a1e : 0xffffff);
+    material.opacity = 1 - t;
+  });
+  const viewer = viewActor();
+  heldNades.forEach((model, type) => (model.visible =
+    !title && viewer.hp > 0 && viewer.nadeEquipped && viewer.nade === type));
+}
 export function resize() {
   renderer.setSize(innerWidth, innerHeight);
   cam.aspect = innerWidth / innerHeight;
@@ -675,6 +799,7 @@ export function draw(title: boolean, seconds: number) {
   syncTracers(title);
   syncImpacts(title);
   syncBlood(title);
+  syncNades(title);
   const viewer = viewActor();
   const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
   if (cam.fov !== fov) {
@@ -735,9 +860,9 @@ export function draw(title: boolean, seconds: number) {
   for (let i = 0; i < weapons.length; i++) {
     const v = weapons[i];
     v.root.visible =
-      !title && viewer.hp > 0 && !viewer.knifeEquipped && viewer.gun === i && !s.zoom;
+      !title && viewer.hp > 0 && !viewer.knifeEquipped && !viewer.nadeEquipped && viewer.gun === i && !s.zoom;
     if (!v.root.visible) continue;
-    const reloadTotal = viewer.gun === 4 ? shellReloadTicks : reloadTicks,
+    const reloadTotal = reloadTimeOf(viewer.gun),
       r = viewer.reload ? Math.sin((viewer.reload * Math.PI) / reloadTotal) : 0,
       switchProgress = Math.max(
         0,

@@ -12,13 +12,20 @@ export type ChatView = {
   round: number;
   winner: number;
   matchWinner: number;
+  lastAllyKiller?: number; // 追加: 最後にキルした味方の id
   players: { id: number; name: string; team: number; hp: number }[];
   awp: boolean; // 自分がAWPを持っている
 };
 type Side = "ally" | "enemy";
-type Pending = { at: number; side: Side; channel: Channel; pool: string[] };
-
-const cooldown = 8000; // 同じボットが次に話せるまで
+type Pending = {
+  at: number;
+  side: Side;
+  channel: Channel;
+  pool: string[];
+  preferredId?: number;
+  fixedText?: string;
+};
+const cooldown = 5000; // 同じボットが次に話せるまで
 
 export function createChat(toxic: () => boolean, random: () => number = Math.random) {
   let queue: Pending[] = [],
@@ -31,18 +38,28 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
   const chance = (p: number) => random() < p;
   const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)];
 
-  function plan(now: number, side: Side, pool: string[], channel?: Channel, delay = 800) {
+  function plan(
+    now: number,
+    side: Side,
+    pool: string[],
+    channel?: Channel,
+    delay = 800,
+    preferredId?: number,
+    fixedText?: string,
+  ) {
     queue.push({
       at: now + delay + random() * 1700,
       side,
       pool,
       channel: channel ?? (side === "enemy" ? "all" : "team"),
+      preferredId,
+      fixedText,
     });
   }
   function toxicPool(side: Side, view: ChatView) {
     const pool = side === "ally"
       ? ["?", "what?", "why?", "lol", "noob"]
-      : ["?", "noob", "you're too weak lol", "stop playing this game lol"];
+      : ["?", "noob", "you're too weak lol", "stop playing this game lol", "ggez"];
     if (side === "enemy" && view.awp) pool.push("stop using AWP noob");
     if (!view.matchWinner) pool.push("gg"); // 勝敗が決まる前の gg は煽り
     return pool;
@@ -50,16 +67,31 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
   // 連投しないボットを選んで発言させる
   function deliver(item: Pending, view: ChatView, now: number) {
     const myTeam = view.players[0].team;
-    const speakers = view.players.filter(
-      (b) => b.id !== 0 && (b.team === myTeam) === (item.side === "ally") &&
-        b.id !== lastBot && now - (spoke.get(b.id) ?? -Infinity) >= cooldown,
+    const baseCandidates = view.players.filter(
+      (b) =>
+        b.id !== 0 &&
+        (b.team === myTeam) === (item.side === "ally") &&
+        b.id !== lastBot &&
+        now - (spoke.get(b.id) ?? -Infinity) >= cooldown,
     );
-    if (!speakers.length) return;
-    const bot = pick(speakers);
+    if (!baseCandidates.length) return;
+
+    // 最後にキルした味方が候補に含まれていれば優先する
+    const preferred =
+      item.preferredId !== undefined
+        ? baseCandidates.find((b) => b.id === item.preferredId)
+        : undefined;
+    const bot = preferred ?? pick(baseCandidates);
+
     lastBot = bot.id;
     spoke.set(bot.id, now);
-    emit({ id: bot.id, name: bot.name, ally: item.side === "ally",
-      channel: item.channel, text: pick(item.pool) });
+    emit({
+      id: bot.id,
+      name: bot.name,
+      ally: item.side === "ally",
+      channel: item.channel,
+      text: item.fixedText ?? pick(item.pool),
+    });
   }
   return {
     onMessage(f: (m: ChatMessage) => void) {
@@ -73,15 +105,37 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
       replyAt = -Infinity;
     },
     // 自分の発言。定型の言葉には、味方が便乗することがある
+    // 自分の発言。定型の言葉には、味方が便乗することがある
     send(text: string, channel: Channel, now: number) {
       const message = text.trim().slice(0, 100);
       if (!message) return;
       emit({ id: 0, name: last?.players[0].name ?? "YOU", ally: true, channel, text: message });
       if (!last?.bomb || now - replyAt < 5000) return;
       const word = message.toLowerCase().replace(/[!.\s]+$/, "");
+
+      if (word === "ns") {
+        if (!chance(0.6)) return;
+        replyAt = now;
+        const killerId = last.lastAllyKiller;
+        const killer =
+          killerId && killerId > 0
+            ? last.players.find((p) => p.id === killerId && p.team === last!.players[0].team)
+            : undefined;
+        if (killer) {
+          plan(now, "ally", ["ty"], channel, 800, killer.id, "ty");
+        } else {
+          plan(now, "ally", ["ns", "nc", "ty"], channel);
+        }
+        if (chance(0.3)) plan(now, "ally", ["ns", "nc", "ty"], channel, 1800);
+        return;
+      }
+
       const pool = word === "nt" ? ["nt", "next round"]
-        : word === "mb" ? ["np", "nt", "all good", "next round"]
-        : word === "nc" || word === "ns" ? ["ns", "nc", "ty"]
+        : word === "sorry" ? ["np", "nt", "all good", "next round", "it's ok", "dont mind"]
+        : word === "mb" ? ["np", "nt", "all good", "next round", "it's ok"]
+        : word === "nc" ? ["ns", "nc", "ナイスー", "ナイス", "勝とうぜ", "good sh**t", "let's go"]
+        : word === "nice" ? ["nc", "ナイスー", "ナイス", "これいける", "勝てる", "レッツゴ"]
+        : word === "ns" ? ["ns", "nc", "ty", "ナイスー", "ナイス", "つよ", "えぐ", "うま"]
         : word === "gg" && last.matchWinner ? ["gg", "ggwp"]
         : undefined;
       if (!pool || !chance(0.6)) return;

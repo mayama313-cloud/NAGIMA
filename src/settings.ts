@@ -19,6 +19,7 @@ const labels: Record<string, string> = {
   Digit1: "メイン武器",
   Digit2: "サブ武器",
   Digit3: "ナイフ",
+  Digit4: "投げもの",
   Digit5: "スコアボード",
   KeyE: "設置 / 解除",
   KeyM: "全体マップ",
@@ -31,6 +32,7 @@ const dead: Record<string, string> = {
   Digit3: "復帰時 Pistol",
   Digit4: "復帰時 Deagle",
   Digit5: "復帰時 BirdStone",
+  Digit6: "復帰時 M4A1",
 };
 const defaults = {
   sens: 1,
@@ -238,6 +240,7 @@ function render() {
       "KeyM",
       "KeyB",
       "Digit3",
+      "Digit4",
     ]
       .map((k) => display(bindings[0][k]) + " " + labels[k])
       .join("　") + "　Esc 設定";
@@ -378,7 +381,8 @@ export function initSettings() {
   } catch {}
   bindings.forEach((map, i) => {
     const g = saved?.bindings?.[i];
-    const values = Object.keys(map).map((k) => g?.[k]);
+    // 後から増えた操作は、保存がなくても他の設定を残して初期値を使う
+    const values = Object.keys(map).map((k) => g?.[k] ?? k);
     if (
       values.every(
         (v) =>
@@ -388,7 +392,7 @@ export function initSettings() {
       ) &&
       new Set(values).size === values.length
     )
-      for (const k in map) map[k] = g![k];
+      for (const k in map) map[k] = g?.[k] ?? k;
   });
   apply(saved?.cfg ?? {});
   el("resetKeys").onclick = resetKeys;
