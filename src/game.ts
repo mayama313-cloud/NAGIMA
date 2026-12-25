@@ -127,11 +127,11 @@ export const knifeStats = {
 export const visionTuning = { playerRange: 32, playerFov: 76 };
 export const botDifficultyProfiles = [
   { reactionSeconds: 0.34, scanTicks: 12, viewRange: 25, viewFov: 105, aimRate: 1.5, initialError: 0.12, tracking: 0.12, prediction: 0.3, aimTolerance: 0.04, headChance: 0.04, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0, crouch: 0.12, walk: 0 },
-  { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 3, initialError: 0.09, tracking: 0.3, prediction: 0.42, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 0.7, awareness: 0.48, step: 0.08, crouch: 0.2, walk: 0.2 },
-  { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 6, initialError: 0.06, tracking: 0.52, prediction: 0.58, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 0.5, awareness: 0.68, step: 0.36, crouch: 0.3, walk: 0.48 },
-  { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 160, aimRate: 9, initialError: 0.045, tracking: 0.72, prediction: 0.62, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 0.3, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
-  { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 170, aimRate: 14, initialError: 0.025, tracking: 0.9, prediction: 0.88, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 0.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
-  { reactionSeconds: 0.07, scanTicks: 1, viewRange: 62, viewFov: 180, aimRate: 20, initialError: 0.008, tracking: 0.99, prediction: 1, aimTolerance: 0.006, headChance: 0.94, hearing: 1, noiseError: 0, awareness: 1, step: 1, crouch: 0.8, walk: 1 },
+  { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 2.5, initialError: 0.09, tracking: 0.3, prediction: 0.42, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 0.7, awareness: 0.48, step: 0.08, crouch: 0.2, walk: 0.2 },
+  { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 3.5, initialError: 0.06, tracking: 0.52, prediction: 0.58, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 0.5, awareness: 0.68, step: 0.36, crouch: 0.3, walk: 0.48 },
+  { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 160, aimRate: 4.5, initialError: 0.045, tracking: 0.72, prediction: 0.62, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 0.3, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
+  { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 170, aimRate: 6, initialError: 0.025, tracking: 0.9, prediction: 0.88, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 0.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
+  { reactionSeconds: 0.07, scanTicks: 1, viewRange: 62, viewFov: 180, aimRate: 8, initialError: 0.008, tracking: 0.99, prediction: 1, aimTolerance: 0.006, headChance: 0.94, hearing: 1, noiseError: 0, awareness: 1, step: 1, crouch: 0.8, walk: 1 },
 ];
 export let botDifficulty = 3;
 export function setBotDifficulty(level: number) {
@@ -264,6 +264,15 @@ class Actor {
   heardTick = -Infinity;
   heardTarget = -1;
   heardError = 0;
+  // 照準の予測と、発見直後のブレ
+  seenX = 0;
+  seenZ = 0;
+  seenTick = -Infinity;
+  preAim?: Pt = undefined;
+  preAimUntil = 0;
+  errorYaw = 0;
+  errorPitch = 0;
+  keepAim = false;
   walkUntil = 0;
   walkDecisionTick = 0;
   strafeUntil = 0;
@@ -800,7 +809,6 @@ function updateBotPickup(a: Actor) {
     dz = target.z - a.z,
     distance = Math.hypot(dx, dz);
   if (distance > 2.2) {
-    a.yaw = Math.atan2(dx, -dz);
     if (!moveBotTo(a, target.x, target.z, 3.1)) {
       a.pickupTarget = -1;
       return false;
@@ -809,8 +817,9 @@ function updateBotPickup(a: Actor) {
   }
   const desiredYaw = Math.atan2(dx, -dz),
     desiredPitch = Math.atan2(target.y + 0.22 - a.y - a.eye, distance || 0.001);
-  a.aimYaw = approachAngle(a.aimYaw, desiredYaw, 10 * dt);
-  a.aimPitch += clamp(desiredPitch - a.aimPitch, -10 * dt, 10 * dt);
+  a.keepAim = true;
+  a.aimYaw = approachAngle(a.aimYaw, desiredYaw, botProfile().aimRate * dt);
+  a.aimPitch += clamp(desiredPitch - a.aimPitch, -botProfile().aimRate * dt, botProfile().aimRate * dt);
   a.yaw = a.aimYaw;
   a.pitch = a.aimPitch;
   move(a, 0, 0, 0);
@@ -991,7 +1000,9 @@ function spawn(a: Actor) {
   a.sniperScopeUntil = 0;
   a.lastNoiseSerial = noiseSerial;
   a.heardUntil = 0;
-  a.heardTick = -Infinity;
+  a.heardTick = a.seenTick = -Infinity;
+  a.preAim = undefined;
+  a.preAimUntil = a.errorYaw = a.errorPitch = 0;
   a.walkUntil = a.walkDecisionTick = 0;
   a.strafeUntil = a.strafeCooldown = a.crouchUntil = a.crouchCooldown = 0;
   a.peekMode = a.peekUntil = a.peekReturnUntil = a.peekCooldown = 0;
@@ -1137,7 +1148,7 @@ function damageTarget(
   a.stanceUntil = b.stanceUntil = 0;
   if (b === p) {
     s.hurt = 32;
-    sound(p, 12);
+    sound(p, 12, true);
   }
   if (a === p) {
     s.hit = 22;
@@ -1147,8 +1158,8 @@ function damageTarget(
   if (b === p) {
     b.reload = 0;
     s.zoom = 0;
-    s.stopReloadSound();
   }
+  cancelReload(b);
   // 掴んでいる側・掴まれている側がやられたら拘束を解く
   cancelFinisher(b);
   if (b.heldBy >= 0) cancelFinisher(actors[b.heldBy]);
@@ -1178,7 +1189,7 @@ function damageTarget(
     s.kills++;
     s.ace = s.bomb && s.kills === 5;
     s.killFx = s.ace ? 300 : 130;
-    sound(p, s.ace ? 14 : 13, quiet);
+    sound(p, s.ace ? 14 : 13, true);
   }
   if (b === p) s.zoom = 0;
   if (s.carrier === b.id) {
@@ -2228,13 +2239,104 @@ function updateQuickSwap(a: Actor) {
   const dx = best.x - a.x,
     dz = best.z - a.z,
     distance = Math.hypot(dx, dz);
-  a.yaw = a.aimYaw = Math.atan2(dx, -dz);
-  a.pitch = a.aimPitch = Math.atan2(best.y + 0.22 - a.y - a.eye, distance || 0.001);
+  a.yaw = a.aimYaw = approachAngle(a.aimYaw, Math.atan2(dx, -dz), botProfile().aimRate * dt);
+  a.pitch = a.aimPitch += clamp(
+    Math.atan2(best.y + 0.22 - a.y - a.eye, distance || 0.001) - a.aimPitch, -botProfile().aimRate * dt, botProfile().aimRate * dt);
+  a.keepAim = true;
   if (distance > 2.2) return moveBotTo(a, best.x, best.z, movementTuning.runSpeed);
   move(a, 0, 0, 0);
-  return tryPickup(a, best.id);
+  // 狙いが合うまで数tickかかるので、拾えなくても向き続ける
+  tryPickup(a, best.id);
+  return true;
+}
+// ---- プリエイム ----
+// 敵がいそうな位置。直前に自分で見た場所、味方の視認、聞いた音の順に使う
+function guessEnemy(a: Actor, now: number): Pt | undefined {
+  if (now - a.seenTick < 192) return { x: a.seenX, z: a.seenZ };
+  let best: Pt | undefined,
+    nearest = Infinity;
+  const sightings = enemySightings[a.team];
+  for (let j = 0; sightings && j < s.count; j++) {
+    const enemy = actors[j], seen = sightings[j];
+    if (enemy.team === a.team || enemy.hp <= 0 || (!seen.visible && now * dt - seen.lostAt > 3)) continue;
+    const distance = Math.hypot(seen.x - a.x, seen.z - a.z);
+    if (distance < nearest) {
+      nearest = distance;
+      best = seen;
+    }
+  }
+  return best ?? (now < a.heardUntil ? { x: a.heardX, z: a.heardZ } : undefined);
+}
+// enemy から自分へ来る道をたどって、最初に見える場所（敵が出てくる角）
+function emergence(a: Actor, enemy: Pt): Pt | undefined {
+  let { x, z } = enemy;
+  for (let i = 0; i < 120; i++) {
+    if (Math.hypot(x - a.x, z - a.z) >= 1.5 && hasLineOfSight(a, x, floorAt(x, z) + 1.52, z))
+      return { x, z };
+    const hop = next(x, z, a.x, a.z);
+    if (hop < 0) break;
+    x = px(hop);
+    z = pz(hop);
+  }
+  return undefined;
+}
+function predictAim(a: Actor, now: number): Pt | undefined {
+  const clue = guessEnemy(a, now);
+  if (clue) return emergence(a, clue);
+  if (a.ambush) return undefined; // 待ち伏せ中は決めた方向を見る
+  // 手がかりがない時は、敵が来るはずの方向
+  if (s.bomb && s.planted)
+    return emergence(a, a.team === 1 ? mapInfo.ctSpawn : { x: s.bx, z: s.bz });
+  if (s.bomb && a.team === 2) return emergence(a, mapInfo.tSpawn);
+  const heading = Math.hypot(a.vx, a.vz) > 0.3 ? Math.atan2(a.vx, -a.vz) : a.yaw;
+  return preaimTarget(a, heading, () => false);
+}
+// 思考で決めた向きを、旋回速度の範囲で予測位置へ向ける。yaw, pitch は思考前の向き
+function steerAim(a: Actor, yaw: number, pitch: number) {
+  const now = s.tick,
+    enemy = actors[a.target];
+  a.errorYaw *= 0.93;
+  a.errorPitch *= 0.93;
+  // 敵が見えている間の照準は、戦闘の処理に任せる
+  if (enemy && enemy.hp > 0 && canSee(a, enemy)) {
+    a.seenX = enemy.x;
+    a.seenZ = enemy.z;
+    a.seenTick = now;
+    a.preAimUntil = 0;
+    return;
+  }
+  if (now >= a.preAimUntil) {
+    a.preAim = predictAim(a, now);
+    a.preAimUntil = now + 16;
+  }
+  let wantYaw = a.yaw,
+    wantPitch = a.pitch;
+  const point = a.preAim;
+  if (point) {
+    // 上級のボットほど頭の高さに置く
+    const height = floorAt(point.x, point.z) + (botDifficulty >= 4 ? 1.52 : 1.3);
+    wantYaw = Math.atan2(point.x - a.x, -(point.z - a.z));
+    wantPitch = Math.atan2(height - a.y - a.eye,
+      Math.max(0.5, Math.hypot(point.x - a.x, point.z - a.z)));
+  }
+  const rate = botProfile().aimRate * dt;
+  a.yaw = a.aimYaw = approachAngle(yaw, wantYaw, rate);
+  a.pitch = a.aimPitch = pitch + clamp(wantPitch - pitch, -rate, rate);
 }
 export function updateBot(a: Actor) {
+  const yaw = a.yaw,
+    pitch = a.pitch;
+  a.aimYaw = yaw;
+  a.aimPitch = pitch;
+  a.keepAim = false;
+  thinkBot(a);
+  if (!a.keepAim) steerAim(a, yaw, pitch);
+  // 1tickに複数の処理が照準を動かしても、合計が旋回速度を超えないようにする
+  const rate = botProfile().aimRate * dt;
+  a.yaw = a.aimYaw = approachAngle(yaw, a.yaw, rate);
+  a.pitch = a.aimPitch = pitch + clamp(a.pitch - pitch, -rate, rate);
+}
+function thinkBot(a: Actor) {
   const profile = botProfile(),
     now = s.tick;
   let crouching = now < a.crouchUntil;
@@ -2267,14 +2369,9 @@ export function updateBot(a: Actor) {
         const target = actors[enemy],
           x = target.x - a.x,
           z = target.z - a.z;
-        a.aimYaw = Math.atan2(x, -z) +
-          (Math.random() * 2 - 1) * profile.initialError;
-        const aimAtHead = a.aimHead,
-          targetHeight = target.y + target.eye - (aimAtHead ? 0.08 : 0.32);
-        a.aimPitch = Math.atan2(
-          targetHeight - a.y - a.eye,
-          Math.hypot(x, z),
-        ) + (Math.random() * 2 - 1) * profile.initialError * 0.42;
+        // 照準は飛ばさず、旋回して合わせる。最初は少しだけ狙いがずれる
+        a.errorYaw = (Math.random() * 2 - 1) * profile.initialError;
+        a.errorPitch = (Math.random() * 2 - 1) * profile.initialError * 0.42;
       }
     }
   }
@@ -2412,11 +2509,12 @@ export function updateBot(a: Actor) {
       crouchError = personallyVisible && b && b.eye < 1.3
         ? (1 - profile.awareness) * 0.075
         : 0,
-      desiredYaw = Math.atan2(aimDx, -aimDz),
+      trueYaw = Math.atan2(aimDx, -aimDz),
+      desiredYaw = trueYaw + a.errorYaw,
       desiredPitch = Math.atan2(
         targetHeight - a.y - a.eye,
         Math.hypot(aimDx, aimDz),
-      ) + movingError * (Math.random() * 2 - 1) + crouchError;
+      ) + movingError * (Math.random() * 2 - 1) + crouchError + a.errorPitch;
     a.aimYaw = approachAngle(
       a.aimYaw,
       desiredYaw,
@@ -2430,8 +2528,8 @@ export function updateBot(a: Actor) {
     a.yaw = a.aimYaw;
     a.pitch = a.aimPitch;
     if (a.reaction > 0) a.reaction--;
-    const yawError = Math.abs(angleDelta(a.yaw, desiredYaw)),
-      pitchError = Math.abs(a.pitch - desiredPitch),
+    const yawError = Math.abs(angleDelta(a.yaw, trueYaw)),
+      pitchError = Math.abs(a.pitch - (desiredPitch - a.errorPitch)),
       aimReady = yawError <= profile.aimTolerance + movingError &&
         pitchError <= profile.aimTolerance + crouchError,
       sniperStable = a.gun !== 1 || (
