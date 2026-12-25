@@ -624,6 +624,7 @@ export function equip(slot: number) {
   if (changedGun) {
     cancelReload(p);
     p.bloom = p.burst = 0;
+    sound(p, 9, true);
   }
   if (changedGun || wasKnife) {
     p.gun = g;
@@ -1039,7 +1040,7 @@ function spawn(a: Actor) {
     clear();
   }
 }
-const roundsPerSide = 10;
+const roundsPerSide = 12;
 function swapSides() {
   [s.t, s.ct] = [s.ct, s.t];
   for (let i = 0; i < s.count; i++) {
@@ -1105,14 +1106,18 @@ export function start(bomb: boolean, team: number) {
   }
   round();
 }
+// 基礎ブレ（AK, AWP, Pistol, Deagle, BirdStone）
+const baseSpread = [0.001, 0.0, 0.01, 0.0035, 0.013];
+
 export function spread(a: Actor) {
   const v = Math.sqrt(a.vx * a.vx + a.vz * a.vz);
+  if(a.knifeEquipped) return 0;
   return (
-    0.001 +
+    (baseSpread[a.gun] ?? 0.001) +
     (a.gun === 1 && (a !== p || !s.zoom) ? 0.14 : 0) +
-    v * (a.gun === 2 ? 0.002 : a.gun === 0 ? 0.009 : 0.006) +
+    v * (a.gun === 2 ? 0.035 : a.gun === 0 ? 0.032 : 0.039) +
     a.bloom +
-    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.09 : 0)
+    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.055 : 0)
   );
 }
 function playerSpeed() {

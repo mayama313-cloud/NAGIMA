@@ -43,7 +43,9 @@ import {
   cancelCapture,
   applyFullscreen,
   spreadCircle,
+  toxicEnabled,
 } from "./settings.ts";
+import { initChat } from "./chatui.ts";
 import { walls, area, trace, floorAt, mapInfo } from "./world.ts";
 import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
@@ -580,6 +582,28 @@ function drawStatsOverlay() {
   c.restore();
 }
 const shopOpen = () => !running && !shopPanel.hidden;
+const chat = initChat({
+  toxic: toxicEnabled,
+  canOpen: () => started && (running || shopOpen()),
+  // 入力を始めたら、押しっぱなしの操作を止める
+  onOpen: () => {
+    input.keys.clear();
+    input.taps.clear();
+    input.held = input.shot = false;
+  },
+});
+function updateChat() {
+  chat.update({
+    bomb: s.bomb,
+    round: s.round,
+    winner: s.winner,
+    matchWinner: s.matchWinner,
+    players: actors.slice(0, s.count).map((a, id) => ({
+      id, name: names[id], team: a.team, hp: a.hp,
+    })),
+    awp: p.gun === 1 && !p.knifeEquipped,
+  });
+}
 function pause(buy: boolean) {
   shop = buy && s.bomb && s.buyTicks > 0 && !s.matchWinner;
   backgroundSimulation = shop;
@@ -603,6 +627,7 @@ document.addEventListener("pointerlockchange", () => {
       s.primary = first;
       s.side = second;
       start(bomb, team);
+      chat.reset();
       started = true;
       changed = false;
     } else if (!s.bomb && replace) {
@@ -1200,6 +1225,7 @@ function frame(now: number) {
   if (live) {
     simulate();
     listen();
+    updateChat();
   }
   if (running) {
     overlay();

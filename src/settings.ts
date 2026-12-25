@@ -19,6 +19,7 @@ const labels: Record<string, string> = {
   Digit1: "メイン武器",
   Digit2: "サブ武器",
   Digit3: "ナイフ",
+  Digit5: "スコアボード",
   KeyE: "設置 / 解除",
   KeyM: "全体マップ",
   KeyB: "装備",
@@ -49,6 +50,7 @@ const defaults = {
   track: 0,
   fullscreen: false,
   sgcircle: false,
+  toxic: false,
 };
 const cfg = { ...defaults };
 const groups = [labels, dead];
@@ -148,6 +150,11 @@ el("reticle").insertAdjacentHTML(
   "beforebegin",
   '<label>SG所持中は拡散範囲の円にする<input id="sgcircle" type="checkbox"></label>',
 );
+el("reticle").insertAdjacentHTML(
+  "beforebegin",
+  '<label>トキシックコメント（チャットの煽り）<input id="toxic" type="checkbox"></label>',
+);
+export const toxicEnabled = () => cfg.toxic;
 // 設定がONならBirdStoneの散弾が収まる円を描いて true を返す
 export function spreadCircle(
   c: CanvasRenderingContext2D, x: number, y: number, radius: number,
