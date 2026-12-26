@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "online:build": "node server/build.mjs",
+    "online:dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "test:worker": "node tests/online-client.mjs && node tests/worker.mjs",
+    "test:online": "node server/build.mjs && node tests/room.mjs && node tests/online.mjs",
     "audio": "node --env-file-if-exists=.env generate.mjs",
     "dev": "vite --configLoader native",
     "build": "node node_modules/typescript/bin/tsc --noEmit && vite build --configLoader native",
@@ -15,6 +20,9 @@
     "fflate": "0.8.4"
   },
   "devDependencies": {
+    "rollup": "^4.0.0",
+    "wrangler": "4.176.2",
+    "ws": "^8.18.3",
     "@types/three": "0.180.0",
     "typescript": "5.9.3"
   }

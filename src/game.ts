@@ -381,8 +381,14 @@ class Actor {
     this.id = i;
   }
 }
-export const actors = Array.from({ length: 10 }, (_, i) => new Actor(i)),
-  p = actors[0];
+export const actors = Array.from({ length: 10 }, (_, i) => new Actor(i));
+export let p = actors[0];
+export const network = {
+  active: false,
+  pose: (shooter: Actor, target: Actor) => target,
+  launch: (_a: Actor, _n: Nade) => false,
+};
+const human = (a: Actor) => a === p || (network.active && (a.id === 0 || a.id === 5));
 export function adr(a: Actor) {
   if (!s.bomb) {
     const minutes = Math.max(1, (s.tick * dt) / 60);
@@ -406,7 +412,7 @@ function recordDamage(attacker: Actor, victim: Actor, amount: number) {
 type NoiseEvent = { serial: number; actor: number; team: number; id: number; x: number; z: number; tick: number };
 export const botNoiseEvents: NoiseEvent[] = [];
 let noiseSerial = 0;
-export const input = {
+export let input = {
   keys: new Set<string>(),
   taps: new Set<string>(),
   mx: 0,
@@ -426,6 +432,24 @@ export const jumpBufferTicks = 12;
 const jumpSpeed = 6.2,
   apexCrouchImpulse = 1.05;
 let jumpUntil = -1, jumpDeadline = Infinity;
+// Seat state is switched synchronously inside the room's simulation.
+const controls = [input, { ...input, keys: new Set<string>(), taps: new Set<string>() }];
+const hud = () => ({zoom:0, spectate:-1, hit:0, hurt:0, head:false, kills:0, killFx:0, ace:false, jumpUntil:-1, jumpDeadline:Infinity});
+export const screens = [hud(), hud()];
+export function selectSeat(id: number) {
+  const prev = screens[p.id / 5];
+  for (const k of ['zoom','spectate','hit','hurt','kills','killFx'] as const) prev[k] = state[k];
+  Object.assign(prev, {head:state.head, ace:state.ace, jumpUntil, jumpDeadline});
+  p = actors[id];
+  input = controls[id / 5];
+  const {jumpUntil:u, jumpDeadline:d, ...ui} = screens[id / 5];
+  jumpUntil = u;
+  jumpDeadline = d;
+  Object.assign(state, ui);
+}
+function usingBomb(a: Actor) {
+  return !human(a) || controls[a.id / 5].keys.has("KeyE");
+}
 export function requestJump(now: number) {
   input.jump = true;
   jumpDeadline = now + jumpBufferTicks * dt * 1000;
@@ -561,9 +585,10 @@ function canSee(observer: Actor, target: Actor) {
     distance = Math.hypot(dx, dy, dz);
   if (distance < 1e-8) return true;
   if (observer.blind > 0) return false;
-  if (observer === p) {
+  if (human(observer)) {
     if (distance > visionTuning.playerRange) return false;
-    const fov = s.zoom === 3 ? 34 : s.zoom === 1 ? 32 : s.zoom ? 14 : visionTuning.playerFov,
+    const zoom = observer === p ? s.zoom : screens[observer.id / 5].zoom;
+    const fov = zoom === 3 ? 34 : zoom === 1 ? 32 : zoom ? 14 : visionTuning.playerFov,
       yaw = observer.yaw,
       pitch = observer.pitch,
       dot = (dx * Math.sin(yaw) * Math.cos(pitch) +
@@ -637,6 +662,7 @@ const m4Sound = 22,
   m4HearingRange = 18;
 const isGunshot = (id: number) => id < 4 || id === m4Sound;
 function sound(a: Actor, id: number, quiet = false) {
+  if (predicting) return;
   if (!quiet) botNoiseEvents.push({
     serial: ++noiseSerial,
     actor: a.id,
@@ -1073,7 +1099,7 @@ function spawn(a: Actor) {
     }
   }
   a.tag = 0;
-  a.approach = s.bomb && a.team === 1 && a !== p;
+  a.approach = s.bomb && a.team === 1 && !human(a);
   a.hp = 100;
   if (!s.bomb) {
     a.armor = 50;
@@ -1169,6 +1195,12 @@ function round() {
   clearEnemySightings();
   botNoiseEvents.length = 0;
   noiseSerial = 0;
+  if (network.active) {
+    selectSeat(5);
+    clear();
+    Object.assign(s, {zoom:0,hit:0,hurt:0,kills:0,killFx:0,ace:false,spectate:-1});
+    selectSeat(0);
+  }
   s.end = s.winner = s.kills = s.killFx = 0;
   s.ace = false;
   droppedWeapons.length = 0;
@@ -1196,7 +1228,7 @@ function round() {
     : -1;
   for (let i = 0; i < s.count; i++) spawn(actors[i]);
   if (s.bomb)
-    for (let i = 1; i < s.count; i++) botBuy(actors[i]);
+    for (let i = 1; i < s.count; i++) if (!human(actors[i])) botBuy(actors[i]);
 }
 export function start(bomb: boolean, team: number) {
   s.bomb = bomb;
@@ -1301,6 +1333,22 @@ function damageTarget(
   b.hp = Math.max(0, b.hp - (raw - absorb));
   b.tag = 48;
   a.stanceUntil = b.stanceUntil = 0;
+  if (network.active && human(b) && b !== p) {
+    const ui = screens[b.id / 5];
+    ui.hurt = 32;
+    if (!b.hp) ui.zoom = 0;
+    sound(b, 12, true);
+  }
+  if (network.active && human(a) && a !== p && b !== a) {
+    const ui = screens[a.id / 5];
+    ui.hit = 22;
+    ui.head = head;
+    if (!b.hp) {
+      ui.ace = ++ui.kills === 5;
+      ui.killFx = ui.ace ? 300 : 130;
+      sound(a, ui.ace ? 14 : 13, true);
+    }
+  }
   if (b === p) {
     s.hurt = 32;
     sound(p, 12, true);
@@ -1394,7 +1442,7 @@ function castShot(a: Actor, dx: number, dy: number, dz: number) {
   for (let i = 0; i < s.count; i++) {
     const b = actors[i];
     if (a === b || b.hp <= 0) continue;
-    const hit = hitActor(a.x, y, a.z, dx, dy, dz, b);
+    const hit = hitActor(a.x, y, a.z, dx, dy, dz, network.active && human(a) ? network.pose(a, b) : b);
     if (hit.dist < dist) {
       target = i;
       dist = hit.dist;
@@ -1537,6 +1585,10 @@ function shoot(a: Actor) {
 function throwNade(a: Actor, lob: boolean, yaw = a.yaw, pitch = a.pitch) {
   nades.push(makeNade(a.nade, a.id, a.team, a.x, a.y + a.eye - 0.1, a.z, yaw, pitch + 0.12,
     lob ? nadeTuning.lobSpeed : nadeTuning.throwSpeed, a.vx * 0.6, a.vz * 0.6));
+  if (network.active && human(a)) {
+    const thrown = nades[nades.length - 1];
+    if (network.launch(a, thrown)) detonate(thrown);
+  }
   a.nade = -1;
   a.nadeEquipped = false;
   a.switchTicks = equipTicks[a.gun];
@@ -2233,7 +2285,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
 function planting(a: Actor) {
   return (
     s.bomb && !s.planted && s.carrier === a.id &&
-    (a !== p || input.keys.has("KeyE")) &&
+    usingBomb(a) &&
     mapInfo.sites.some(
       (p) => Math.abs(a.x - p.x) < p.half && Math.abs(a.z - p.z) < p.half,
     ) &&
@@ -2254,9 +2306,18 @@ function startReload(a: Actor) {
   sound(a, 6);
 }
 const canShootNow = (a: Actor) => !a.reload || a.gun === 4;
-function player(locked: boolean, now?: number) {
-  const k = input.keys,
-    speed = input.sens * 0.002 * (s.zoom === 3 ? input.mult * 0.55 : s.zoom ? input.mult / (s.zoom * 2) : 1);
+let predicting = false;
+export function predictMovement() {
+  if (!p.hp || s.end || s.matchWinner || p.finisher || p.heldBy >= 0 || planting(p) || defusing(p)) return;
+  predicting = true;
+  try {
+    updateEye(p, input.keys.has("ControlLeft") || input.keys.has("ControlRight"), 0.24);
+    if (input.jump) { jumpUntil = s.tick; takeOff(); }
+    move(p);
+  } finally { predicting = false; }
+}
+export function look() {
+  const speed = input.sens * 0.002 * (s.zoom === 3 ? input.mult * 0.55 : s.zoom ? input.mult / (s.zoom * 2) : 1);
   if (input.my > 0)
     p.recoilPitch = Math.max(0, p.recoilPitch - input.my * speed);
   if (input.mx * p.recoilYaw < 0)
@@ -2265,6 +2326,10 @@ function player(locked: boolean, now?: number) {
   p.yaw += input.mx * speed;
   p.pitch = Math.max(-1.53, Math.min(1.53, p.pitch - input.my * speed));
   input.mx = input.my = 0;
+}
+function player(locked: boolean, now?: number) {
+  const k = input.keys;
+  look();
   if (locked) {
     discardJump();
     latency?.cancel();
@@ -2425,7 +2490,7 @@ function updateStance(a: Actor, known: Known, now: number) {
 }
 function startDuo(a: Actor, target: Pt, now: number) {
   a.duoCooldown = now + 384;
-  const mate = actors.find((b) => b !== a && b !== p && b.id < s.count && b.team === a.team &&
+  const mate = actors.find((b) => b !== a && !human(b) && b.id < s.count && b.team === a.team &&
     b.hp > 0 && !b.duo && b.stance >= 0 && now >= b.duoCooldown && s.carrier !== b.id &&
     Math.hypot(a.x - b.x, a.z - b.z) < 9);
   if (!mate) return false;
@@ -3094,7 +3159,7 @@ function updateChallenge(a: Actor) {
 function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   if (!s.bomb || a.team !== 1 || (!s.planted && s.carrier < 0)) return false;
   const squad = actors.filter(
-    (b, i) => i > 0 && i < s.count && b.team === 1 && b.hp > 0,
+    (b, i) => !human(b) && i < s.count && b.team === 1 && b.hp > 0,
   );
   const plan = attackPlan(s.site),
     mates = squad.filter((b) => b.id !== s.carrier),
@@ -3320,7 +3385,7 @@ export function defusing(a: Actor) {
     a.vy !== 0 ||
     trace(a.x, a.y + 0.7, a.z, s.bx - a.x, floor - a.y - 0.5, s.bz - a.z) < 1
   ) return false;
-  if (a === p) return input.keys.has("KeyE");
+  if (human(a)) return usingBomb(a);
   return !actors.some(
     (b) => b.id < s.count && b.team !== a.team && b.hp > 0 && canSee(a, b),
   );
@@ -3340,7 +3405,7 @@ function objective(planter: number) {
       can &&
       !a.finisher && a.heldBy < 0 &&
       a.y === floorAt(a.x, a.z, a.y) &&
-      (s.planted || i !== 0 || input.keys.has("KeyE"))
+      (s.planted || usingBomb(a))
     ) {
       if (a.use === 0) sound(a, s.planted ? 16 : 17);
       if (++a.use >= (s.planted ? 640 : 384)) {
@@ -3388,6 +3453,12 @@ function spectateInput() {
   input.shot = false;
 }
 export function tick(now?: number) {
+  if (network.active) {
+    const other = screens[1];
+    if (other.hit) other.hit--;
+    if (other.hurt) other.hurt--;
+    if (other.killFx) other.killFx--;
+  }
   s.tick++;
   updateDroppedWeapons();
   while (s.log.length && s.log[0].expiry <= s.tick) s.log.shift();
@@ -3413,9 +3484,14 @@ export function tick(now?: number) {
   let planter = -1;
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
+    if (network.active && i === 5) selectSeat(5);
+    if (network.active && i === 6) {
+      if (viewActor() !== p) s.zoom = viewZoom(s.tick);
+      selectSeat(0);
+    }
     if (!a.hp) {
       if (!s.bomb && --a.dead === 0) spawn(a);
-      else if (s.bomb && i === 0) spectateInput();
+      else if (s.bomb && human(a)) spectateInput();
       continue;
     }
     if (a.tag) a.tag--;
@@ -3445,7 +3521,7 @@ export function tick(now?: number) {
     if (a.finisher || a.heldBy >= 0) {
       cancelReload(a);
       a.vx = a.vz = a.use = 0;
-      if (i === 0) {
+      if (human(a)) {
         discardJump();
         input.taps.clear();
         input.mx = input.my = input.slot = 0;
@@ -3460,7 +3536,7 @@ export function tick(now?: number) {
       cancelReload(a);
       a.vx = a.vz = 0;
     }
-    if (i === 0) {
+    if (human(a)) {
       player(locked, now);
       input.slot = 0;
       input.shot = input.jump = input.zoom = input.reload = input.pickup = input.drop = false;

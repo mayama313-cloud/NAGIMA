@@ -120,6 +120,35 @@ select:hover {
 header button {
   padding: 8px 16px;
 }
+#lobby {
+  width: min(430px, 85vw);
+  line-height: 1.7;
+}
+#roomCode {
+  background: #0b212b;
+  color: white;
+  border: 1px solid #ffffff42;
+  padding: 12px;
+  text-transform: uppercase;
+  min-width: 0;
+}
+#copyRoom {
+  font: bold 24px monospace;
+  letter-spacing: 3px;
+  color: #ffbe41;
+}
+#leaveRoom { margin-top: 22px; }
+#netStatus {
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  z-index: 5;
+  background: #061820df;
+  color: #83ffcc;
+  padding: 6px 10px;
+  font: bold 13px monospace;
+  pointer-events: none;
+}
 #home {
   width: min(420px, 80vw);
   margin-top: 2vh;

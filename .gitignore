@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.wrangler/
+server/engine.mjs
 .env
 .env.*
 public/audio/**/*.tmp

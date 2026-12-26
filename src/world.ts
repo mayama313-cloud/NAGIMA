@@ -5,6 +5,8 @@ export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガ�
 export const mapStorageKey = "nagima.map";
 function storedMap(): keyof typeof mapNames {
   try {
+    const online = typeof location !== "undefined" && new URLSearchParams(location.search).get("arena");
+    if (online === "sapporo" || online === "ascent") return online;
     return localStorage.getItem(mapStorageKey) === "sapporo" ? "sapporo" : "ascent";
   } catch {
     return "ascent";

@@ -1,3 +1,5 @@
+import { Online } from "./online.ts";
+let online: Online | undefined;
 import { latency } from "./latency.ts";
 import {
   dt,
@@ -115,6 +117,12 @@ function size() {
 size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
+  if (online && !show) {
+    home.hidden = settings.hidden = shopPanel.hidden = true;
+    el("lobby").hidden = false;
+    return;
+  }
+  el("lobby").hidden = true;
   cancelCapture();
   input.keys.clear();
   input.taps.clear();
@@ -180,13 +188,45 @@ async function lockGame() {
       await document.body.requestPointerLock();
     }
   } catch {
-    el("hint").textContent =
+    el(online ? "roomMessage" : "hint").textContent =
       "マウスのロックが拒否されました。少し待って再度クリックしてください。";
   } finally {
     locking = false;
   }
 }
 el("play").onclick = lockGame;
+function lobby() {
+  home.hidden = settings.hidden = true;
+  el("lobby").hidden = false;
+  el("online").hidden = el("preferences").hidden = true;
+  document.querySelector(".tech")!.textContent = "ONLINE　 /　60 HZ";
+}
+function enter(code: string, create = false) {
+  if (!/^[0-9A-F]{12}$/.test(code)) {
+    const field = el("roomCode") as HTMLInputElement;
+    field.setCustomValidity("12桁の部屋コードを入力してください");
+    field.reportValidity();
+    field.oninput = () => field.setCustomValidity("");
+    field.focus();
+    return;
+  }
+  lobby();
+  const key = "nagima.room." + code;
+  const token = sessionStorage.getItem(key) ?? crypto.randomUUID();
+  sessionStorage.setItem(key, token);
+  const page = new URL(location.href);
+  page.searchParams.set("room", code);
+  history.replaceState(null, "", page);
+  online = new Online(code, token, create);
+  online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
+  el("ready").onclick = lockGame;
+}
+el("online").onclick = lobby;
+el("createRoom").onclick = () => enter(crypto.randomUUID().slice(0,13).replace("-", "").toUpperCase(), true);
+el("joinRoom").onclick = () => enter((el("roomCode") as HTMLInputElement).value.trim().toUpperCase());
+el("leaveRoom").onclick = () => location.replace(location.pathname);
+const room = new URLSearchParams(location.search).get("room");
+if (room) enter(room);
 el("shopResume").onclick = lockGame;
 let last = 0,
   acc = 0,
@@ -294,17 +334,17 @@ function refreshShop(message = "") {
 }
 nadeNames.forEach((name, type) => {
   el("buy-nade" + type).onclick = () =>
-    refreshShop(buyNade(type) ? name + " を購入しました" : "購入できません");
+    online ? online.queue(30 + type) : refreshShop(buyNade(type) ? name + " を購入しました" : "購入できません");
 });
 for (const item of shopWeapons)
   el(item.id).onclick = () =>
-    refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
+    online ? online.queue(20 + item.gun) : refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
 el("buy-crack").onclick = () =>
-  refreshShop(buyCrackArmor() ? "クラックアーマーを購入しました" : "購入できません");
+  online ? online.queue(42) : refreshShop(buyCrackArmor() ? "クラックアーマーを購入しました" : "購入できません");
 el("buy-brute").onclick = () =>
-  refreshShop(buyBruteArmor() ? "ブルートアーマーを購入しました" : "購入できません");
+  online ? online.queue(41) : refreshShop(buyBruteArmor() ? "ブルートアーマーを購入しました" : "購入できません");
 el("buy-armor").onclick = () =>
-  refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
+  online ? online.queue(40) : refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
 const moveKeys = [
   "KeyW", "KeyA", "KeyS", "KeyD",
   "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
@@ -315,6 +355,7 @@ function resetInput() {
   statsOpen = false;
   pinDrag = null;
   aimPin = null;
+  if (online) online.mask = 0;
   const held = shop ? [...input.keys].filter((k) => moveKeys.includes(k)) : [];
   clear();
   for (const k of held) input.keys.add(k);
@@ -676,7 +717,7 @@ const chat = initChat({
       : mapInfo.sites[place === "A" ? 0 : 1];
     s.challenge = { id, x: point.x, z: point.z, round: s.round + 1, until: 0 };
   },
-  canOpen: () => started && (running || shopOpen()),
+  canOpen: () => !online && started && (running || shopOpen()),
   // 入力を始めたら、押しっぱなしの操作を止める
   onOpen: () => {
     input.keys.clear();
@@ -717,7 +758,11 @@ document.addEventListener("pointerlockchange", () => {
     const first = primaryGuns[primary.selectedIndex],
       second = side.selectedIndex + 2;
     const replace = first !== s.primary || second !== s.side;
-    if (!started || changed) {
+    if (online) {
+      online.ready = true;
+      el("ready").textContent = "戦闘に戻る";
+      started = true;
+    } else if (!started || changed) {
       s.primary = first;
       s.side = second;
       start(bomb, team);
@@ -747,7 +792,7 @@ document.addEventListener("pointerlockchange", () => {
     } else {
       shopPanel.hidden = true;
       choose(s.bomb, p.team);
-      options(true);
+      options(!online);
       shop = false;
     }
   }
@@ -836,6 +881,7 @@ function press(code: string, event: Event) {
       pause(false);
       break;
   }
+  online?.sample(event.timeStamp);
 }
 function release(code: string) {
   if (code === "Mouse1") {
@@ -870,7 +916,7 @@ document.addEventListener("keydown", (e) => {
     }
   }
   if (!running) {
-    if (e.code === "Escape") options(false);
+    if (e.code === "Escape" && el("lobby").hidden) options(false);
     return;
   }
   if (!active(e)) return;
@@ -1073,7 +1119,7 @@ function teamStatus(center: number) {
       n++;
       c.fillStyle = a.hp ? teamColor(a.team) : "#06121bb0";
       c.fillRect(left, 14, size, size);
-      if (i === 0) {
+      if (i === p.id) {
         c.strokeStyle = white;
         c.lineWidth = 2;
         c.strokeRect(left, 14, size, size);
@@ -1090,7 +1136,7 @@ function teamStatus(center: number) {
         continue;
       }
       // 名前の最初の5文字。味方だけ、HP・武器・C4も表示する
-      text(i === 0 ? "YOU" : names[i].slice(0, 5), mid, 14 + size / 2 + 4, white, small, "center");
+      text(i === p.id ? "YOU" : names[i].slice(0, 5), mid, 14 + size / 2 + 4, white, small, "center");
       if (!ally) continue;
       c.fillStyle = "#06121bd9";
       c.fillRect(left, 16 + size, size, 5);
@@ -1221,7 +1267,7 @@ function overlay() {
       small,
       "center",
     );
-    if (s.carrier === 0)
+    if (s.carrier === p.id)
       text(
         "A / B 内で " + keyName("KeyE") + " 長押し",
         x,
@@ -1356,7 +1402,8 @@ function simulate() {
   acc += Math.min(125, now - last);
   last = now;
   while (acc >= dt * 1000) {
-    tick(now);
+    if (online) online.predict();
+    else tick(now);
     // スポーンから離れたら、購入画面を閉じてゲームに戻る
     if (shop && !shopPanel.hidden && s.buyTicks > 0 && !inBuyZone(p)) {
       shopPanel.hidden = true;
@@ -1415,9 +1462,11 @@ function dmrScope() {
 function frame(now: number) {
   const live = running || shopOpen();
   if (live) {
+    online?.sample();
     simulate();
+    online?.display();
     listen();
-    updateChat();
+    if (!online) updateChat();
   }
   if (running) {
     overlay();

@@ -9,6 +9,7 @@
   <body>
     <canvas id="hud"></canvas>
     <div id="scope"></div>
+    <output id="netStatus" hidden></output>
     <main>
       <header>
         <span class="brand"
@@ -19,8 +20,29 @@
             /></svg
           >凪 間</span
         ><span class="tech">LOCAL　 /　128 TICK　 <i></i></span
-        ><button id="preferences">⚙　設定</button>
+        ><button id="online">オンライン対戦</button>
+        <button id="preferences">⚙　設定</button>
       </header>
+      <section id="lobby" hidden>
+        <div class="over">ONLINE　 /　 5 VS 5　 ·　 60 HZ</div>
+        <h2>オンライン爆破モード</h2>
+        <div id="roomForm">
+          <p>各チームにプレイヤー1人とボット4人。タイトルで選んだマップに部屋を作ります。</p>
+          <button id="createRoom" class="yellow">部屋を作る</button>
+          <div class="line">コードで参加</div>
+          <div class="row">
+            <input id="roomCode" aria-label="部屋コード" placeholder="12桁の部屋コード" maxlength="12" autocomplete="off" />
+            <button id="joinRoom">入室する</button>
+          </div>
+        </div>
+        <div id="roomInfo" hidden>
+          <p id="seat"></p>
+          <button id="copyRoom" title="コードをコピー"></button>
+          <p id="roomMessage"></p>
+          <button id="ready" class="yellow" disabled>出撃準備完了</button>
+        </div>
+        <button id="leaveRoom">タイトルに戻る</button>
+      </section>
       <section id="home">
         <div class="over">TACTICAL FPS　 /　 SINGLE PLAYER</div>
         <h1>NAGIMA</h1>
