@@ -1296,6 +1296,34 @@ test("live characters block player movement without overlap", () => {
     input.keys.clear();
   }
 });
+test("unused grenades drop on death and can be picked up with an empty slot", () => {
+  for (const bomb of [true, false]) {
+    start(bomb, 1);
+    s.buyTicks = 0;
+    s.count = 2;
+    Object.assign(p, { x: 0, y: 0, z: 19, yaw: 0, pitch: 0, team: 1, gun: 0, primaryGun: 0, nade: 1 });
+    const victim = actors[1];
+    Object.assign(victim, {
+      x: 0, y: 0, z: 16, team: 2, hp: 1, armor: 0, safe: 0,
+      primaryGun: 0, sideGun: 2, gun: 0, nade: 0, nadeEquipped: bomb,
+    });
+    input.shot = true;
+    tick();
+    input.shot = false;
+    assert.equal(victim.hp, 0);
+    assert.equal(victim.nade, -1);
+    const drop = droppedWeapons.find(d => d.nade === 0);
+    assert.ok(drop && Math.hypot(drop.x - victim.x, drop.z - victim.z) < 1);
+    Object.assign(p, { x: drop.x, z: drop.z + 1, pitch: Math.atan2(-1.38, 1) });
+    assert.equal(tryPickup(p, drop.id), false);
+    assert.equal(p.nade, 1);
+    p.nade = -1;
+    assert.equal(tryPickup(p, drop.id), true);
+    assert.equal(p.nade, 0);
+    assert.equal(p.gun, 0);
+    assert.equal(droppedWeapons.some(d => d.nade === 0), false);
+  }
+});
 test("bomb-round deaths drop weapons and respawn with only the free pistol", () => {
   start(true, 1);
   s.buyTicks = 0;

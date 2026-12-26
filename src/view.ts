@@ -598,7 +598,11 @@ function syncDroppedWeapons(title: boolean) {
     for (const drop of droppedWeapons) {
       let root = droppedModels.get(drop.id);
       if (!root) {
-        root = droppedModel(drop.gun);
+        if (drop.gun === -1) {
+          root = nadePool[drop.nade][0].clone();
+          root.visible = true;
+          root.rotation.set(0, 0, Math.PI / 2);
+        } else root = droppedModel(drop.gun);
         droppedModels.set(drop.id, root);
         world.add(root);
       }

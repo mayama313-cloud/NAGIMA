@@ -1289,12 +1289,15 @@ function overlay() {
       c.fillStyle = gold;
       c.fillRect(x - 80, y + 56, (160 * p.use) / (s.planted ? 640 : 384), 5);
     }
-    const pickup = p.hp && aimedDroppedWeapon(p);
-    if (!s.winner && s.buyTicks <= 0 && pickup)
-      text(keyName("KeyF") + " 拾得 " + guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "・予備" + pickup.reserve + (pickup.gun === 4 ? "発" : "本") + "）", x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
+  }
+  const pickup = p.hp && !s.winner && s.buyTicks <= 0 && aimedDroppedWeapon(p);
+  if (pickup) {
+    const label = pickup.gun === -1 ? nadeNames[pickup.nade]
+      : guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "・予備" + pickup.reserve + (pickup.gun === 4 ? "発" : "本") + "）";
+    text(keyName("KeyF") + " 拾得 " + label, x, y + 92, gold, small, "center");
   }
   const feedTop = s.log.length && !netStatus.hidden
     ? Math.ceil(netStatus.getBoundingClientRect().bottom) + 10

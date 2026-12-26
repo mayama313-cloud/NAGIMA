@@ -97,7 +97,8 @@ export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4 ||
 export const shotgunCone = (a: Actor) => 0.055 + (spread(a) - 0.001) * 0.5;
 export type DroppedWeapon = {
   id: number;
-  gun: number;
+  gun: number; // 投げものの場合は -1
+  nade: number;
   x: number;
   y: number;
   z: number;
@@ -758,7 +759,20 @@ function dropWeapon(
   vy = 0,
   vz = 0,
 ) {
-  droppedWeapons.push({ id: nextDropId++, gun, ammo, reserve, x, y, z, vx, vy, vz });
+  droppedWeapons.push({ id: nextDropId++, gun, nade: -1, ammo, reserve, x, y, z, vx, vy, vz });
+}
+function dropNade(a: Actor) {
+  let { x, y, z } = a;
+  // 銃と照準判定が重ならないよう、足元の空いている場所を探す。
+  if (s.bomb && (a.primaryGun >= 0 || a.sideGun === 3)) {
+    for (const [dx, dz] of [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]]) {
+      if (!canMoveTo(x + dx, z + dz, y) || floorAt(x + dx, z + dz, y) < y - 0.5) continue;
+      x += dx;
+      z += dz;
+      break;
+    }
+  }
+  droppedWeapons.push({ id: nextDropId++, gun: -1, nade: a.nade, ammo: 0, reserve: 0, x, y, z });
 }
 function dropHeldWeapon(a: Actor, gun: number) {
   const dx = Math.sin(a.yaw) * Math.cos(a.pitch),
@@ -837,7 +851,8 @@ function updateDroppedWeapons() {
     drop.vz = vz;
   }
 }
-export function canPickUpDroppedWeapon(_a: Actor, drop: DroppedWeapon) {
+export function canPickUpDroppedWeapon(a: Actor, drop: DroppedWeapon) {
+  if (drop.gun === -1) return a.nade < 0 && drop.nade >= 0 && drop.nade < nadeNames.length;
   return drop.gun >= 0 && drop.gun < guns.length;
 }
 const pickupRange = 2.5;
@@ -893,8 +908,12 @@ function botTake(a: Actor, drop: DroppedWeapon) {
 }
 function takeDrop(a: Actor, drop: DroppedWeapon) {
   const index = droppedWeapons.findIndex((candidate) => candidate.id === drop.id);
-  if (index < 0) return false;
+  if (index < 0 || !canPickUpDroppedWeapon(a, drop)) return false;
   droppedWeapons.splice(index, 1);
+  if (drop.gun === -1) {
+    a.nade = drop.nade;
+    return true;
+  }
   const current = isPrimary(drop.gun) ? a.primaryGun : a.sideGun;
   if (current >= 0) dropHeldWeapon(a, current);
   if (isPrimary(drop.gun)) a.primaryGun = drop.gun;
@@ -1394,6 +1413,7 @@ function damageTarget(
   b.dead = 320;
   b.deaths++;
   if (a !== b) a.kills++;
+  if (b.nade >= 0) dropNade(b);
   b.nade = -1;
   b.nadeEquipped = false;
   if (s.bomb) {
