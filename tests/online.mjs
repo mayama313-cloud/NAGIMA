@@ -1,11 +1,35 @@
+import { createRoomChat } from "../server/chat.mjs";
 import { Delta } from "../src/wire.ts";
 import { connect } from "./room.mjs";
+import { engineFor } from "../server/engine.mjs";
 import { createMatch } from "../server/match.mjs";
 import { snapshot, g } from "../src/snapshot.ts";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 const other = createMatch("sapporo");
 assert.equal(other.world.mapId, "sapporo");
+// Force bot reactions for both teams without depending on random rolls.
+{
+  const seats = [0, 5].map((id) => {
+    const log = [];
+    return { id, log, ws: { readyState: 1, send: (data) => log.push(JSON.parse(data).chat) } };
+  });
+  const chat = createRoomChat(other, seats, () => 0);
+  const [a, b] = seats;
+  chat.update(0);
+  chat.receive(b, JSON.stringify({ type: "chat", channel: "team", text: "nice" }), 0);
+  chat.update(2500);
+  assert.equal(a.log.length, 0);
+  assert.deepEqual(b.log.map((m) => m.id), [5, 6, 7]);
+  b.log.length = 0;
+  other.g.screens[1].kills = 3;
+  chat.update(9000);
+  chat.update(12000);
+  other.g.screens[1].kills = 0;
+  assert.equal(a.log.length, 2);
+  assert.ok(a.log.every((m) => m.channel === "all" && m.id % 5));
+  assert.deepEqual(a.log, b.log.map((m) => ({ ...m, ally: !m.ally })));
+}
 await connect(createMatch, async (room, clients) => {
   async function until(fn) {
     const end = Date.now() + 4000;
@@ -20,8 +44,25 @@ await connect(createMatch, async (room, clients) => {
   assert.equal(other.g.state.tick, 0);
   assert.equal(actors.filter((a) => a.team === 1 && a.hp).length, 5);
   assert.equal(actors.filter((a) => a.team === 2 && a.hp).length, 5);
+  const post = (client, channel, text) => client.ws.send(JSON.stringify({
+    type: "chat", id: 1, name: "fake", channel, text,
+  }));
+  const [p1, p2] = clients;
+  post(p2, "invalid", "ignore");
+  post(p2, "all", "  こんにちは  ");
+  await until(() => clients.every((c) => c.chat.length));
+  for (const c of clients)
+    assert.deepEqual(c.chat, [{
+      id: 5, name: "P2", text: "こんにちは", channel: "all", ally: c === p2,
+    }]);
+  post(p1, "team", "secret");
+  post(p1, "all", "too soon");
+  await until(() => p1.chat.length === 2);
+  assert.equal(p1.chat[1].text, "secret");
   const before = actors[1].z;
   await wait(120);
+  assert.equal(p1.chat.length, 2);
+  assert.equal(p2.chat.length, 1);
   assert.ok(
     actors.some((a) => a.id !== 0 && a.id !== 5 && (a.vx || a.vz)) ||
       actors[1].z !== before,
@@ -110,3 +151,72 @@ assert.equal(actors[0].ammo[2], 7);
 console.log(
   "Delta, stale states, rewind, event deduplication and 250ms cap OK",
 );
+
+// Online sets bomb mode during the handshake, before applying snapshots.
+g.state.bomb = true;
+other.g.start(true, 1);
+for (const bot of actors) if (bot.id % 5) bot.hp = 0;
+Object.assign(state, {
+  planted: true, carrier: -1, time: 1, buyTicks: 0,
+  bx: actors[5].x, bz: actors[5].z + 4,
+});
+for (const seat of seats) seat.command.events = [];
+other.step(seats, 42);
+assert.equal(state.winner, 1);
+assert.ok(actors[5].hp);
+for (let i = 0; i < 100; i++) other.step(seats, 42);
+for (const { id } of seats) {
+  snapshot(id, [], other.snapshot(id));
+  assert.equal(g.c4Age(), other.g.c4Age());
+  assert.equal(g.actors[5].hp, 0);
+  assert.equal(g.actors[5].deaths, 1);
+  assert.ok(g.actors[0].hp);
+}
+console.log("C4 wave and deaths synchronized on both seats OK");
+
+// The south wall on Sapporo is three metres thick. Its eastern end has a gap.
+function recover(x, shouldCut, site) {
+  other.g.start(true, 1);
+  for (const a of actors) a.hp = 0;
+  actors[5].hp = 100;
+  actors[5].safe = 10000;
+  const bot = actors[1];
+  Object.assign(bot, { x, y: 0, z: 25.5, hp: 100, vy: 0, vx: 0, vz: 0 });
+  Object.assign(state, { carrier: -1, bx: x, bz: 19.5, buyTicks: 0, site });
+  let swings = 0;
+  for (let i = 0; i < 384 && state.carrier < 0; i++) {
+    other.g.tick();
+    if (bot.knifeSwing === other.g.knifeStats.swingTicks) {
+      assert.ok(bot.knifeEquipped);
+      swings++;
+    }
+  }
+  assert.equal(state.carrier, bot.id);
+  assert.ok(shouldCut ? swings >= 2 : swings === 0);
+  assert.equal(other.world.brokenList.length > 0, shouldCut);
+  for (let i = 0; i < 4000 && !state.planted; i++) other.g.tick();
+  assert.ok(state.planted);
+}
+recover(10.5, true, 0);
+recover(19.5, false, 1);
+
+// A player slash opens a standing-height passage without damaging distant walls.
+other.g.start(true, 1);
+for (const bot of actors) if (bot.id % 5) bot.hp = 0;
+const player = actors[0];
+Object.assign(player, { x: 10.5, y: 0, z: 25.5, yaw: 0, pitch: 0, knifeEquipped: true });
+other.g.input.shot = true;
+other.g.tick();
+assert.ok(other.world.brokenList.length > 100);
+assert.equal(other.world.blocked(10.5, 23.5), false);
+assert.equal(other.world.blocked(10.5, 21.5), true);
+const count = other.world.brokenList.length;
+other.g.input.shot = true;
+other.g.tick();
+assert.equal(other.world.brokenList.length, count);
+
+const client = engineFor("sapporo");
+client.snapshot(0, [], other.snapshot(0));
+assert.equal(client.world.blocked(10.5, 23.5), false);
+assert.equal(client.world.blocked(10.5, 21.5), true);
+console.log("Knife carving, wall sync, bot breach, short detour and planting OK");

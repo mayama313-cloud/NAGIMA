@@ -1,3 +1,4 @@
+import type { Channel, ChatMessage } from "./chat.ts";
 import {
   actors,
   p,
@@ -58,7 +59,9 @@ export class Online {
   code: string;
   token: string;
   creating: boolean;
-  constructor(code: string, token: string, creating: boolean) {
+  toxic: boolean;
+  constructor(code: string, token: string, creating: boolean, toxic = false) {
+    this.toxic = toxic;
     this.code = code;
     this.token = token;
     this.creating = creating;
@@ -87,6 +90,7 @@ export class Online {
     url.searchParams.set("token", this.token);
     if (this.creating) url.searchParams.set("create", "1");
     url.searchParams.set("map", mapId);
+    if (this.toxic) url.searchParams.set("toxic", "1");
     const ws = (this.socket = new WebSocket(url));
     ws.binaryType = "arraybuffer";
     const delta = new Delta();
@@ -129,6 +133,10 @@ export class Online {
       this.lastPacket = received;
       if (typeof data === "string") {
         const info = JSON.parse(data);
+        if (info.chat) {
+          this.onChat(info.chat);
+          return;
+        }
         if (info.waiting) {
           this.live = false;
           this.mask = 0;
@@ -250,6 +258,11 @@ export class Online {
       this.status("再接続中…");
       window.setTimeout(() => this.connect(), 700);
     };
+  }
+  onChat: (message: ChatMessage) => void = () => {};
+  sendChat(text: string, channel: Channel) {
+    if (this.live && this.socket?.readyState === 1 && text.trim())
+      this.socket.send(JSON.stringify({ type: "chat", text, channel }));
   }
   onPurchase = () => {};
   queue(kind: number, at = time()) {

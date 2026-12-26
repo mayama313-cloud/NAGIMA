@@ -1,7 +1,8 @@
 // チャットの表示と入力。Enterで開く／投稿、Shiftを単独で押すと宛先を切り替える。
-import { createChat, type Channel, type ChatView, type Place } from "./chat.ts";
+import { createChat, type Channel, type ChatMessage, type ChatView, type Place } from "./chat.ts";
 
 export function initChat(options: {
+  sendOnline: (text: string, channel: Channel) => void;
   toxic: () => boolean;
   canOpen: () => boolean;
   onOpen: () => void;
@@ -25,7 +26,8 @@ export function initChat(options: {
   const log = root.querySelector("#chatLog") as HTMLElement,
     input = root.querySelector("#chatInput") as HTMLInputElement,
     to = root.querySelector("#chatTo") as HTMLElement;
-  let open = false,
+  let online = false,
+    open = false,
     channel: Channel = "team",
     shiftAlone = false;
 
@@ -44,7 +46,7 @@ export function initChat(options: {
       input.focus();
     } else input.blur();
   }
-  chat.onMessage((m) => {
+  function receive(m: ChatMessage) {
     const row = document.createElement("div"),
       name = document.createElement("span");
     name.textContent =
@@ -55,7 +57,8 @@ export function initChat(options: {
     log.append(row);
     while (log.childElementCount > 30) log.firstElementChild!.remove();
     setTimeout(() => row.classList.add("old"), 8000);
-  });
+  }
+  chat.onMessage(receive);
 
   // windowのキャプチャで受け、入力中のキーがゲーム操作にならないようにする
   window.addEventListener("keydown", (e) => {
@@ -73,7 +76,8 @@ export function initChat(options: {
     if (enter) {
       e.preventDefault();
       if (e.repeat) return;
-      chat.send(input.value, channel, performance.now());
+      if (online) options.sendOnline(input.value, channel);
+      else chat.send(input.value, channel, performance.now());
       show(false);
     } else if (e.code === "Escape") show(false);
     else if (e.key === "Tab") e.preventDefault();
@@ -94,6 +98,12 @@ export function initChat(options: {
     if (!document.pointerLockElement && open) show(false);
   });
   return {
+    receive,
+    joinOnline() {
+      this.reset();
+      online = true;
+      channel = "all";
+    },
     reset() {
       chat.reset();
       log.replaceChildren();

@@ -27,11 +27,14 @@ export async function connect(create, check) {
       mask: 1024,
       yaw: id + 1,
       pitch: 0,
+      chat: [],
       events: [],
     };
     ws.onmessage = ({ data }) => {
       if (typeof data === "string") {
-        if (!JSON.parse(data).waiting) assert.equal(JSON.parse(data).id, id);
+        const info = JSON.parse(data);
+        if (info.chat) c.chat.push(info.chat);
+        else if (!info.waiting) assert.equal(info.id, id);
         return;
       }
       const packet = delta.unpack(data);

@@ -1,10 +1,11 @@
+import { createRoomChat } from "./chat.mjs";
 import { Delta, decode, tickMs } from "../src/wire.ts";
 export class Room {
   seats = [];
   constructor(create) {
     this.create = create;
   }
-  join(ws, token, map) {
+  join(ws, token, map, toxic = false) {
     let seat = this.seats.find((s) => s.token === token);
     if (seat && !seat.ws && Date.now() >= seat.until) return false;
     if (!seat) {
@@ -15,6 +16,7 @@ export class Room {
     const old = seat.ws;
     Object.assign(seat, {
       ws,
+      toxic,
       aim: null,
       pending: [],
       ready: false,
@@ -33,6 +35,11 @@ export class Room {
     ws.addEventListener("message", ({ data }) => {
       if (seat.ws !== ws) return;
       try {
+        if (typeof data === "string") {
+          if (this.playing && this.seats.every((s) => s.ws?.readyState === 1))
+            this.chat?.receive(seat, data, Date.now());
+          return;
+        }
         const c = decode(data);
         if (!Number.isSafeInteger(c.seq) || c.seq <= seat.command.seq) return;
         seat.last = Date.now();
@@ -65,6 +72,7 @@ export class Room {
       }
     });
     if (this.seats.length === 2) this.game ??= this.create(this.map);
+    if (this.game?.g) this.chat ??= createRoomChat(this.game, this.seats);
     if (!this.timer) {
       this.next = Date.now();
       this.run();
@@ -103,6 +111,7 @@ export class Room {
         }
       }
       this.game.step(this.seats, now);
+      this.chat?.update(now);
       for (const s of this.seats) {
         if (s.ws.readyState !== 1 || s.ws.bufferedAmount > 65536) continue;
         s.sent = now;
@@ -136,7 +145,9 @@ export class Room {
           }
         }
       }
-    if (this.game?.g?.state.matchWinner) {
+    // Allow final messages and delayed bot replies before closing.
+    if (this.game?.g?.state.matchWinner) this.finishAt ??= now + 8000;
+    if (now >= this.finishAt) {
       this.expired = true;
       for (const s of this.seats) s.ws?.close(4004, "finished");
       return;

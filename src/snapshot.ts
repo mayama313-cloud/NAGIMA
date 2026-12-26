@@ -77,8 +77,8 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
       const grid = world.mapSize / world.VOXEL;
       const wall = world.wallAtVoxel(
         at % grid,
-        Math.floor(at / grid) % 20,
-        Math.floor(at / grid / 20),
+        Math.floor(at / grid) % world.LEVELS,
+        Math.floor(at / grid / world.LEVELS),
       );
       world.wallDamage.version++;
       if (wall) {

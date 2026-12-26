@@ -5,6 +5,7 @@ import {
 } from "./world.ts";
 import {
   cameraPosition,
+  c4Age, c4Radius, c4ExpansionTicks,
   network,
   viewActor,
   finisherTicks,
@@ -387,6 +388,64 @@ const bomb = new T.Group();
 box(bomb, 0, 0.18, 0, 0.6, 0.36, 0.46, steel);
 box(bomb, 0, 0.37, 0, 0.46, 0.06, 0.3, gold);
 world.add(bomb);
+
+// Render the front of the wave outside, then its dark interior as it passes the camera.
+const waveMaterial = new T.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  uniforms: { age: { value: 0 }, fade: { value: 1 }, inside: { value: false } },
+  vertexShader: `
+    varying vec3 direction, eyeRay;
+    void main() {
+      direction = position;
+      vec4 point = modelMatrix * vec4(position, 1.);
+      eyeRay = cameraPosition - point.xyz;
+      gl_Position = projectionMatrix * viewMatrix * point;
+    }`,
+  fragmentShader: `
+    varying vec3 direction, eyeRay;
+    uniform float age, fade;
+    uniform bool inside;
+    void main() {
+      vec3 n = normalize(direction);
+      float t = age * 4.;
+      float curl = sin(13.*n.x + t + 2.*sin(9.*n.z - t))
+                 + sin(17.*n.z - t + 3.*n.y);
+      float bands = sin(37.*n.y + curl * 2. + t);
+      float veins = pow(max(0., bands), 16.);
+      float edge = inside ? 0. : 1. - clamp(dot(n, normalize(eyeRay)), 0., 1.);
+      vec3 dark = vec3(.009,.006,.024) + vec3(.018,.012,.038) * (1.+bands);
+      vec3 glow = mix(vec3(.28,.15,.78), vec3(.32,.94,1.), .5+.25*curl);
+      vec3 color = dark + glow * (.09*veins + pow(edge, 3.)*(.65+.45*veins))
+                 + vec3(.68,.87,1.) * pow(edge, 12.);
+      gl_FragColor = vec4(color, fade);
+    }`,
+});
+const wave = new T.Mesh(new T.SphereGeometry(1, 96, 64), waveMaterial);
+wave.renderOrder = 10;
+world.add(wave);
+function syncC4(title: boolean) {
+  const age = c4Age();
+  bomb.visible = !title && s.bomb && s.carrier < 0 && age < 0;
+  bomb.position.set(s.bx, floorAt(s.bx, s.bz), s.bz);
+  const fade = 1 - T.MathUtils.smoothstep(age, c4ExpansionTicks + 16, c4ExpansionTicks + 100);
+  wave.visible = !title && age > 0 && fade > 0;
+  if (!wave.visible) return;
+  const radius = c4Radius(age);
+  wave.position.copy(bomb.position);
+  wave.position.y += 0.2;
+  wave.scale.setScalar(radius);
+  const inside = cam.position.distanceTo(wave.position) <= radius;
+  const side = inside ? T.BackSide : T.FrontSide;
+  if (waveMaterial.side !== side) {
+    waveMaterial.side = side;
+    waveMaterial.needsUpdate = true;
+  }
+  waveMaterial.depthTest = !inside;
+  waveMaterial.uniforms.inside.value = inside;
+  waveMaterial.uniforms.age.value = age / 128;
+  waveMaterial.uniforms.fade.value = fade;
+}
 // Keep the weapon inside the player's clearance without changing its apparent size.
 const hands = new T.Group();
 hands.scale.setScalar(0.18);
@@ -957,8 +1016,7 @@ export function draw(title: boolean, seconds: number) {
     );
   }
   sky.position.copy(cam.position);
-  bomb.visible = !title && s.bomb && s.carrier < 0;
-  bomb.position.set(s.bx, floorAt(s.bx, s.bz), s.bz);
+  syncC4(title);
   // 0番（プレイヤー自身）も含める。飛ばすと、モデルが原点に表示されたまま残る
   for (let i = 0; i < 10; i++) {
     const a = actors[i],

@@ -7,6 +7,7 @@ import {
   blocked,
   canMoveTo,
   actorRadius,
+  recoveryStep,
   next,
   px,
   pz,
@@ -144,6 +145,8 @@ export const movementTuning = {
 };
 export const knifeStats = {
   slashDamage: 50,
+  wallRadius: 1.4,
+  wallPower: 5,
   backstabDamage: 150,
   range: 2.2,
   attackCos: Math.cos((65 * Math.PI) / 180),
@@ -323,6 +326,7 @@ class Actor {
   crouchCooldown = 0;
   goal = 0;
   path = -1;
+  recoveredBomb = false;
   navGoalX = NaN;
   navGoalZ = NaN;
   navStuckTicks = 0;
@@ -1161,6 +1165,7 @@ function spawn(a: Actor) {
   a.stance = a.stanceUntil = a.duoCooldown = a.ambushUntil = 0;
   a.stanceTarget = -1;
   a.stanceSpot = a.duo = a.ambush = a.rally = undefined;
+  a.recoveredBomb = false;
   a.navGoalX = a.navGoalZ = NaN;
   a.navStuckTicks = a.navDetourUntil = 0;
   a.goal = Math.floor(Math.random() * patrol.length);
@@ -1817,6 +1822,26 @@ function updateFinisher(a: Actor) {
   damageTarget(a, b, knifeStats.backstabDamage, false,
     "KNIFE", 0, true);
 }
+function cutWall(a: Actor, x: number, y: number, z: number) {
+  if (!carve(x, y, z, knifeStats.wallRadius, knifeStats.wallPower)) return;
+  removeFloatingMarks();
+  sound(a, 15);
+}
+
+function slashWall(a: Actor, fx: number, fz: number) {
+  const flat = Math.cos(a.pitch), dx = fx * flat, dz = fz * flat, dy = Math.sin(a.pitch);
+  // Sweep down from the crosshair so low cover can also catch the blade.
+  for (const height of [a.eye, a.eye * 0.55, 0.3]) {
+    const y = a.y + height;
+    const hit = trace(a.x, y, a.z, dx, dy, dz);
+    if (hit > knifeStats.range || y + dy * hit < 0) continue;
+    const x = a.x + dx * hit, z = a.z + dz * hit;
+    if (Math.max(Math.abs(x), Math.abs(z)) >= mapSize / 2 - 1e-5) return;
+    const centerY = y + dy * hit;
+    cutWall(a, x + dx * 0.45, centerY - (height === a.eye ? 0.65 : 0), z + dz * 0.45);
+    return;
+  }
+}
 function knifeAttack(a: Actor) {
   a.knifeCooldown = knifeStats.cooldownTicks;
   a.knifeSwing = knifeStats.swingTicks;
@@ -1849,7 +1874,7 @@ function knifeAttack(a: Actor) {
     nearest = distance;
     target = b;
   }
-  if (!target) return;
+  if (!target) return slashWall(a, fx, fz);
   const dx = a.x - target.x,
     dz = a.z - target.z,
     distance = Math.hypot(dx, dz),
@@ -1939,7 +1964,7 @@ function actorCanMoveTo(a: Actor, x: number, z: number) {
 }
 
 export function cameraPosition(seconds: number, yaw: number) {
-  if (!seconds || !p.hp || s.end || planting(p) || defusing(p) || p.finisher || p.heldBy >= 0)
+  if (!seconds || !p.hp || (s.end && !escapingC4()) || planting(p) || defusing(p) || p.finisher || p.heldBy >= 0)
     return p;
   const floor = floorAt(p.x, p.z, p.y);
   const launching = input.jump && p.y === floor && p.vy === 0 &&
@@ -2346,7 +2371,7 @@ function onlineMovement() {
 }
 let predicting = false;
 export function predictMovement() {
-  if (!p.hp || s.end || s.matchWinner || p.finisher || p.heldBy >= 0 || planting(p) || defusing(p)) return;
+  if (!p.hp || ((s.end || s.matchWinner) && !escapingC4()) || p.finisher || p.heldBy >= 0 || planting(p) || defusing(p)) return;
   predicting = true;
   try {
     onlineMovement();
@@ -2811,6 +2836,43 @@ function blindFire(a: Actor) {
   a.pitch = Math.atan2(1.2 - eyeY, Math.hypot(plan.x - a.x, plan.z - a.z));
   shoot(a);
 }
+// Check the whole body, not just the eye ray: a narrow bullet hole or a
+// remaining sill can still block a bot. Only cut obstacles within knife reach.
+function followRecoveryRoute(a: Actor, goal: Pt) {
+  const hop = recoveryStep(a.x, a.z, goal.x, goal.z);
+  const x = hop < 0 ? goal.x : px(hop), z = hop < 0 ? goal.z : pz(hop);
+  const dx = x - a.x, dz = z - a.z, distance = Math.hypot(dx, dz);
+  if (!distance) return;
+  const ux = dx / distance, uz = dz / distance;
+  const step = Math.min(distance, 0.12);
+  if (canMoveTo(a.x + ux * step, a.z + uz * step, a.y)) {
+    aimToward(a, x, z);
+    move(a, dx, dz, movementTuning.runSpeed);
+    return;
+  }
+  // Prefer realigning with the lane to cutting the inside of a corner.
+  if (canMoveTo(x, z, a.y)) {
+    const sideX = Math.abs(dx) < Math.abs(dz) ? dx : 0;
+    const sideZ = sideX ? 0 : dz;
+    if (Math.hypot(sideX, sideZ) > 0.08 &&
+        canMoveTo(a.x + Math.sign(sideX) * step, a.z + Math.sign(sideZ) * step, a.y)) {
+      move(a, sideX, sideZ, movementTuning.runSpeed);
+      return;
+    }
+  }
+  move(a, 0, 0, 0);
+  a.yaw = a.aimYaw = Math.atan2(dx, -dz);
+  a.pitch = a.aimPitch = -0.4;
+  if (a.knifeCooldown) return;
+  if (a.reload) cancelReload(a);
+  a.knifeEquipped = true;
+  a.nadeEquipped = false;
+  a.knifeCooldown = knifeStats.cooldownTicks;
+  a.knifeSwing = knifeStats.swingTicks;
+  const reach = Math.min(distance + 0.35, actorRadius + 0.55, knifeStats.range);
+  cutWall(a, a.x + ux * reach, a.y + 0.9, a.z + uz * reach);
+}
+
 function pursueObjective(a: Actor) {
   if (!s.bomb || a.team !== (s.planted ? 2 : 1)) return false;
   if (shouldSave(a)) {
@@ -2854,6 +2916,10 @@ function pursueObjective(a: Actor) {
     a.defuseDrop = undefined;
     if (taken) return true;
   }
+  if (!s.planted && a.y < 0.22 && (!carrying || a.recoveredBomb || next(a.x, a.z, goal.x, goal.z) === -2)) {
+    followRecoveryRoute(a, goal);
+    return true;
+  }
   if (carrying && !urgent) return updateTAttack(a, s.tick, undefined, undefined);
   const hop = next(a.x, a.z, goal.x, goal.z);
   aimToward(a, hop >= 0 ? px(hop) : goal.x, hop >= 0 ? pz(hop) : goal.z);
@@ -2861,6 +2927,7 @@ function pursueObjective(a: Actor) {
   return true;
 }
 export function updateBot(a: Actor) {
+  if (a.knifeEquipped && !a.knifeSwing) a.knifeEquipped = false;
   if (pursueObjective(a)) return;
   if (knifeRush(a)) return;
   if (a.blind) {
@@ -3442,11 +3509,63 @@ function approachAngle(from: number, to: number, amount: number) {
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
+const roundEndTicks = 410;
+export const c4ExpansionTicks = 208;
+export const c4MaxRadius = 18;
+
+// The round result and countdown are already replicated in each snapshot.
+export function c4Age() {
+  return s.bomb && s.planted && s.winner === 1 && s.time <= 0
+    ? roundEndTicks - s.end : -1;
+}
+export function c4Radius(age: number) {
+  return c4MaxRadius * clamp(age / c4ExpansionTicks, 0, 1);
+}
+export function escapingC4() {
+  const age = c4Age();
+  return age >= 0 && age < c4ExpansionTicks;
+}
+
+function hitByC4(age: number) {
+  const radius = c4Radius(age), y = floorAt(s.bx, s.bz) + 0.2;
+  for (let i = 0; i < s.count; i++) {
+    const a = actors[i];
+    if (!a.hp) continue;
+    // Distance from the expanding sphere's center to the player's cylinder.
+    const horizontal = Math.max(0, Math.hypot(a.x - s.bx, a.z - s.bz) - actorRadius);
+    const vertical = y - clamp(y, a.y, a.y + bodyHeight(a));
+    if (horizontal ** 2 + vertical ** 2 > radius ** 2) continue;
+    a.safe = 0;
+    damageTarget(a, a, a.hp + a.armor, false, "C4", undefined, false, true);
+  }
+}
+
+// Keep movement available until the wave passes, without reopening combat.
+function escapeC4(now?: number) {
+  for (let i = 0; i < s.count; i++) {
+    const a = actors[i];
+    if (!a.hp) continue;
+    if (a.tag) a.tag--;
+    if (human(a)) {
+      if (network.active) selectSeat(i);
+      look();
+      if (!network.active) localMovement(input.keys, now);
+      else if (network.moveThisStep) onlineMovement();
+      input.jump = input.shot = input.zoom = input.reload = input.pickup = input.drop = false;
+      input.slot = 0;
+    } else {
+      move(a, a.x - s.bx, a.z - s.bz, movementTuning.runSpeed);
+    }
+  }
+  if (network.active) selectSeat(0);
+  resolveActorCollisions();
+}
+
 function win(team: number) {
   if (!s.bomb || s.winner || s.matchWinner) return;
   s.winner = team;
   actors.forEach(cancelFinisher);
-  s.end = 410;
+  s.end = roundEndTicks;
   if (team === 1) {
     s.t++;
     if (s.t >= winRounds) s.matchWinner = 1;
@@ -3525,7 +3644,7 @@ function canTakeBomb(a: Actor) {
   );
 }
 export function defusing(a: Actor) {
-  if (!s.bomb || !s.planted || a.team !== 2 || !a.hp || a.finisher || a.heldBy >= 0)
+  if (!s.bomb || !s.planted || s.winner || a.team !== 2 || !a.hp || a.finisher || a.heldBy >= 0)
     return false;
   const floor = floorAt(s.bx, s.bz);
   if (
@@ -3547,8 +3666,10 @@ function objective(planter: number) {
     if (!a.hp) continue;
     if (a.team === 1) t++;
     else ct++;
-    if (!s.planted && s.carrier < 0 && a.team === 1 && !shouldSave(a) && canTakeBomb(a))
+    if (!s.planted && s.carrier < 0 && a.team === 1 && !shouldSave(a) && canTakeBomb(a)) {
       s.carrier = i;
+      a.recoveredBomb = true;
+    }
     const can = s.planted ? defusing(a) : planter === i;
     if (
       can &&
@@ -3571,9 +3692,13 @@ function objective(planter: number) {
       }
     } else a.use = 0;
   }
-  if (s.planted && s.time % (s.time < 640 ? 32 : 128) === 0)
+  if (s.planted && s.time > 0 && s.time % (s.time < 640 ? 32 : 128) === 0)
     s.sound(7, s.bx, 0.2, s.bz, false);
-  if (!ct || (s.planted && s.time <= 0)) win(1);
+  if (s.planted && s.time <= 0) {
+    win(1);
+    s.sound(18 + FRAG, s.bx, floorAt(s.bx, s.bz) + 0.2, s.bz, false);
+    hitByC4(0);
+  } else if (!ct) win(1);
   else if (!s.planted && (!t || s.time <= 0)) win(2);
 }
 function spectateTargets() {
@@ -3614,6 +3739,11 @@ export function tick(now?: number) {
   if (s.killFx) s.killFx--;
   updateNades();
   if (s.end) {
+    if (s.hurt) s.hurt--;
+    if (escapingC4()) {
+      escapeC4(now);
+      hitByC4(c4Age() + 1);
+    }
     if (--s.end === 0 && !s.matchWinner) round();
     updateEnemySightings();
     if (viewActor() !== p) s.zoom = viewZoom(s.tick);

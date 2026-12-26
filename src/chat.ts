@@ -1,19 +1,20 @@
-// チャットの中身とボットの反応（画面には触れない）。オンライン対応時は send を通信に置き換える。
+// チャットの中身とボットの反応（画面には触れない）。オンラインではサーバーで実行する。
 export type Channel = "team" | "all";
 export type ChatMessage = {
-  id: number; // 発言者。0は自分
+  id: number; // 発言者。試合内のID
   name: string;
   ally: boolean;
   channel: Channel;
   text: string;
 };
 export type ChatView = {
+  selfId: number;
   bomb: boolean;
   round: number;
   winner: number;
   matchWinner: number;
   lastAllyKiller?: number; // 追加: 最後にキルした味方の id
-  players: { id: number; name: string; team: number; hp: number }[];
+  players: { id: number; name: string; team: number; hp: number; human?: boolean }[];
   awp: boolean; // 自分がAWPを持っている
   kills: number; // 自分のこのラウンドのキル数
 };
@@ -35,11 +36,11 @@ export function createChat(
   random: () => number = Math.random,
   // 敵が「〜に来い」と言った時に呼ぶ
   onChallenge: (bot: number, place: Place) => void = () => {},
+  spoke = new Map<number, number>(),
 ) {
   let queue: Pending[] = [],
     last: ChatView | undefined,
     lastBot = -1,
-    spoke = new Map<number, number>(),
     replyAt = -Infinity,
     // ラウンド内の出来事
     advantage = false, // 味方が2人以上多い場面があった
@@ -83,10 +84,10 @@ export function createChat(
   }
   // 連投しないボットを選んで発言させる
   function deliver(item: Pending, view: ChatView, now: number) {
-    const myTeam = view.players[0].team;
+    const myTeam = view.players[view.selfId].team;
     const baseCandidates = view.players.filter(
       (b) =>
-        b.id !== 0 &&
+        b.id !== view.selfId && !b.human &&
         (item.from === undefined || b.id === item.from) &&
         (b.team === myTeam) === (item.side === "ally") &&
         b.id !== lastBot &&
@@ -122,16 +123,15 @@ export function createChat(
       queue = [];
       last = undefined;
       lastBot = -1;
-      spoke = new Map();
+      spoke.clear();
       replyAt = -Infinity;
       advantage = clutch = praised = false;
     },
     // 自分の発言。定型の言葉には、味方が便乗することがある
-    // 自分の発言。定型の言葉には、味方が便乗することがある
     send(text: string, channel: Channel, now: number) {
       const message = text.trim().slice(0, 100);
       if (!message) return;
-      emit({ id: 0, name: last?.players[0].name ?? "YOU", ally: true, channel, text: message });
+      emit({ id: last?.selfId ?? 0, name: last?.players[last.selfId].name ?? "YOU", ally: true, channel, text: message });
       if (!last?.bomb || now - replyAt < 5000) return;
       const word = message.toLowerCase().replace(/[!.\s]+$/, "");
 
@@ -141,7 +141,7 @@ export function createChat(
         const killerId = last.lastAllyKiller;
         const killer =
           killerId && killerId > 0
-            ? last.players.find((p) => p.id === killerId && p.team === last!.players[0].team)
+            ? last.players.find((p) => p.id === killerId && p.team === last!.players[last!.selfId].team)
             : undefined;
         if (killer) {
           plan(now, "ally", ["ty"], channel, 800, killer.id, "ty");
@@ -173,8 +173,8 @@ export function createChat(
       if (before && view.round < before.round) queue = [];
       if (before && view.round !== before.round) advantage = clutch = praised = false;
       if (before && view.bomb) {
-        const myTeam = view.players[0].team,
-          me = view.players[0];
+        const myTeam = view.players[view.selfId].team,
+          me = view.players[view.selfId];
         if (!view.winner) {
           const alive = view.players.filter((b) => b.hp > 0),
             allies = alive.filter((b) => b.team === myTeam).length,
@@ -184,7 +184,7 @@ export function createChat(
           // 味方がやられたら、本人がたまに謝る
           for (const b of view.players) {
             const old = before.players[b.id];
-            if (b.id && b.team === myTeam && old && old.hp > 0 && b.hp <= 0 && chance(0.15))
+            if (b.id !== view.selfId && !b.human && b.team === myTeam && old && old.hp > 0 && b.hp <= 0 && chance(0.15))
               queue.push({ at: now + 500 + random() * 1000, side: "ally",
                 channel: "team", pool: ["sorry"], from: b.id });
           }
@@ -201,7 +201,7 @@ export function createChat(
           const won = view.winner === myTeam;
           if (view.matchWinner) {
             if (chance(0.7)) plan(now, "ally", ["gg", "ggwp"], "all");
-            if (chance(0.7)) plan(now, "enemy", ["gg", "ggwp"], "all", 1500);
+            if (!me.human && chance(0.7)) plan(now, "enemy", ["gg", "ggwp"], "all", 1500);
           }
           if (won) {
             if (chance(0.35)) plan(now, "ally", ["nc", "ns"]);
@@ -216,7 +216,7 @@ export function createChat(
           }
         }
         // 自分がやられた瞬間
-        if (toxic() && before.players[0].hp > 0 && view.players[0].hp <= 0 && chance(0.3)) {
+        if (toxic() && before.players[before.selfId].hp > 0 && view.players[view.selfId].hp <= 0 && chance(0.3)) {
           const side: Side = chance(0.5) ? "ally" : "enemy";
           // 死亡後は武器が持ち替わるので、直前の状態を使う
           plan(now, side, toxicPool(side, { ...view, awp: before.awp }));

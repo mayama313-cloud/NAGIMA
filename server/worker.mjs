@@ -34,6 +34,7 @@ export class MatchRoom {
         server,
         token,
         params.get("map") === "sapporo" ? "sapporo" : "ascent",
+        params.get("toxic") === "1",
       )
     ) {
       server.accept();

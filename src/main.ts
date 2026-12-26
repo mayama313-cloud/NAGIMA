@@ -4,6 +4,7 @@ import { latency } from "./latency.ts";
 import {
   dt,
   requestJump,
+  c4Age, escapingC4,
   actors,
   p,
   input,
@@ -218,7 +219,9 @@ function enter(code: string, create = false) {
   const page = new URL(location.href);
   page.searchParams.set("room", code);
   history.replaceState(null, "", page);
-  online = new Online(code, token, create);
+  chat.joinOnline();
+  online = new Online(code, token, create, toxicEnabled());
+  online.onChat = chat.receive;
   online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
   el("ready").onclick = lockGame;
 }
@@ -227,7 +230,6 @@ el("createRoom").onclick = () => enter(crypto.randomUUID().slice(0,13).replace("
 el("joinRoom").onclick = () => enter((el("roomCode") as HTMLInputElement).value.trim().toUpperCase());
 el("leaveRoom").onclick = () => location.replace(location.pathname);
 const room = new URLSearchParams(location.search).get("room");
-if (room) enter(room);
 el("shopResume").onclick = lockGame;
 let last = 0,
   acc = 0,
@@ -707,6 +709,7 @@ mapSelect.onchange = () => {
 const mk = 132 / mapSize;
 const shopOpen = () => !running && !shopPanel.hidden;
 const chat = initChat({
+  sendOnline: (text, channel) => online?.sendChat(text, channel),
   toxic: toxicEnabled,
   // 敵の「come to 〜」：そのボットは次のラウンド、宣言した場所へ来る
   onChallenge: (id, place) => {
@@ -718,16 +721,19 @@ const chat = initChat({
       : mapInfo.sites[place === "A" ? 0 : 1];
     s.challenge = { id, x: point.x, z: point.z, round: s.round + 1, until: 0 };
   },
-  canOpen: () => !online && started && (running || shopOpen()),
+  canOpen: () => (!online || online.live) && started && (running || shopOpen()),
   // 入力を始めたら、押しっぱなしの操作を止める
   onOpen: () => {
+    if (online) online.mask = 0;
     input.keys.clear();
     input.taps.clear();
     input.held = input.shot = false;
   },
 });
+if (room) enter(room);
 function updateChat() {
   chat.update({
+    selfId: p.id,
     bomb: s.bomb,
     round: s.round,
     winner: s.winner,
@@ -1257,7 +1263,9 @@ function overlay() {
       "center",
     );
     text(
-      s.planted
+      c4Age() >= 0
+        ? escapingC4() && p.hp ? "C4 爆発！ 爆風から逃げろ" : "C4 爆発"
+        : s.planted
         ? "C4 設置済み " + keyName("KeyE") + " 長押しで解除"
         : s.carrier < 0
           ? "C4 回収"
@@ -1277,12 +1285,12 @@ function overlay() {
         small,
         "center",
       );
-    if (p.use) {
+    if (p.use && !s.winner) {
       c.fillStyle = gold;
       c.fillRect(x - 80, y + 56, (160 * p.use) / (s.planted ? 640 : 384), 5);
     }
     const pickup = p.hp && aimedDroppedWeapon(p);
-    if (s.buyTicks <= 0 && pickup)
+    if (!s.winner && s.buyTicks <= 0 && pickup)
       text(keyName("KeyF") + " 拾得 " + guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "・予備" + pickup.reserve + (pickup.gun === 4 ? "発" : "本") + "）", x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");

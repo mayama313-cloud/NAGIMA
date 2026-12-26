@@ -53,7 +53,7 @@ function materialAt(c: number, r: number): MaterialName {
 
 // ============================================================
 // マップ（1文字 = 1m四方。上が北 = CT側、左がA側）
-//   #  建物の壁（高さ5.0）
+//   #  建物の壁（高さ7.0）
 //   H  高い遮蔽物（高さ3.3、M の上から頂点しゃがみで乗れる）
 //   M  中くらいの箱（高さ2.2、o の上から頂点しゃがみで乗れる）
 //   o  低い箱（高さ1.1、ジャンプ＋頂点しゃがみで乗れる）
@@ -111,7 +111,7 @@ const ascentLayout = [
 export const layout = mapId === "sapporo" ? sapporoLayout : ascentLayout;
 export const mapSize = layout.length;
 const half = mapSize / 2;
-const heightsByChar: Record<string, number> = { "#": 5, H: 3.3, M: 2.2, o: 1.1 };
+const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1 };
 // 段差は o・M・H の順に1.1mずつ（頂点しゃがみで登れる高さは約1.19m、なしだと約1.05m）。
 // H から # は1.7mあるので登れない
 
@@ -345,8 +345,8 @@ export function trace(
 
 // Rendering, raycasts and movement share the same voxel occupancy grid.
 export const VOXEL = 0.25,
-  GRID = mapSize / VOXEL, // 横と奥行き
-  LEVELS = 20; // 高さ (5m)
+  GRID = mapSize / VOXEL;
+export const LEVELS = Math.ceil(Math.max(...walls.map((wall) => wall.h)) / VOXEL);
 export const broken = new Uint8Array(GRID * LEVELS * GRID);
 export const brokenList: number[] = [];
 const hurt = new Float32Array(broken.length);
@@ -617,6 +617,49 @@ function cell(x: number, z: number) {
   }
 
   return -1;
+}
+
+// Dropped C4 has one destination shared by all attackers. A reverse weighted
+// search prefers a short walk around a wall over spending time cutting it.
+const recoveryHop = new Int16Array(L);
+let recoveryGoal = -1, recoveryVersion = -1;
+function planRecovery(goal: number) {
+  recoveryGoal = goal;
+  recoveryVersion = wallDamage.version;
+  recoveryHop.fill(-1);
+  const costs = new Int32Array(L).fill(0x7fffffff);
+  const buckets: number[][] = [[goal]];
+  costs[goal] = 0;
+  for (let cost = 0; cost < buckets.length; cost++) {
+    const cells = buckets[cost];
+    if (!cells) continue;
+    for (const i of cells) {
+      if (cost !== costs[i]) continue;
+      let step = 1;
+      if (!open[i] && blocked(px(i), pz(i))) {
+        const material = materialAt(i % N, Math.floor(i / N));
+        if (!materials[material].soft) continue;
+        step = 5;
+      }
+      const total = cost + step;
+      for (const offset of offsets) {
+        const j = i + offset;
+        if (j < 0 || j >= L || Math.abs(px(i) - px(j)) > 1 || total >= costs[j]) continue;
+        costs[j] = total;
+        recoveryHop[j] = i;
+        (buckets[total] ??= []).push(j);
+      }
+    }
+  }
+}
+export function recoveryStep(x: number, z: number, tx: number, tz: number) {
+  const index = (x: number, z: number) =>
+    Math.abs(x) < half && Math.abs(z) < half
+      ? Math.floor(x + half) + N * Math.floor(z + half) : -1;
+  const start = index(x, z), goal = index(tx, tz);
+  if (start < 0 || goal < 0 || start === goal) return -1;
+  if (goal !== recoveryGoal || recoveryVersion !== wallDamage.version) planRecovery(goal);
+  return recoveryHop[start];
 }
 
 export function next(

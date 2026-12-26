@@ -71,8 +71,7 @@ export function createMatch(map) {
     if (
       seat.aim &&
       p.hp &&
-      !state.end &&
-      !state.matchWinner &&
+      ((!state.end && !state.matchWinner) || g.escapingC4()) &&
       !p.finisher &&
       p.heldBy < 0
     ) {
@@ -95,8 +94,7 @@ export function createMatch(map) {
       !Number.isInteger(k) ||
       (!p.hp && k !== 1) ||
       !fresh ||
-      state.end ||
-      state.matchWinner
+      ((state.end || state.matchWinner) && !(k === 3 && g.escapingC4()))
     )
       return;
     if (k === 1) input.shot = true;
