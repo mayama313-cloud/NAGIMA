@@ -1,7 +1,7 @@
 ﻿import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
-  walls, floorAt, mapInfo, mapId, mapSize, broken, brokenList, wallDamage, wallAtVoxel, VOXEL, GRID, LEVELS,
+  walls, floorAt, mapInfo, mapId, mapSize, wallDamage, isBroken, VOXEL,
 } from "./world.ts";
 import {
   cameraPosition,
@@ -143,8 +143,9 @@ for (let i = 4 - mapSize / 2; i <= mapSize / 2 - 4; i += 4) {
   box(world, 0, 0.002, i, mapSize, 0.004, 0.018, snowy ? 0xb4c0c8 : 0x756e61);
 }
 // 建物・遮蔽物・箱。高さで見た目を変える（world.ts の layout から作られる）
-const wallStart = parts.length;
-for (const b of walls) {
+const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true });
+const wallParts = walls.map((b) => {
+  const start = parts.length;
   const { x, z, w, d, h } = b;
   if (h >= 4) {
     // 建物：漆喰の壁、石の土台、瓦の縁
@@ -166,30 +167,13 @@ for (const b of walls) {
     for (const y of [0.06, h - 0.06])
       box(world, x, y, z, w + 0.04, 0.12, d + 0.04, snowy ? 0xc3d2dc : 0x6b4526);
   }
-}
-// 壁は壊れるので、他の地形とは別のメッシュにする
-const brokenTexture = new T.Data3DTexture(broken, GRID, LEVELS, GRID);
-brokenTexture.format = T.RedFormat;
-brokenTexture.unpackAlignment = 1;
-brokenTexture.needsUpdate = true;
-const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true });
-// 壊れた立方体の中にある画素は描かない
-wallMaterial.onBeforeCompile = (shader) => {
-  shader.uniforms.uBroken = { value: brokenTexture };
-  shader.vertexShader = "varying vec3 vWall;\n" + shader.vertexShader.replace(
-    "#include <begin_vertex>",
-    "#include <begin_vertex>\nvWall = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-  shader.fragmentShader = "uniform highp sampler3D uBroken;\nvarying vec3 vWall;\n" +
-    shader.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
-      vec3 q = vWall - normalize(cross(dFdx(vWall), dFdy(vWall))) * 0.1;
-      if (q.y > 0.0 && q.y < 5.0 && abs(q.x) < ${(mapSize / 2).toFixed(1)} && abs(q.z) < ${(mapSize / 2).toFixed(1)} &&
-          texture(uBroken, vec3(q.x / ${mapSize.toFixed(1)} + 0.5, q.y / 5.0, q.z / ${mapSize.toFixed(1)} + 0.5)).r > 0.5) discard;`);
-};
-const wallParts = parts.splice(wallStart),
-  wallMesh = new T.Mesh(mergeGeometries(wallParts), wallMaterial);
+  const original = parts.splice(start);
+  const colors = original.map(g => new T.Color().fromBufferAttribute(g.getAttribute("color"), 0));
+  return { b, original, colors, damaged: undefined as T.Mesh | undefined, version: -1 };
+});
+const wallMesh = new T.Mesh(mergeGeometries(wallParts.flatMap(p => p.original)), wallMaterial);
 wallMesh.castShadow = wallMesh.receiveShadow = true;
 world.add(wallMesh);
-for (const g of wallParts) g.dispose();
 // サイトの範囲を床に描き、上にサイト名の看板を出す
 mapInfo.sites.forEach((site, i) => {
   const col = i === 0 ? red : blue,
@@ -856,49 +840,81 @@ function syncNades(title: boolean) {
     !title && viewer.hp > 0 && viewer.nadeEquipped && viewer.nade === type));
 }
 // ---- 壊れた壁の断面 ----
-const cavity = new T.Mesh(new T.BufferGeometry(),
-  new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
-cavity.frustumCulled = false;
-world.add(cavity);
-let cavityVersion = -1;
-function syncWalls() {
-  if (cavityVersion === wallDamage.version) return;
-  cavityVersion = wallDamage.version;
-  brokenTexture.needsUpdate = true;
-  const position: number[] = [],
-    color: number[] = [],
-    shade = new T.Color();
-  // 壊れた立方体に接している、残った壁の面を作る
-  for (const at of brokenList) {
-    const cell = [at % GRID, Math.floor(at / GRID) % LEVELS, Math.floor(at / (GRID * LEVELS))];
-    for (let axis = 0; axis < 3; axis++)
-      for (const side of [-1, 1]) {
-        const n = [...cell];
-        n[axis] += side;
-        const [i, j, k] = n;
-        if (i < 0 || j < 0 || k < 0 || i >= GRID || j >= LEVELS || k >= GRID ||
-            broken[i + GRID * (j + LEVELS * k)]) continue;
-        const wall = wallAtVoxel(i, j, k);
-        if (!wall) continue;
-        const u = (axis + 1) % 3, w = (axis + 2) % 3;
-        // ばらつきを付けて、削れた岩肌のように見せる
-        shade.setHex(wall.material.chip).multiplyScalar(0.34 + ((i * 7 + j * 13 + k * 5 + axis) % 6) * 0.035);
-        for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
-          const p = [...cell];
-          p[axis] += side > 0 ? 1 : 0;
-          p[u] += a;
-          p[w] += b;
-          position.push(p[0] * VOXEL - mapSize / 2, Math.min(wall.h, p[1] * VOXEL), p[2] * VOXEL - mapSize / 2);
-          color.push(shade.r, shade.g, shade.b);
+// Generate only exposed solid faces so neither trim nor shadows span an opening.
+function carvedGeometry({ b, colors }: typeof wallParts[number]) {
+  const origin = [b.x - b.w / 2, 0, b.z - b.d / 2],
+    size = [b.w / VOXEL, Math.ceil(b.h / VOXEL), b.d / VOXEL],
+    positions: number[] = [], normals: number[] = [], rgb: number[] = [], indices: number[] = [],
+    chip = new T.Color(),
+    gone = (i: number, j: number, k: number) => isBroken(
+      origin[0] + (i + 0.5) * VOXEL, (j + 0.5) * VOXEL, origin[2] + (k + 0.5) * VOXEL);
+  for (let k = 0; k < size[2]; k++)
+    for (let j = 0; j < size[1]; j++)
+      for (let i = 0; i < size[0]; i++) {
+        if (gone(i, j, k)) continue;
+        const cell = [i, j, k];
+        for (let axis = 0; axis < 3; axis++) {
+          const u = (axis + 1) % 3, v = (axis + 2) % 3;
+          for (const side of [-1, 1]) {
+            const neighbor = cell[axis] + side;
+            const outer = neighbor < 0 || neighbor >= size[axis];
+            if (!outer && !gone(i + (axis === 0 ? side : 0), j + (axis === 1 ? side : 0),
+                k + (axis === 2 ? side : 0))) continue;
+            const band = j === size[1] - 1 ? 2 : j < (b.h >= 4 ? 2 : 1) ? 1 : 0;
+            const color = outer ? colors[band] : chip.setHex(b.material.chip)
+              .multiplyScalar(0.34 + ((i * 7 + j * 13 + k * 5 + axis) % 6) * 0.035);
+            const base = positions.length / 3;
+            for (const [du, dv] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+              const p = [...cell];
+              p[axis] += side > 0 ? 1 : 0;
+              p[u] += du;
+              p[v] += dv;
+              positions.push(origin[0] + p[0] * VOXEL, Math.min(b.h, p[1] * VOXEL), origin[2] + p[2] * VOXEL);
+              normals.push(axis === 0 ? side : 0, axis === 1 ? side : 0, axis === 2 ? side : 0);
+              rgb.push(color.r, color.g, color.b);
+            }
+            if (side > 0) indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+            else indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+          }
         }
       }
-  }
   const geometry = new T.BufferGeometry();
-  geometry.setAttribute("position", new T.Float32BufferAttribute(position, 3));
-  geometry.setAttribute("color", new T.Float32BufferAttribute(color, 3));
-  geometry.computeVertexNormals();
-  cavity.geometry.dispose();
-  cavity.geometry = geometry;
+  geometry.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new T.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("color", new T.Float32BufferAttribute(rgb, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
+let wallVersion = -1;
+function syncWalls() {
+  if (wallVersion === wallDamage.version) return;
+  wallVersion = wallDamage.version;
+  let regroup = false;
+  for (const part of wallParts) {
+    if (part.b.carved) {
+      if (part.version === part.b.version) continue;
+      part.version = part.b.version!;
+      const geometry = carvedGeometry(part);
+      if (part.damaged) {
+        part.damaged.geometry.dispose();
+        part.damaged.geometry = geometry;
+      } else {
+        part.damaged = new T.Mesh(geometry, wallMaterial);
+        part.damaged.castShadow = part.damaged.receiveShadow = true;
+        world.add(part.damaged);
+        regroup = true;
+      }
+    } else if (part.damaged) {
+      world.remove(part.damaged);
+      part.damaged.geometry.dispose();
+      part.damaged = undefined;
+      regroup = true;
+    }
+  }
+  if (regroup) {
+    wallMesh.geometry.dispose();
+    wallMesh.geometry = mergeGeometries(wallParts.flatMap(p => p.damaged ? [] : p.original));
+  }
   renderer.shadowMap.needsUpdate = true;
 }
 export function resize() {

@@ -19,6 +19,7 @@ export const walls: {
   d: number;
   h: number;
   material: Material;
+  version?: number;
   carved?: boolean; // どこかが壊れている
 }[] = [];
 
@@ -195,24 +196,47 @@ function overlaps(
   );
 }
 
-function wallTop(x: number, z: number, r: number) {
-  let top = 0;
+export const standingHeight = 1.75;
 
+// Find the highest solid surface below a limit, or the first ceiling above it.
+// Intact walls retain the cheap rectangle test. Only scan touched voxel columns.
+function wallSurface(x: number, z: number, r: number, limit: number, ceiling: boolean) {
+  let result = ceiling ? Infinity : 0;
   for (const b of walls) {
-    if (b.h > top && overlaps(b, x, z, r)) {
-      top = b.h;
+    if (!overlaps(b, x, z, r)) continue;
+    if (!b.carved) {
+      if (!ceiling && limit > 0) result = Math.max(result, b.h);
+      continue;
+    }
+    const i0 = Math.floor((half + Math.max(x - r, b.x - b.w / 2)) / VOXEL),
+      i1 = r === 0 ? i0 + 1 : Math.ceil((half + Math.min(x + r, b.x + b.w / 2)) / VOXEL),
+      k0 = Math.floor((half + Math.max(z - r, b.z - b.d / 2)) / VOXEL),
+      k1 = r === 0 ? k0 + 1 : Math.ceil((half + Math.min(z + r, b.z + b.d / 2)) / VOXEL),
+      levels = Math.ceil(b.h / VOXEL),
+      first = ceiling ? Math.ceil(limit / VOXEL) : Math.min(levels, Math.ceil(limit / VOXEL)) - 1;
+    for (let j = first; j >= 0 && j < levels; j += ceiling ? 1 : -1) {
+      const surface = ceiling ? j * VOXEL : Math.min(b.h, (j + 1) * VOXEL);
+      if (ceiling ? surface >= result : surface <= result) break;
+      for (let k = k0; k < k1; k++)
+        for (let i = i0; i < i1; i++)
+          if (!broken[voxelIndex(i, j, k)]) result = surface;
     }
   }
-
-  return top;
+  return result;
 }
 
-// 投げもの用：半径rで見た地面や壁の上面
-export const topAt = wallTop;
+export function topAt(x: number, z: number, r: number, limit = Infinity) {
+  return wallSurface(x, z, r, limit, false);
+}
 
-// 足元の高さ。箱の上にいる時は、その箱の高さになる
-export function floorAt(x: number, z: number) {
-  return wallTop(x, z, actorRadius);
+export function ceilingAt(x: number, z: number, r: number, head: number) {
+  return brokenList.length ? wallSurface(x, z, r, head - 1e-7, true) : Infinity;
+}
+
+export function floorAt(x: number, z: number, feet?: number) {
+  if (feet !== undefined) return topAt(x, z, actorRadius, feet + 1e-7);
+  if (brokenList.length && !blocked(x, z)) return 0;
+  return topAt(x, z, actorRadius);
 }
 
 export const platforms: {
@@ -237,12 +261,13 @@ export function blocked(
   z: number,
   y = 0,
   r = actorRadius,
+  height = standingHeight,
 ) {
-  return wallTop(x, z, r) > y;
+  return topAt(x, z, r, y + height - 1e-7) > y + 1e-7;
 }
 
-export function canMoveTo(x: number, z: number, y: number) {
-  return !blocked(x, z, y);
+export function canMoveTo(x: number, z: number, y: number, height = standingHeight) {
+  return !blocked(x, z, y, actorRadius, height);
 }
 
 // ============================================================
@@ -316,7 +341,7 @@ export function trace(
 // PENETRATION
 // ============================================================
 
-// 壁は VOXEL(m) の立方体の単位で壊れる。broken は描画の3Dテクスチャにもそのまま使う
+// Rendering, raycasts and movement share the same voxel occupancy grid.
 export const VOXEL = 0.25,
   GRID = mapSize / VOXEL, // 横と奥行き
   LEVELS = 20; // 高さ (5m)
@@ -369,9 +394,8 @@ export function carve(x: number, y: number, z: number, radius: number, bullet?: 
         broken[at] = 255;
         brokenList.push(at);
         changed = true;
-        const cx = (i + 0.5) * VOXEL - half, cz = (k + 0.5) * VOXEL - half;
-        for (const b of walls)
-          if (Math.abs(cx - b.x) < b.w / 2 && Math.abs(cz - b.z) < b.d / 2) b.carved = true;
+        wall.carved = true;
+        wall.version = wallDamage.version + 1;
       }
   if (changed) wallDamage.version++;
   return changed;

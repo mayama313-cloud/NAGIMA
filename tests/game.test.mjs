@@ -548,56 +548,51 @@ test("higher bot level corrects an identical aim error faster", () => {
   };
   assert.ok(remainingError(5) < remainingError(1));
 });
-test("combat movement control unlocks step at level 3 and crouch at level 4", () => {
-  const control = (level, reload = 0) => {
-    start(true, 1);
-    setBotDifficulty(level);
-    s.count = 2;
-    Object.assign(p, {
-      team: 2,
-      hp: 100,
-      x: 0,
-      y: 0,
-      z: 3,
-      eye: 1.6,
-      yaw: Math.PI,
-      pitch: 0,
-      safe: 0,
-    });
-    const bot = actors[1];
-    Object.assign(bot, {
-      team: 1,
-      hp: 100,
-      x: 0,
-      y: 0,
-      z: 6,
-      eye: 1.6,
-      yaw: 0,
-      safe: 0,
-      target: -1,
-      aimTarget: -1,
-      reaction: 1000,
-      cool: 1000,
-      reload,
-    });
-    s.tick = botProfile(level).scanTicks - 1;
-    const random = Math.random;
-    Math.random = () => 0;
-    try {
-      updateBot(bot);
-    } finally {
-      Math.random = random;
-      setBotDifficulty(3);
+test("visible enemies trigger stationary shots alternating with lateral steps", () => {
+  try {
+    for (const [level, gun] of [[1, 0], [3, 2], [6, 0], [6, 1]]) {
+      start(true, 1);
+      setBotDifficulty(level);
+      s.count = 2;
+      s.carrier = -1;
+      Object.assign(p, { team: 1, hp: 10000, x: 0, y: 0, z: 2, safe: 0 });
+      const bot = actors[1];
+      Object.assign(bot, {
+        team: 2, gun, x: 0, y: 0, z: 5, yaw: 0, pitch: 0, vx: 1, vz: -2,
+        safe: 0, switchTicks: 12, cool: 0, reload: 0, target: -1, nade: -1,
+      });
+      bot.ammo[gun] = 10;
+      s.tick = botProfile(level).scanTicks - 2;
+      let shots = 0, side = 0, previousSide = 0;
+      for (let i = 0; i < 500 && shots < 3; i++) {
+        const { x, z } = bot, ammo = bot.ammo[gun];
+        const dx = p.x - x, dz = p.z - z;
+        tick();
+        assert.equal(bot.target, p.id);
+        if (bot.ammo[gun] < ammo) {
+          assert.equal(Math.hypot(bot.vx, bot.vz), 0);
+          assert.equal(Math.hypot(bot.x - x, bot.z - z), 0);
+          if (shots > 0) {
+            assert.ok(side);
+            if (previousSide) assert.equal(side, -previousSide);
+            previousSide = side;
+            side = 0;
+          }
+          shots++;
+        } else if (bot.x !== x || bot.z !== z) {
+          assert.ok(shots > 0);
+          const mx = bot.x - x, mz = bot.z - z;
+          assert.ok(Math.abs(dx * mx + dz * mz) < 1e-10);
+          const currentSide = Math.sign(dx * mz - dz * mx);
+          if (side) assert.equal(currentSide, side);
+          side = currentSide;
+        }
+      }
+      assert.equal(shots, 3);
     }
-    return { strafeUntil: bot.strafeUntil, crouchUntil: bot.crouchUntil, eye: bot.eye };
-  };
-  assert.equal(control(1).strafeUntil, 0);
-  assert.ok(control(3).strafeUntil > 0);
-  const advanced = control(4);
-  assert.ok(advanced.strafeUntil > 0);
-  assert.ok(advanced.crouchUntil > 0);
-  assert.ok(advanced.eye < 1.6);
-  assert.ok(control(5, 1).strafeUntil > 0);
+  } finally {
+    setBotDifficulty(3);
+  }
 });
 test("bots investigate remembered gunshot positions without seeing the shooter", () => {
   start(false, 1);

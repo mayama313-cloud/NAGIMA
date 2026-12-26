@@ -1,5 +1,5 @@
 // 投げものの種類・飛び方・煙と炎の範囲。効果（ダメージなど）は game.ts
-import { topAt, mapSize } from "./world.ts";
+import { topAt, blocked, ceilingAt, mapSize } from "./world.ts";
 const limit = mapSize / 2 - 0.2;
 
 export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ"],
@@ -61,14 +61,19 @@ export function stepNade(n: Nade, dt: number) {
   let floorHit = false;
   n.age++;
   const nx = Math.max(-limit, Math.min(limit, n.x + n.vx * dt));
-  if (topAt(nx, n.z, size) > n.y) n.vx *= -0.45;
+  if (blocked(nx, n.z, n.y - size, size, size * 2)) n.vx *= -0.45;
   else n.x = nx;
   const nz = Math.max(-limit, Math.min(limit, n.z + n.vz * dt));
-  if (topAt(n.x, nz, size) > n.y) n.vz *= -0.45;
+  if (blocked(n.x, nz, n.y - size, size, size * 2)) n.vz *= -0.45;
   else n.z = nz;
   n.vy -= nadeTuning.gravity * dt;
+  const floor = topAt(n.x, n.z, size, n.y) + size;
+  const ceiling = n.vy > 0 ? ceilingAt(n.x, n.z, size, n.y + size) : Infinity;
   n.y += n.vy * dt;
-  const floor = topAt(n.x, n.z, size) + size;
+  if (n.y + size > ceiling) {
+    n.y = ceiling - size;
+    n.vy *= -0.4;
+  }
   if (n.y <= floor) {
     n.y = floor;
     floorHit = true;

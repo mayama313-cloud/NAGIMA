@@ -1,6 +1,8 @@
 import { latency } from "./latency.ts";
 import {
   floorAt,
+  ceilingAt,
+  standingHeight,
   blocked,
   canMoveTo,
   actorRadius,
@@ -310,20 +312,7 @@ class Actor {
   walkUntil = 0;
   walkDecisionTick = 0;
   strafeUntil = 0;
-  strafeCooldown = 0;
-  // Visibility-triggered peek movement. 1=normal, 2=overpeek, 3=jiggle-out, 4=jiggle-return.
-  peekMode = 0;
-  peekUntil = 0;
-  peekReturnUntil = 0;
-  peekCooldown = 0;
-  peekBlocked = 0;
-  peekWasVisible = false;
-  peekVisibilityInitialized = false;
-  peekTarget = -1;
-  peekDirX = 0;
-  peekDirZ = 0;
-  peekSideX = 0;
-  peekSideZ = 0;
+  strafeSide = 1;
   crouchUntil = 0;
   crouchCooldown = 0;
   goal = 0;
@@ -781,7 +770,7 @@ function updateDroppedWeapons() {
     let vx = drop.vx ?? 0,
       vy = drop.vy ?? 0,
       vz = drop.vz ?? 0;
-    const ground = floorAt(drop.x, drop.z),
+    const ground = floorAt(drop.x, drop.z, drop.y),
       grounded = drop.y <= ground + 0.001 && vy <= 0,
       nx = drop.x + vx * dt,
       nz = drop.z + vz * dt;
@@ -789,7 +778,7 @@ function updateDroppedWeapons() {
     else vx = 0;
     if (canMoveTo(drop.x, nz, drop.y)) drop.z = nz;
     else vz = 0;
-    const floor = floorAt(drop.x, drop.z);
+    const floor = floorAt(drop.x, drop.z, drop.y);
     if (grounded) {
       drop.y = floor;
       vy = 0;
@@ -1120,12 +1109,8 @@ function spawn(a: Actor) {
   a.preAim = undefined;
   a.preAimUntil = a.errorYaw = a.errorPitch = 0;
   a.walkUntil = a.walkDecisionTick = 0;
-  a.strafeUntil = a.strafeCooldown = a.crouchUntil = a.crouchCooldown = 0;
-  a.peekMode = a.peekUntil = a.peekReturnUntil = a.peekCooldown = a.peekBlocked = 0;
-  a.peekWasVisible = false;
-  a.peekVisibilityInitialized = false;
-  a.peekTarget = -1;
-  a.peekDirX = a.peekDirZ = a.peekSideX = a.peekSideZ = 0;
+  a.strafeUntil = a.crouchUntil = a.crouchCooldown = 0;
+  a.strafeSide = a.id % 2 ? 1 : -1;
   a.botJumpUntil = a.botJumpCooldown = a.botJumpBlocked = 0;
   a.crateGoalX = a.crateGoalZ = NaN;
   a.crateUntil = a.crateCooldown = 0;
@@ -1272,7 +1257,7 @@ export function spread(a: Actor) {
     (a.gun === 1 && !scoped ? 0.14 : 0) +
     v * (a.gun === 2 ? 0.055 : a.gun === 0 ? 0.052 : a.gun === 5 ? 0.049 : a.gun === 6 ? 0.065 : 0.059) +
     a.bloom +
-    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.085 : 0)
+    (a.y > floorAt(a.x, a.z, a.y) + 0.01 ? 0.085 : 0)
   );
 }
 
@@ -1601,7 +1586,7 @@ function detonate(n: Nade) {
     // ダメージを与えた後で、壁を大きく吹き飛ばす
     if (carve(n.x, n.y, n.z, 0)) removeFloatingMarks();
   } else {
-    const y = topAt(n.x, n.z, 0.1),
+    const y = topAt(n.x, n.z, 0.08, n.y),
       near = (zone: { x: number; z: number }) => Math.hypot(zone.x - n.x, zone.z - n.z) < 3.5;
     if (n.type === SMOKE) {
       for (let i = zones.length - 1; i >= 0; i--)
@@ -1731,14 +1716,14 @@ function startFinisher(a: Actor, b: Actor) {
   a.yaw = b.yaw = yaw;
   a.pitch = b.pitch = 0;
   a.eye = b.eye = 1.6;
-  a.y = floorAt(a.x, a.z);
-  b.y = floorAt(b.x, b.z);
+  a.y = floorAt(a.x, a.z, a.y);
+  b.y = floorAt(b.x, b.z, b.y);
   const x = b.x - Math.sin(yaw) * 0.75,
     z = b.z + Math.cos(yaw) * 0.75;
-  if (canMoveTo(x, z, a.y)) {
+  if (canMoveTo(x, z, a.y, bodyHeight(a))) {
     a.x = x;
     a.z = z;
-    a.y = floorAt(x, z);
+    a.y = floorAt(x, z, a.y);
   }
   a.vx = a.vy = a.vz = b.vx = b.vy = b.vz = 0;
   a.use = b.use = 0;
@@ -1858,8 +1843,15 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
   };
 }
 
+const bodyHeight = (a: Actor) => Math.min(standingHeight, a.eye + 0.15);
+function updateEye(a: Actor, low: boolean, rate: number) {
+  const next = a.eye + ((low ? 1.07 : 1.6) - a.eye) * rate;
+  const ceiling = next > a.eye ? ceilingAt(a.x, a.z, actorRadius, a.y + bodyHeight(a)) : Infinity;
+  a.eye = Math.min(next, ceiling - a.y - 0.15);
+}
+
 function actorCanMoveTo(a: Actor, x: number, z: number) {
-  if (!canMoveTo(x, z, a.y)) return false;
+  if (!canMoveTo(x, z, a.y, bodyHeight(a))) return false;
   const minimum = actorRadius * 2;
   for (const other of actors) {
     if (other === a || other.id >= s.count || other.hp <= 0 ||
@@ -1875,7 +1867,7 @@ function actorCanMoveTo(a: Actor, x: number, z: number) {
 export function cameraPosition(seconds: number, yaw: number) {
   if (!seconds || !p.hp || s.end || planting(p) || defusing(p) || p.finisher || p.heldBy >= 0)
     return p;
-  const floor = floorAt(p.x, p.z);
+  const floor = floorAt(p.x, p.z, p.y);
   const launching = input.jump && p.y === floor && p.vy === 0 &&
     (jumpDeadline === Infinity || performance.now() <= jumpDeadline);
   const grounded = !launching && p.y <= floor + 0.001 && p.vy <= 0;
@@ -1884,11 +1876,12 @@ export function cameraPosition(seconds: number, yaw: number) {
   if (actorCanMoveTo(p, x + vx * dt, z)) x += vx * seconds;
   if (actorCanMoveTo(p, x, z + vz * dt)) z += vz * seconds;
   const vy = launching ? jumpSpeed : p.vy;
-  const y = grounded ? p.y : Math.max(floor, p.y + (vy - 18 * dt) * seconds);
+  const headroom = vy > 0 ? ceilingAt(x, z, actorRadius, p.y + bodyHeight(p)) - bodyHeight(p) : Infinity;
+  const y = grounded ? p.y : clamp(p.y + (vy - 18 * dt) * seconds, floor, headroom);
   return { x, y, z };
 }
 function move(a: Actor, x = 0, z = 0, v = 0) {
-  const ground = floorAt(a.x, a.z),
+  const ground = floorAt(a.x, a.z, a.y),
     grounded = a.y <= ground + 0.001 && a.vy <= 0;
   let silent = false;
   if (a === p) {
@@ -1901,11 +1894,19 @@ function move(a: Actor, x = 0, z = 0, v = 0) {
   if (Math.hypot(a.vx, a.vz) < 1e-8) a.vx = a.vz = 0;
   const nx = a.x + a.vx * dt,
     nz = a.z + a.vz * dt;
-  if (actorCanMoveTo(a, nx, a.z)) a.x = nx;
-  else a.vx = 0;
-  if (actorCanMoveTo(a, a.x, nz)) a.z = nz;
-  else a.vz = 0;
-  const floor = floorAt(a.x, a.z);
+  // A combat step must stop at an obstacle instead of sliding toward the enemy.
+  const canMoveX = actorCanMoveTo(a, nx, a.z),
+    canMoveZ = actorCanMoveTo(a, canMoveX ? nx : a.x, nz);
+  if (a !== p && s.tick < a.strafeUntil && (!canMoveX || !canMoveZ)) {
+    a.vx = a.vz = 0;
+    a.strafeUntil = s.tick;
+  } else {
+    if (canMoveX) a.x = nx;
+    else a.vx = 0;
+    if (canMoveZ) a.z = nz;
+    else a.vz = 0;
+  }
+  const floor = floorAt(a.x, a.z, a.y);
   if (grounded && Math.abs(ground - floor) <= 0.22) {
     a.y = floor;
     a.vy = 0;
@@ -1922,7 +1923,12 @@ function move(a: Actor, x = 0, z = 0, v = 0) {
       a.apexCrouchUsed = true;
     }
     a.vy -= 18 * dt;
+    const ceiling = a.vy > 0 ? ceilingAt(a.x, a.z, actorRadius, a.y + bodyHeight(a)) : Infinity;
     a.y += a.vy * dt;
+    if (a.y + bodyHeight(a) > ceiling) {
+      a.y = ceiling - bodyHeight(a);
+      a.vy = 0;
+    }
     if (a.y <= floor) {
       if (a.vy < -3) sound(a, 10);
       a.vy = 0;
@@ -1965,17 +1971,17 @@ function resolveActorCollisions() {
           nz = dz / distance,
           halfX = nx * push * 0.5,
           halfZ = nz * push * 0.5,
-          canA = canMoveTo(a.x + halfX, a.z + halfZ, a.y),
-          canB = canMoveTo(b.x - halfX, b.z - halfZ, b.y);
+          canA = canMoveTo(a.x + halfX, a.z + halfZ, a.y, bodyHeight(a)),
+          canB = canMoveTo(b.x - halfX, b.z - halfZ, b.y, bodyHeight(b));
         if (canA && canB) {
           a.x += halfX;
           a.z += halfZ;
           b.x -= halfX;
           b.z -= halfZ;
-        } else if (canA && canMoveTo(a.x + nx * push, a.z + nz * push, a.y)) {
+        } else if (canA && canMoveTo(a.x + nx * push, a.z + nz * push, a.y, bodyHeight(a))) {
           a.x += nx * push;
           a.z += nz * push;
-        } else if (canB && canMoveTo(b.x - nx * push, b.z - nz * push, b.y)) {
+        } else if (canB && canMoveTo(b.x - nx * push, b.z - nz * push, b.y, bodyHeight(b))) {
           b.x -= nx * push;
           b.z -= nz * push;
         }
@@ -1984,7 +1990,7 @@ function resolveActorCollisions() {
   }
 }
 function findBotTakeoff(a: Actor, goalX: number, goalZ: number) {
-  const ground = floorAt(a.x, a.z),
+  const ground = floorAt(a.x, a.z, a.y),
     targetFloor = floorAt(goalX, goalZ),
     rise = targetFloor - ground;
   if (rise < 0.22 || rise > botJumpTuning.maxRise) return undefined;
@@ -2019,7 +2025,7 @@ function moveBotJump(a: Actor, speed: number) {
     beforeZ = a.z;
   move(a, x, z, speed);
   if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001 &&
-      a.y === floorAt(a.x, a.z) && a.vy === 0) a.botJumpBlocked++;
+      a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) a.botJumpBlocked++;
   else a.botJumpBlocked = 0;
   if (a.botJumpBlocked >= 3 || s.tick >= a.botJumpUntil ||
       (s.tick > a.botJumpCooldown - 200 + 8 && a.vy === 0)) {
@@ -2048,7 +2054,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   // ① 近くの乗れる木箱へ寄り道してジャンプで乗る判定（スパイク回収・解除接近中は寄り道しない）
   if (!directBombTarget && s.tick < a.crateUntil && Number.isFinite(a.crateGoalX)) {
     const distCrate = Math.hypot(a.crateGoalX - a.x, a.crateGoalZ - a.z);
-    if (distCrate < 0.45 && floorAt(a.x, a.z) > 0.15) {
+    if (distCrate < 0.45 && floorAt(a.x, a.z, a.y) > 0.15) {
       a.crateUntil = 0;
     } else {
       goalX = a.crateGoalX;
@@ -2058,7 +2064,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
     !directBombTarget &&
     s.tick >= a.crateCooldown &&
     a.botJumpUntil <= s.tick &&
-    a.y <= floorAt(a.x, a.z) + 0.02
+    a.y <= floorAt(a.x, a.z, a.y) + 0.02
   ) {
     const threat = a.target >= 0 ? actors[a.target] : undefined;
     const crate = nearbyCrateSpot(
@@ -2121,7 +2127,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
             targetX = px(route);
             targetZ = pz(route);
           }
-        } else if (a.y === floorAt(a.x, a.z) && a.vy === 0) {
+        } else if (a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) {
           a.botJumpTargetX = goalX;
           a.botJumpTargetZ = goalZ;
           a.botJumpUntil = s.tick + botJumpTuning.probeTicks;
@@ -2163,7 +2169,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   let moveX = targetX - a.x,
     moveZ = targetZ - a.z;
   if (!directBombTarget && !needsJump && s.tick >= a.crateUntil && distToBomb > 2.2) {
-    const floor = floorAt(a.x, a.z);
+    const floor = floorAt(a.x, a.z, a.y);
     let pushX = 0,
       pushZ = 0;
     for (let k = 0; k < 8; k++) {
@@ -2224,94 +2230,6 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   }
   return true;
 }
-function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botProfile>, now: number) {
-  if (now < a.peekCooldown || a.peekMode !== 0) return;
-  const level = botDifficulty;
-  let mode = 1;
-  const roll = Math.random();
-  if (level === 3) {
-    mode = roll < 0.24 ? 2 : 1;
-  } else if (level === 4) {
-    mode = roll < 0.28 ? 3 : roll < 0.52 ? 2 : 1;
-  } else if (level === 5) {
-    mode = roll < 0.36 ? 3 : roll < 0.68 ? 2 : 1;
-  } else if (level >= 6) {
-    mode = roll < 0.2 ? 3 : roll < 0.78 ? 2 : 1;
-  }
-
-  const velocity = Math.hypot(a.vx, a.vz);
-  const towardX = target.x - a.x;
-  const towardZ = target.z - a.z;
-  const towardLength = Math.hypot(towardX, towardZ) || 1;
-  const directionX = velocity > 0.2 ? a.vx / velocity : towardX / towardLength;
-  const directionZ = velocity > 0.2 ? a.vz / velocity : towardZ / towardLength;
-  a.peekDirX = directionX;
-  a.peekDirZ = directionZ;
-  const side = Math.random() < 0.5 ? -1 : 1;
-  a.peekSideX = (-towardZ / towardLength) * side;
-  a.peekSideZ = (towardX / towardLength) * side;
-  a.peekMode = mode;
-  a.peekBlocked = 0;
-  if (mode === 3) {
-    a.peekUntil = now + 9 + Math.round(profile.awareness * 5);
-    a.peekReturnUntil = a.peekUntil + 9 + Math.round(profile.awareness * 5);
-  } else if (mode === 2) {
-    a.peekUntil = now + (level >= 6 ? 96 : 58) + Math.round(profile.awareness * 32);
-    a.peekReturnUntil = 0;
-  } else {
-    a.peekUntil = now + 36 + Math.round(profile.awareness * 20);
-    a.peekReturnUntil = 0;
-  }
-  a.peekTarget = target.id;
-  a.peekCooldown = a.peekUntil + (mode === 3 ? 42 : mode === 2 ? 64 : 76) + Math.round((1 - profile.awareness) * 48);
-}
-
-function updateBotPeekMovement(a: Actor, now: number, speed: number) {
-  if (a.peekMode === 0) return false;
-  if (a.peekMode === 3 && now >= a.peekUntil) a.peekMode = 4;
-  if (a.peekMode === 4 && now >= a.peekReturnUntil) {
-    a.peekMode = 0;
-    a.peekTarget = -1;
-    a.peekBlocked = 0;
-    return false;
-  }
-  if ((a.peekMode === 1 || a.peekMode === 2) && now >= a.peekUntil) {
-    a.peekMode = 0;
-    a.peekTarget = -1;
-    a.peekBlocked = 0;
-    return false;
-  }
-  let x = a.peekMode === 3 ? a.peekSideX
-    : a.peekMode === 4 ? -a.peekSideX
-    : a.peekDirX;
-  let z = a.peekMode === 3 ? a.peekSideZ
-    : a.peekMode === 4 ? -a.peekSideZ
-    : a.peekDirZ;
-  if (a.peekMode === 2 && botDifficulty >= 6) {
-    x = a.peekDirX * 0.72 + a.peekSideX * 0.72;
-    z = a.peekDirZ * 0.72 + a.peekSideZ * 0.72;
-  }
-  const beforeX = a.x;
-  const beforeZ = a.z;
-  move(a, x, z, speed);
-  if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001) {
-    a.peekBlocked++;
-    if (a.peekMode === 2 && a.peekBlocked < 10) {
-      move(a, a.peekSideX, a.peekSideZ, speed);
-      if (Math.hypot(a.x - beforeX, a.z - beforeZ) >= 0.001) {
-        a.peekBlocked = 0;
-      }
-      return true;
-    }
-    a.peekMode = 0;
-    a.peekTarget = -1;
-    a.peekBlocked = 0;
-  } else {
-    a.peekBlocked = 0;
-  }
-  return true;
-}
-
 function planting(a: Actor) {
   return (
     s.bomb && !s.planted && s.carrier === a.id &&
@@ -2319,11 +2237,11 @@ function planting(a: Actor) {
     mapInfo.sites.some(
       (p) => Math.abs(a.x - p.x) < p.half && Math.abs(a.z - p.z) < p.half,
     ) &&
-    a.y === floorAt(a.x, a.z) && a.vy === 0
+    a.y === floorAt(a.x, a.z, a.y) && a.vy === 0
   );
 }
 function takeOff() {
-  if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z)) return;
+  if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z, p.y)) return;
   discardJump();
   p.vy = jumpSpeed;
   p.apexCrouch = false;
@@ -2361,7 +2279,7 @@ function player(locked: boolean, now?: number) {
   else if (!p.knifeEquipped && !p.nadeEquipped && input.zoom && p.gun === 6)
     s.zoom = s.zoom ? 0 : 3;
   const low = k.has("ControlLeft") || k.has("ControlRight");
-  p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
+  updateEye(p, low, 0.24);
   latency?.read(s.tick);
   if (input.jump) jumpUntil = s.tick + jumpBufferTicks - 1;
   if (jumpUntil >= 0) {
@@ -2419,7 +2337,7 @@ function botEnemyConfidence(
 }
 
 function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence: number, now: number) {
-  const ground = floorAt(a.x, a.z);
+  const ground = floorAt(a.x, a.z, a.y);
   if (a.jumpPeekState !== 0 || now < a.jumpPeekCooldown ||
       a.y > ground + 0.025 || a.vy > 0.05) return false;
   const dx = targetX - a.x,
@@ -2436,9 +2354,7 @@ function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence
   a.jumpPeekUntil = now + 112;
   a.jumpPeekBlocked = 0;
   a.jumpPeekCooldown = now + 1024 + Math.round((1 - botProfile().awareness) * 512);
-  a.peekMode = 0;
-  a.peekTarget = -1;
-  a.peekBlocked = 0;
+
   a.y = ground;
   a.vy = jumpSpeed;
   a.apexCrouch = false;
@@ -2465,7 +2381,7 @@ function updateBotJumpPeek(a: Actor, now: number, speed: number) {
     dx = a.jumpPeekOriginX - a.x;
     dz = a.jumpPeekOriginZ - a.z;
     const remaining = Math.hypot(dx, dz);
-    if (remaining < 0.14 && a.y === floorAt(a.x, a.z) && a.vy === 0) {
+    if (remaining < 0.14 && a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) {
       a.jumpPeekState = 0;
       a.jumpPeekBlocked = 0;
       return true;
@@ -2528,11 +2444,11 @@ function startDuo(a: Actor, target: Pt, now: number) {
   mate.duoCooldown = a.duoCooldown = now + 512;
   return true;
 }
-function updateDuo(a: Actor, visible: boolean, now: number) {
+function updateDuo(a: Actor, now: number) {
   const duo = a.duo!,
     i = duo.ids.indexOf(a.id),
     mate = actors[duo.ids[1 - i]];
-  if (now >= duo.until || mate.hp <= 0 || (!duo.go && visible)) {
+  if (now >= duo.until || mate.hp <= 0) {
     a.duo = undefined;
     return false;
   }
@@ -2542,30 +2458,29 @@ function updateDuo(a: Actor, visible: boolean, now: number) {
     duo.until = now + 256;
   }
   const goal = duo.go ? duo.peek[i] : duo.hide[i];
-  if (!visible) aimToward(a, duo.target.x, duo.target.z);
-  if ((duo.go && visible) || at(a, goal)) move(a, 0, 0, 0);
+  aimToward(a, duo.target.x, duo.target.z);
+  if (at(a, goal)) move(a, 0, 0, 0);
   else if (!moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed)) a.duo = undefined;
   return true;
 }
-function eliteMove(a: Actor, known: Known | undefined, visible: boolean, now: number) {
+function eliteMove(a: Actor, known: Known | undefined, now: number) {
   if (known) updateStance(a, known, now);
   else a.stance = 0;
   if (known && a.stance < 0 && a.stanceSpot) {
     a.duo = undefined;
-    if (!visible) aimToward(a, known.x, known.z);
+    aimToward(a, known.x, known.z);
     if (Math.hypot(a.x - a.stanceSpot.x, a.z - a.stanceSpot.z) < 0.4) move(a, 0, 0, 0);
     else moveBotTo(a, a.stanceSpot.x, a.stanceSpot.z, movementTuning.runSpeed);
     return true;
   }
-  if (s.bomb && !visible && (s.planted ? a.team === 2 : s.carrier === a.id || s.carrier < 0)) return false;
-  if (a.duo) return updateDuo(a, visible, now);
+  if (s.bomb && (s.planted ? a.team === 2 : s.carrier === a.id || s.carrier < 0)) return false;
+  if (a.duo) return updateDuo(a, now);
   if (!known) return false;
   const distance = Math.hypot(known.x - a.x, known.z - a.z);
-  if (!visible && now >= a.duoCooldown && distance < 22 && startDuo(a, known, now))
-    return updateDuo(a, visible, now);
+  if (now >= a.duoCooldown && distance < 22 && startDuo(a, known, now))
+    return updateDuo(a, now);
   if (a.stance > 0 && a.gun !== 1) {
-    if (!visible) aimToward(a, known.x, known.z);
-    if (visible && distance < 5) return false;
+    aimToward(a, known.x, known.z);
     return moveBotTo(a, known.x, known.z, movementTuning.runSpeed);
   }
   return false;
@@ -2628,11 +2543,11 @@ function joinRally(a: Actor, noise: NoiseEvent, now: number) {
   a.rally = { plan, ...spot };
   a.duo = undefined;
 }
-function updateRally(a: Actor, visible: boolean, now: number) {
+function updateRally(a: Actor, now: number) {
   const rally = a.rally;
   if (!rally) return false;
   const { plan } = rally;
-  if (now >= plan.until || (visible && !plan.go)) {
+  if (now >= plan.until) {
     a.rally = undefined;
     return false;
   }
@@ -2641,15 +2556,11 @@ function updateRally(a: Actor, visible: boolean, now: number) {
     return other.hp <= 0 || other.rally?.plan !== plan || atSpot(other, other.rally.hide);
   }))) plan.go = true;
   const goal = plan.go ? rally.peek : rally.hide;
-  if (!visible) {
-    const targetY = floorAt(plan.target.x, plan.target.z) + 1.5;
-    if (plan.go || hasLineOfSight(a, plan.target.x, targetY, plan.target.z)) {
-      aimToward(a, plan.target.x, plan.target.z);
-    } else {
-      aimToward(a, goal.x, goal.z);
-    }
-  }
-  if (visible || atSpot(a, goal)) move(a, 0, 0, 0);
+  const targetY = floorAt(plan.target.x, plan.target.z) + 1.5;
+  if (plan.go || hasLineOfSight(a, plan.target.x, targetY, plan.target.z))
+    aimToward(a, plan.target.x, plan.target.z);
+  else aimToward(a, goal.x, goal.z);
+  if (atSpot(a, goal)) move(a, 0, 0, 0);
   else if (!moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed)) a.rally = undefined;
   return true;
 }
@@ -2797,8 +2708,6 @@ export function updateBot(a: Actor) {
     move(a, 0, 0, 0);
     return;
   }
-  if (dodgeNade(a)) return;
-  botThrow(a);
   const yaw = a.yaw,
     pitch = a.pitch;
   a.aimYaw = yaw;
@@ -2813,8 +2722,7 @@ function thinkBot(a: Actor) {
   const profile = botProfile(),
     now = s.tick;
   let crouching = now < a.crouchUntil;
-  a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
-  if (updateQuickSwap(a)) return;
+  updateEye(a, crouching, 0.22);
   let nearest = Infinity,
     enemy = -1;
   if ((now + a.id) % profile.scanTicks === 0) {
@@ -2830,6 +2738,7 @@ function thinkBot(a: Actor) {
       }
     }
     if (enemy !== a.target) {
+      a.strafeUntil = 0;
       a.target = enemy;
       a.aimTarget = enemy;
       a.aimHead = enemy >= 0 && Math.random() < profile.headChance;
@@ -2844,6 +2753,15 @@ function thinkBot(a: Actor) {
   }
   const b = actors[a.target],
     personallyVisible = !!b && b.hp > 0 && canSee(a, b);
+  if (personallyVisible) {
+    a.jumpPeekState = a.botJumpUntil = 0;
+    a.duo = a.rally = undefined;
+  } else {
+    a.strafeUntil = 0;
+    if (dodgeNade(a)) return;
+    botThrow(a);
+    if (updateQuickSwap(a)) return;
+  }
   if (a.lastNoiseSerial < noiseSerial) {
     for (const noise of botNoiseEvents) {
       if (
@@ -2911,18 +2829,6 @@ function thinkBot(a: Actor) {
   }
 
   const sniperScoped = isBotScoped(a, now);
-  if (sniperScoped) move(a, 0, 0, 0);
-
-  if (!a.peekVisibilityInitialized) {
-    a.peekVisibilityInitialized = true;
-    a.peekWasVisible = personallyVisible;
-  } else if (personallyVisible && b) {
-    if (!a.peekWasVisible || a.peekTarget !== b.id)
-      startBotPeek(a, b, profile, now);
-    a.peekWasVisible = true;
-  } else {
-    a.peekWasVisible = false;
-  }
 
   const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
   const retrieving = s.bomb && !s.planted && a.team === 1 && s.carrier < 0;
@@ -3013,107 +2919,74 @@ function thinkBot(a: Actor) {
     a.pitch = a.aimPitch;
     if (a.reaction > 0) a.reaction--;
 
-    const currentSpread = spread(a);
-    const spreadReady = currentSpread <= maxSpreadForBotShot(a);
-    const yawError = Math.abs(angleDelta(a.yaw, trueYaw)),
-      pitchError = Math.abs(a.pitch - (desiredPitch - a.errorPitch)),
-      aimReady = yawError <= profile.aimTolerance &&
-        pitchError <= profile.aimTolerance,
-      sniperStable = a.gun !== 1 || (
-        sniperScoped &&
-        Math.hypot(a.vx, a.vz) <= 0.15 &&
-        a.y <= floorAt(a.x, a.z) + 0.02 &&
-        Math.abs(a.vy) <= 0.08
-      );
-
-    // 拡散率が許容値に収まるまで止まって精度を出す（AWPはスコープ覗き込み待ちでも停止）
-    const waitForAccuracy = personallyVisible && (
-      (a.gun === 1 && wantsSniperScope && (!sniperScoped || !spreadReady)) ||
-      (a.gun !== 1 && aimReady && !spreadReady)
+    const recentShot = !personallyVisible && botNoiseEvents.some((noise) =>
+      noise.team !== a.team && isGunshot(noise.id) && now - noise.tick <= 20 &&
+      Math.hypot(noise.x - a.x, noise.z - a.z) <
+        (noise.id === m4Sound ? m4HearingRange : 100),
     );
-    if (waitForAccuracy) {
-      move(a, 0, 0, 0);
-    }
-
-    const canFire = personallyVisible && aimReady && spreadReady && sniperStable &&
-      !a.reaction && !a.cool && canShootNow(a) && a.ammo[a.gun];
-    const threat = personallyVisible && targetFacing(a, b!),
-      recentShot = botNoiseEvents.some((noise) =>
-        noise.team !== a.team && isGunshot(noise.id) && now - noise.tick <= 20 &&
-        Math.hypot(noise.x - a.x, noise.z - a.z) <
-          (noise.id === m4Sound ? m4HearingRange : 100),
-      ),
-      threatened = threat || recentShot || (personallyVisible && distance < 18);
-    if (canFire) shoot(a);
-
-    const nearEnemy = personallyVisible
-      ? distance < 13
-      : shared !== undefined && distance < 15 || now < a.heardUntil && distance < 12;
-    if (nearEnemy && profile.walk > 0 && now >= a.walkDecisionTick) {
-      a.walkDecisionTick = now + 20;
-      if (Math.random() < profile.walk * (threatened ? 0.68 : 0.42))
-        a.walkUntil = now + 32 + Math.round(profile.walk * 40);
-      else a.walkUntil = now;
-    }
-    const walking = now < a.walkUntil,
-      wantsStrafe = profile.step > 0 && threatened &&
-        now >= a.strafeCooldown && Math.random() < profile.step * 0.14,
-      crouchOpportunity = personallyVisible || recentShot ||
+    const crouchOpportunity = personallyVisible || recentShot ||
         (shared !== undefined && distance < 15) ||
         (now < a.heardUntil && distance < 12),
       wantsCrouch = crouchOpportunity && now >= a.crouchCooldown &&
         (now + a.id * 7) % 24 === 0 &&
         Math.random() < 0.18 + profile.crouch * 0.25;
-    if (wantsStrafe) {
-      a.strafeUntil = now + 18 + Math.round(profile.step * 18);
-      a.strafeCooldown = now + 70 + Math.round((1 - profile.step) * 100);
-    }
     if (wantsCrouch) {
       a.crouchUntil = now + 42 + Math.round(profile.crouch * 20);
       a.crouchCooldown = a.crouchUntil + 220 + Math.round((1 - profile.crouch) * 80);
     }
     crouching = now < a.crouchUntil;
-    const moving = now < a.strafeUntil;
     const combatMoveSpeed = crouching
       ? movementTuning.crouchSpeed
       : movementTuning.walkSpeed;
-    const keepOverpeeking = !sniperScoped && elite() && a.peekMode === 2 && now < a.peekUntil;
-    const tactical = (!sniperScoped && updateRally(a, personallyVisible, now)) ||
-      (elite() && (!sniperScoped || a.stance < 0) && !keepOverpeeking &&
-        eliteMove(a, known, personallyVisible, now));
-    const jumpPeeking = sniperScoped || tactical ? false : updateBotJumpPeek(a, now, 3.25);
-    const peeking = sniperScoped || tactical
-      ? false
-      : jumpPeeking || updateBotPeekMovement(a, now, combatMoveSpeed);
-    if (waitForAccuracy || tactical) {
-      // 精度待ちまたは戦術移動中
-    } else if (sniperScoped) {
+
+    if (personallyVisible) {
+      if (now < a.strafeUntil) {
+        // Use the actual sight line, independent of aim lag and target prediction.
+        move(a, -dz * a.strafeSide, dx * a.strafeSide, combatMoveSpeed);
+        return;
+      }
+
+      // Stop before measuring spread. Only a shot can start the next step.
       move(a, 0, 0, 0);
-    } else if (peeking) {
-      // ピーク中の移動
-    } else if (s.planted && a.team !== 1) {
-      moveBotTo(a, s.bx, s.bz, combatMoveSpeed);
-    } else if (moving) {
-      const sign = a.id % 2 ? 1 : -1;
-      move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, combatMoveSpeed);
-    } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil)) {
-      moveBotTo(
-        a,
-        investigateX!,
-        investigateZ!,
-        walking ? movementTuning.walkSpeed : combatMoveSpeed,
-      );
-    } else {
-      move(a, 0, 0, 0);
+      const aimReady = Math.abs(angleDelta(a.yaw, trueYaw)) <= profile.aimTolerance &&
+        Math.abs(a.pitch - (desiredPitch - a.errorPitch)) <= profile.aimTolerance;
+      const sniperStable = a.gun !== 1 || (sniperScoped &&
+        a.y <= floorAt(a.x, a.z, a.y) + 0.02 && Math.abs(a.vy) <= 0.08);
+      const settled = !a.strafeUntil || now >= a.strafeUntil + 10;
+      if (settled && aimReady && sniperStable &&
+          !a.reaction && !a.cool && !a.switchTicks &&
+          canShootNow(a) && a.ammo[a.gun] && spread(a) <= maxSpreadForBotShot(a)) {
+        shoot(a);
+        a.strafeSide *= -1;
+        const stepTicks = 18 + Math.round(profile.step * 18);
+        a.strafeUntil = now + 1 + stepTicks;
+      }
+      return;
     }
+
+    const nearEnemy = (shared !== undefined && distance < 15) ||
+      (now < a.heardUntil && distance < 12);
+    if (nearEnemy && profile.walk > 0 && now >= a.walkDecisionTick) {
+      a.walkDecisionTick = now + 20;
+      if (Math.random() < profile.walk * (recentShot ? 0.68 : 0.42))
+        a.walkUntil = now + 32 + Math.round(profile.walk * 40);
+      else a.walkUntil = now;
+    }
+    if (!sniperScoped && updateRally(a, now)) return;
+    if (elite() && (!sniperScoped || a.stance < 0) && eliteMove(a, known, now)) return;
+    if (sniperScoped) move(a, 0, 0, 0);
+    else if (updateBotJumpPeek(a, now, 3.25)) return;
+    else if (s.planted && a.team !== 1) moveBotTo(a, s.bx, s.bz, combatMoveSpeed);
+    else moveBotTo(a, investigateX!, investigateZ!,
+      now < a.walkUntil ? movementTuning.walkSpeed : combatMoveSpeed);
     return;
   }
   const clueX = shared?.x ?? (now < a.heardUntil ? a.heardX : undefined);
   const clueZ = shared?.z ?? (now < a.heardUntil ? a.heardZ : undefined);
   const hasClue = clueX !== undefined && clueZ !== undefined;
-  if (updateRally(a, false, now)) return;
+  if (updateRally(a, now)) return;
   if (updateChallenge(a)) return;
-  if (!retrieving && elite() && eliteMove(a, known, false, now)) return;
+  if (!retrieving && elite() && eliteMove(a, known, now)) return;
   if (!retrieving && elite() && !hasClue && updateAmbush(a, now)) return;
   if (updateCtHold(a, now, hasClue, clueX, clueZ)) return;
   if (a.aimTarget !== -1) {
@@ -3121,11 +2994,6 @@ function thinkBot(a: Actor) {
     a.target = -1;
   }
   if (updateBotJumpPeek(a, now, 3.25)) return;
-  if (a.peekMode !== 0 && updateBotPeekMovement(
-    a,
-    now,
-    now < a.crouchUntil ? movementTuning.crouchSpeed : 3.5,
-  )) return;
   if (s.bomb && !retrieving && updateBotPickup(a)) return;
   if (updateTAttack(a, now, clueX, clueZ)) return;
 
@@ -3419,13 +3287,6 @@ function approachAngle(from: number, to: number, amount: number) {
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
-function targetFacing(observer: Actor, target: Actor) {
-  const dx = observer.x - target.x,
-    dz = observer.z - target.z,
-    distance = Math.hypot(dx, dz) || 1,
-    facing = (dx * Math.sin(target.yaw) - dz * Math.cos(target.yaw)) / distance;
-  return facing > 0.68;
-}
 function win(team: number) {
   if (!s.bomb || s.winner || s.matchWinner) return;
   s.winner = team;
@@ -3455,7 +3316,7 @@ export function defusing(a: Actor) {
   if (
     (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 >= 4.5 ||
     Math.abs(a.y - floor) >= 1.3 ||
-    a.y !== floorAt(a.x, a.z) ||
+    a.y !== floorAt(a.x, a.z, a.y) ||
     a.vy !== 0 ||
     trace(a.x, a.y + 0.7, a.z, s.bx - a.x, floor - a.y - 0.5, s.bz - a.z) < 1
   ) return false;
@@ -3478,7 +3339,7 @@ function objective(planter: number) {
     if (
       can &&
       !a.finisher && a.heldBy < 0 &&
-      a.y === floorAt(a.x, a.z) &&
+      a.y === floorAt(a.x, a.z, a.y) &&
       (s.planted || i !== 0 || input.keys.has("KeyE"))
     ) {
       if (a.use === 0) sound(a, s.planted ? 16 : 17);
