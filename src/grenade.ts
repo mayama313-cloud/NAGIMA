@@ -1,5 +1,6 @@
 // 投げものの種類・飛び方・煙と炎の範囲。効果（ダメージなど）は game.ts
-import { topAt } from "./world.ts";
+import { topAt, mapSize } from "./world.ts";
+const limit = mapSize / 2 - 0.2;
 
 export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ"],
   nadePrices = [200, 300, 300, 400];
@@ -18,12 +19,18 @@ export type Nade = {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   age: number;
+  dud?: boolean;
   land?: { x: number; y: number; z: number; ticks: number };
   landTick?: number;
 };
 export type Zone = {
-  type: number; owner: number; x: number; y: number; z: number; age: number; life: number; r: number;
+  type: number; owner: number; x: number; y: number; z: number;
+  age: number; life: number; r: number;
+  clearedUntil?: number;
 };
+export function isSmokeCleared(zone: Zone): boolean {
+  return zone.type === SMOKE && zone.clearedUntil !== undefined && zone.age < zone.clearedUntil;
+}
 export const nades: Nade[] = [];
 export const zones: Zone[] = [];
 // 爆発の見た目用
@@ -49,13 +56,14 @@ export function makeNade(type: number, owner: number, team: number, x: number, y
 }
 // 1tick進める。起爆する時は true
 export function stepNade(n: Nade, dt: number) {
+  if (n.dud) return false;
   const size = 0.08;
   let floorHit = false;
   n.age++;
-  const nx = Math.max(-21.8, Math.min(21.8, n.x + n.vx * dt));
+  const nx = Math.max(-limit, Math.min(limit, n.x + n.vx * dt));
   if (topAt(nx, n.z, size) > n.y) n.vx *= -0.45;
   else n.x = nx;
-  const nz = Math.max(-21.8, Math.min(21.8, n.z + n.vz * dt));
+  const nz = Math.max(-limit, Math.min(limit, n.z + n.vz * dt));
   if (topAt(n.x, nz, size) > n.y) n.vz *= -0.45;
   else n.z = nz;
   n.vy -= nadeTuning.gravity * dt;
@@ -92,7 +100,7 @@ export function smokeBlocks(ax: number, ay: number, az: number, bx: number, by: 
     length = dx * dx + dy * dy + dz * dz;
   if (length < 1.44) return false; // ごく近距離は煙の中でも見える
   for (const zone of zones) {
-    if (zone.type !== SMOKE) continue;
+    if (zone.type !== SMOKE || isSmokeCleared(zone)) continue;
     const cy = zone.y + 1,
       t = Math.max(0, Math.min(1, ((zone.x - ax) * dx + (cy - ay) * dy + (zone.z - az) * dz) / length)),
       r = zone.r * Math.min(1, zone.age / 80);

@@ -11,11 +11,13 @@ import {
   trace,
   penetrate,
   topAt,
-  addHole,
-  clearHoles,
+  carve,
+  resetWalls,
+  isBroken,
   type Surface,
   getCtAngles,
   mapInfo,
+  mapSize,
   type CtAngle,
 } from "./world.ts";
 import {
@@ -26,6 +28,9 @@ import {
   retreatSpot,
   peekSpot,
   objectiveSpot,
+  nearbyCrateSpot,
+  openLanePoint,
+  wallClearance,
   type Pt,
 } from "./tactics.ts";
 import { legPose } from "./pose.ts";
@@ -35,23 +40,26 @@ import {
 } from "./grenade.ts";
 
 export const dt = 1 / 128,
-  guns = ["AK", "AWP", "Pistol", "Deagle", "BirdStone", "M4A1"],
-  weaponPrices = [3500, 5000, 0, 1000, 2000, 2800],
+  guns = ["AK", "AWP", "Pistol", "Deagle", "BirdStone", "M4A1", "Quarten"],
+  weaponPrices = [3500, 4000, 0, 1000, 2000, 2800, 4500],
   armorPrice = 1000,
   bruteArmorPrice = 4000,
-  cap = [30, 5, 9, 7, 6, 20],
-  damage = [39, 145, 27, 68, 13, 35], // BirdStoneは1発あたり
-  headDamage = [176, 200, 88, 182, 26, 140],
-  delay = [13, 175, 16, 32, 110, 11],
-  equipTicks = [52, 103, 13, 26, 77, 48],
-  kick = [0.016, 0.061, 0.008, 0.044, 0.05, 0.013];
-// 銃の貫通力（AK, AWP, Pistol, Deagle, BirdStone）。壁の材質は world.ts の materials
-export const penetrationPower = [0.65, 1.2, 0.25, 1, 0.3, 0.6];
+  crackArmorPrice = 5000,
+  cap = [30, 5, 9, 7, 6, 20, 25],
+  damage = [39, 145, 27, 68, 13, 35, 65], // BirdStoneは1発あたり
+  headDamage = [206, 260, 88, 182, 26, 140, 255],
+  delay = [13, 175, 16, 32, 110, 11, 24],
+  equipTicks = [52, 103, 13, 26, 77, 48, 60],
+  kick = [0.026, 0.071, 0.018, 0.044, 0.05, 0.02, 0.028];
+// 銃の貫通力（AK, AWP, Pistol, Deagle, BirdStone, M4A1）。壁の材質は world.ts の materials
+export const penetrationPower = [0.75, 1.5, 0.25, 1.2, 0.3, 0.6, 1.35];
 // BirdStoneが弾を1発込める時間（他の銃の全弾装填は reloadTicks）
 export const reloadTicks = 230,
   shellReloadTicks = 64;
+// 予備の数。BirdStoneは弾の数、それ以外はマガジンの本数
+export const reserveMax = [3, 2, 3, 2, 32, 3, 3];
 export const reloadTimeOf = (gun: number) =>
-  gun === 4 ? shellReloadTicks : gun === 5 ? 200 : reloadTicks;
+  gun === 4 ? shellReloadTicks : gun === 5 ? 200 : gun === 6 ? 290 : reloadTicks;
 const isRifle = (gun: number) => gun === 0 || gun === 5;
 // 壁の弾痕。描画は view.ts
 export const impacts = Array.from({ length: 192 }, () => ({
@@ -64,16 +72,22 @@ export const bloodHits = Array.from({ length: 64 }, () => ({
   serial: 0, tick: 0, target: 0, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, head: false,
 }));
 let bloodSerial = 0;
-const holeRadius = [0.09, 0.14, 0.05, 0.12, 0.04, 0.08];
+// 弾が壁を削る半径(m)
+const carveRadius = [0.38, 0.55, 0.32, 0.5, 0.32, 0.36, 0.44];
+// 壊れた部分に残っている弾痕を消す
+function removeFloatingMarks() {
+  for (const m of impacts)
+    if (m.serial && isBroken(m.x - m.nx * 0.05, m.y - m.ny * 0.05, m.z - m.nz * 0.05)) m.serial = 0;
+}
 function clearImpacts() {
-  clearHoles();
+  resetWalls();
   for (const impact of impacts) impact.serial = 0;
   for (const hit of bloodHits) hit.serial = 0;
 }
 // stillTicks以上止まった後は、quietDistance(m)走るまで足音が鳴らない
 export const footstepTuning = { stepDistance: 2.15, quietDistance: 1.1, stillTicks: 32 };
 export const shotgunPellets = 10;
-export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4 || gun === 5;
+export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4 || gun === 5 || gun === 6;
 // BirdStoneの散弾が収まる円の半径（ラジアン）
 export const shotgunCone = (a: Actor) => 0.055 + (spread(a) - 0.001) * 0.5;
 export type DroppedWeapon = {
@@ -86,6 +100,7 @@ export type DroppedWeapon = {
   vy?: number;
   vz?: number;
   ammo: number; // 落とした時点の残弾
+  reserve: number; // 落とした時点の予備
 };
 export const droppedWeapons: DroppedWeapon[] = [];
 let nextDropId = 1;
@@ -132,14 +147,14 @@ export const knifeStats = {
   cooldownTicks: 48,
   swingTicks: 24,
 };
-export const visionTuning = { playerRange: 32, playerFov: 76 };
+export const visionTuning = { playerRange: 32, playerFov: 85 };
 export const botDifficultyProfiles = [
-  { reactionSeconds: 0.34, scanTicks: 12, viewRange: 25, viewFov: 105, aimRate: 1.5, initialError: 0.12, tracking: 0.12, prediction: 0.3, aimTolerance: 0.04, headChance: 0.04, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0, crouch: 0.12, walk: 0 },
-  { reactionSeconds: 0.2, scanTicks: 9, viewRange: 30, viewFov: 120, aimRate: 2.5, initialError: 0.09, tracking: 0.3, prediction: 0.42, aimTolerance: 0.032, headChance: 0.12, hearing: 0.72, noiseError: 0.7, awareness: 0.48, step: 0.08, crouch: 0.2, walk: 0.2 },
-  { reactionSeconds: 0.18, scanTicks: 6, viewRange: 36, viewFov: 145, aimRate: 3.5, initialError: 0.06, tracking: 0.52, prediction: 0.58, aimTolerance: 0.022, headChance: 0.28, hearing: 0.88, noiseError: 0.5, awareness: 0.68, step: 0.36, crouch: 0.3, walk: 0.48 },
-  { reactionSeconds: 0.15, scanTicks: 4, viewRange: 42, viewFov: 160, aimRate: 4.5, initialError: 0.045, tracking: 0.72, prediction: 0.62, aimTolerance: 0.015, headChance: 0.58, hearing: 1, noiseError: 0.3, awareness: 0.84, step: 0.68, crouch: 0.4, walk: 0.72 },
-  { reactionSeconds: 0.13, scanTicks: 2, viewRange: 48, viewFov: 170, aimRate: 6, initialError: 0.025, tracking: 0.9, prediction: 0.88, aimTolerance: 0.009, headChance: 0.82, hearing: 1, noiseError: 0.1, awareness: 0.96, step: 0.9, crouch: 0.68, walk: 0.9 },
-  { reactionSeconds: 0.07, scanTicks: 1, viewRange: 62, viewFov: 180, aimRate: 8, initialError: 0.008, tracking: 0.99, prediction: 1, aimTolerance: 0.006, headChance: 0.94, hearing: 1, noiseError: 0, awareness: 1, step: 1, crouch: 0.8, walk: 1 },
+  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 24, viewFov: 70, aimRate: 1.6, initialError: 0.14, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.08, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
+  { reactionSeconds: 0.28, scanTicks: 9,  viewRange: 25, viewFov: 73, aimRate: 2.1, initialError: 0.11, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.16, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
+  { reactionSeconds: 0.22, scanTicks: 6,  viewRange: 26, viewFov: 75, aimRate: 2.7, initialError: 0.08, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.26, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
+  { reactionSeconds: 0.17, scanTicks: 4,  viewRange: 28, viewFov: 80, aimRate: 3.3, initialError: 0.055, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.38, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
+  { reactionSeconds: 0.13, scanTicks: 2,  viewRange: 30, viewFov: 85, aimRate: 4.0, initialError: 0.035, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.52, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
+  { reactionSeconds: 0.09, scanTicks: 1,  viewRange: 32, viewFov: 85, aimRate: 4.8, initialError: 0.020, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.68, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
 ];
 export let botDifficulty = 3;
 export function setBotDifficulty(level: number) {
@@ -157,8 +172,8 @@ export const botJumpTuning = {
 export const names = ["YOU", "Sora", "Kite", "Nagi", "Haku", "Isla", "Reef", "Mina", "Rin", "Toma"];
 const patrol = mapInfo.patrol;
 const spawns: { x: number; z: number }[] = [];
-for (let x = -20.5; x <= 21; x += 2)
-  for (let z = -20.5; z <= 21; z += 2)
+for (let x = 1.5 - mapSize / 2; x <= mapSize / 2 - 1; x += 2)
+  for (let z = 1.5 - mapSize / 2; z <= mapSize / 2 - 1; z += 2)
     if (!blocked(x, z, 0, 0.48) && !floorAt(x, z)) spawns.push({ x, z });
 // AKの反動（発射順、ラジアン）。4発目までは軽く、5発目から急に跳ね上がり、後半は左右に振れる
 const akPitch = [
@@ -243,6 +258,7 @@ class Actor {
   primaryGun = -1;
   sideGun = 2;
   ammo = new Int16Array(cap);
+  reserve = new Int16Array(reserveMax);
   cool = 0;
   switchTicks = 0;
   knifeOwned = true;
@@ -273,7 +289,7 @@ class Actor {
   aimPitch = 0;
   aimTarget = -1;
   aimHead = false;
-  // Bot AWP scope-in state. The timer is restarted when its visible target changes.
+  // Bot AWP scope-in state.
   sniperScopeTarget = -1;
   sniperScopeUntil = 0;
   lastNoiseSerial = 0;
@@ -300,6 +316,7 @@ class Actor {
   peekUntil = 0;
   peekReturnUntil = 0;
   peekCooldown = 0;
+  peekBlocked = 0;
   peekWasVisible = false;
   peekVisibilityInitialized = false;
   peekTarget = -1;
@@ -322,6 +339,10 @@ class Actor {
   botJumpBlocked = 0;
   botJumpTargetX = 0;
   botJumpTargetZ = 0;
+  crateGoalX = NaN;
+  crateGoalZ = NaN;
+  crateUntil = 0;
+  crateCooldown = 0;
   overpeekUntil = 0;
   overpeekCooldown = 0;
   overpeekTarget = -1;
@@ -340,6 +361,7 @@ class Actor {
   jumpPeekConfidence = 0;
   jumpPeekDecisionTick = 0;
   diedLastRound = false;
+  nadeBought = false; // このラウンドに投げものを買ったか
   finisher = 0;
   finisherTarget = -1;
   heldBy = -1;
@@ -411,8 +433,6 @@ export const input = {
   sens: 1,
   mult: 0.75,
 };
-// Keep only the newest press. The browser deadline also bounds long stalls
-// where the fixed-step catch-up loop discards part of the elapsed time.
 export const jumpBufferTicks = 12;
 const jumpSpeed = 6.2,
   apexCrouchImpulse = 1.05;
@@ -461,6 +481,10 @@ export const state = {
   end: 0,
   winner: 0,
   matchWinner: 0,
+  lastAllyKiller: 0,
+  challenge: undefined as
+    | { id: number; x: number; z: number; round: number; until: number }
+    | undefined,
   tick: 0,
   kills: 0,
   killFx: 0,
@@ -483,8 +507,9 @@ export const state = {
     _z: number,
     _self: boolean,
     _ally = false,
+    _actorId?: number,
   ) => {},
-  stopReloadSound: () => {},
+  stopReloadSound: (_actorId?: number) => {},
 };
 const s = state;
 export type EnemySighting = {
@@ -512,18 +537,44 @@ export function clearEnemySightings() {
       sighting.lostAt = -Infinity;
     }
 }
+function bodyPoints(target: Actor): [number, number][] {
+  const eye = target.eye,
+    chest = eye - 0.32,
+    waist = eye * 0.55;
+  return [
+    [0, eye - 0.08], [0, chest],
+    [0, eye + 0.12], [-0.15, eye], [0.15, eye],
+    [-0.27, chest], [0.27, chest],
+    [-0.24, waist], [0.24, waist],
+    [-0.12, 0.2], [0.12, 0.2],
+  ];
+}
+function visiblePoint(observer: Actor, target: Actor, preferred?: [number, number]) {
+  const ox = observer.x, oy = observer.y + observer.eye, oz = observer.z,
+    length = Math.hypot(target.x - ox, target.z - oz) || 1,
+    sideX = -(target.z - oz) / length,
+    sideZ = (target.x - ox) / length,
+    points = bodyPoints(target);
+  if (preferred) points.unshift(preferred);
+  for (const [side, height] of points) {
+    const x = target.x + sideX * side,
+      y = target.y + height,
+      z = target.z + sideZ * side;
+    if (trace(ox, oy, oz, x - ox, y - oy, z - oz) >= 1 && !smokeBlocks(ox, oy, oz, x, y, z))
+      return { x, y, z };
+  }
+  return undefined;
+}
 function canSee(observer: Actor, target: Actor) {
   const dx = target.x - observer.x,
     dz = target.z - observer.z,
     dy = target.y + target.eye - (observer.y + observer.eye),
     distance = Math.hypot(dx, dy, dz);
   if (distance < 1e-8) return true;
-  if (observer.blind > 0 ||
-      smokeBlocks(observer.x, observer.y + observer.eye, observer.z,
-        target.x, target.y + target.eye - 0.2, target.z)) return false;
+  if (observer.blind > 0) return false;
   if (observer === p) {
     if (distance > visionTuning.playerRange) return false;
-    const fov = s.zoom === 1 ? 32 : s.zoom ? 14 : visionTuning.playerFov,
+    const fov = s.zoom === 3 ? 34 : s.zoom === 1 ? 32 : s.zoom ? 14 : visionTuning.playerFov,
       yaw = observer.yaw,
       pitch = observer.pitch,
       dot = (dx * Math.sin(yaw) * Math.cos(pitch) +
@@ -537,14 +588,7 @@ function canSee(observer: Actor, target: Actor) {
     if (distance > profile.viewRange || facing / Math.hypot(dx, dz) < Math.cos(fov / 2))
       return false;
   }
-  return trace(
-    observer.x,
-    observer.y + observer.eye,
-    observer.z,
-    dx,
-    observer === p ? dy : target.eye - 0.24 - observer.eye + target.y - observer.y,
-    dz,
-  ) >= 1;
+  return !!visiblePoint(observer, target);
 }
 function updateTeamSightings(team: number) {
   const records = enemySightings[team],
@@ -600,6 +644,9 @@ export function sightingOpacity(lostAt: number, now: number) {
   if (age < 0 || age >= 2) return 0;
   return age <= 1 ? 1 : 2 - age;
 }
+const m4Sound = 22,
+  m4HearingRange = 18;
+const isGunshot = (id: number) => id < 4 || id === m4Sound;
 function sound(a: Actor, id: number, quiet = false) {
   if (!quiet) botNoiseEvents.push({
     serial: ++noiseSerial,
@@ -618,6 +665,7 @@ function sound(a: Actor, id: number, quiet = false) {
     a.z,
     a === p,
     a.team === p.team,
+    a.id,
   );
 }
 export function equip(slot: number) {
@@ -633,6 +681,7 @@ export function equip(slot: number) {
   }
   if (slot === 3) {
     if (!p.knifeOwned || p.knifeEquipped) return;
+    cancelReload(p);
     p.knifeEquipped = true;
     p.nadeEquipped = false;
     p.switchTicks = 0;
@@ -674,6 +723,7 @@ export function equip(slot: number) {
 function dropWeapon(
   gun: number,
   ammo: number,
+  reserve: number,
   x: number,
   y: number,
   z: number,
@@ -681,7 +731,7 @@ function dropWeapon(
   vy = 0,
   vz = 0,
 ) {
-  droppedWeapons.push({ id: nextDropId++, gun, ammo, x, y, z, vx, vy, vz });
+  droppedWeapons.push({ id: nextDropId++, gun, ammo, reserve, x, y, z, vx, vy, vz });
 }
 function dropHeldWeapon(a: Actor, gun: number) {
   const dx = Math.sin(a.yaw) * Math.cos(a.pitch),
@@ -691,6 +741,7 @@ function dropHeldWeapon(a: Actor, gun: number) {
   dropWeapon(
     gun,
     a.ammo[gun],
+    a.reserve[gun],
     a.x + dx * dropPhysicsTuning.handForward,
     a.y + dropPhysicsTuning.handHeight,
     a.z + dz * dropPhysicsTuning.handForward,
@@ -759,13 +810,21 @@ function updateDroppedWeapons() {
     drop.vz = vz;
   }
 }
-// 持っているのと同じ武器も拾える（残弾ごと持ち替える）
 export function canPickUpDroppedWeapon(_a: Actor, drop: DroppedWeapon) {
   return drop.gun >= 0 && drop.gun < guns.length;
 }
 const pickupRange = 2.5;
+const isEmpty = (a: Actor, gun: number) => !a.ammo[gun] && !a.reserve[gun];
+function switchFromEmpty(a: Actor) {
+  const other = [a.primaryGun, a.sideGun].find((gun) => gun >= 0 && !isEmpty(a, gun));
+  if (other === undefined) return;
+  a.gun = other;
+  a.switchTicks = equipTicks[other];
+  a.reload = a.bloom = a.burst = 0;
+}
 function botCanPickUp(a: Actor, drop: DroppedWeapon) {
-  if (!canPickUpDroppedWeapon(a, drop)) return false;
+  if (!canPickUpDroppedWeapon(a, drop) || (!drop.ammo && !drop.reserve)) return false;
+  if (isEmpty(a, a.gun)) return true;
   const current = isPrimary(drop.gun) ? a.primaryGun : a.sideGun;
   return current < 0 || weaponPrices[drop.gun] > weaponPrices[current];
 }
@@ -799,7 +858,6 @@ export function tryPickup(a: Actor, targetId?: number) {
       !canPickUpDroppedWeapon(a, drop)) return false;
   return takeDrop(a, drop);
 }
-// ボットは照準を合わせず、近くて手が届けば拾う（重なった別の武器に邪魔されない）
 function botTake(a: Actor, drop: DroppedWeapon) {
   const dx = drop.x - a.x, dz = drop.z - a.z, eye = a.y + a.eye;
   if (Math.hypot(dx, dz) > pickupRange || Math.abs(a.y - drop.y) > 1 ||
@@ -815,7 +873,7 @@ function takeDrop(a: Actor, drop: DroppedWeapon) {
   if (isPrimary(drop.gun)) a.primaryGun = drop.gun;
   else a.sideGun = drop.gun;
   a.ammo[drop.gun] = drop.ammo;
-  // ボットはサブ武器を拾っても、メイン武器を構え続ける
+  a.reserve[drop.gun] = drop.reserve;
   a.gun = a !== p && a.primaryGun >= 0 ? a.primaryGun : drop.gun;
   a.knifeEquipped = a.nadeEquipped = false;
   a.cool = 0;
@@ -857,7 +915,6 @@ function updateBotPickup(a: Actor) {
     a.pickupTarget = -1;
     return true;
   }
-  // 手が届かなければ近づく。行けない・近くでも拾えない・時間切れなら、その武器は諦める
   if (s.tick < a.pickupDeadline && distance > 0.8 &&
       moveBotTo(a, target.x, target.z, 3.1)) return true;
   a.skippedDrops.add(target.id);
@@ -872,6 +929,7 @@ function purchaseWeapon(a: Actor, gun: number) {
   if (current >= 0) dropHeldWeapon(a, current);
   a.cash -= price;
   a.ammo[gun] = cap[gun];
+  a.reserve[gun] = reserveMax[gun];
   if (isPrimary(gun)) a.primaryGun = gun;
   else a.sideGun = gun;
   a.gun = gun;
@@ -886,6 +944,21 @@ function purchaseWeapon(a: Actor, gun: number) {
   }
   return true;
 }
+export const buyZoneRadius = 15;
+export function inBuyZone(a: Actor) {
+  const spawnPoint = a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn;
+  return Math.hypot(a.x - spawnPoint.x, a.z - spawnPoint.z) <= buyZoneRadius;
+}
+const canShop = () => s.bomb && s.buyTicks > 0 && p.hp > 0 && inBuyZone(p);
+function purchaseCrackArmor(a: Actor) {
+  if (a.armor >= 125 || a.cash < crackArmorPrice) return false;
+  a.cash -= crackArmorPrice;
+  a.armor = 125;
+  return true;
+}
+export function buyCrackArmor() {
+  return canShop() && purchaseCrackArmor(p);
+}
 function purchaseArmor(a: Actor) {
   if (a.armor >= 50 || a.cash < armorPrice) return false;
   a.cash -= armorPrice;
@@ -899,57 +972,55 @@ function purchaseBruteArmor(a: Actor) {
   return true;
 }
 export function buyBruteArmor() {
-  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseBruteArmor(p);
+  return canShop() && purchaseBruteArmor(p);
 }
 export function buyWeapon(gun: number) {
-  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseWeapon(p, gun);
+  return canShop() && purchaseWeapon(p, gun);
 }
 function purchaseNade(a: Actor, type: number) {
-  if (a.nade >= 0 || a.cash < nadePrices[type]) return false;
+  if (a.nadeBought || a.nade >= 0 || a.cash < nadePrices[type]) return false;
   a.cash -= nadePrices[type];
   a.nade = type;
+  a.nadeBought = true;
   return true;
 }
 export function buyNade(type: number) {
-  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseNade(p, type);
+  return canShop() && purchaseNade(p, type);
 }
 export function buyArmor() {
-  return s.bomb && s.buyTicks > 0 && p.hp > 0 && purchaseArmor(p);
+  return canShop() && purchaseArmor(p);
 }
-// 買える時に実際に選ぶ確率（team 1 = T、2 = CT）
 export const botBuyChance = {
   awp: { t: 0.1, ct: 0.15 },
   shotgun: { t: 0.03, ct: 0.1 },
 };
-// 購入の優先順位：メイン武器 → ブルートアーマー → 通常アーマー → Deagle
 export function botBuy(a: Actor) {
   if (a.primaryGun < 0) {
-    // AWPは各チーム1人まで
     const teamHasAwp = actors.some(
       (b) => b.id < s.count && b.team === a.team && b.primaryGun === 1,
     );
-    // 抽選は1回だけ。AWPとBirdStoneの両方が買える時も、指定の割合になる
     const side = a.team === 1 ? "t" : "ct",
       awp = !teamHasAwp && a.cash >= weaponPrices[1] ? botBuyChance.awp[side] : 0,
       shotgun = a.cash >= weaponPrices[4] ? botBuyChance.shotgun[side] : 0,
       roll = Math.random();
     if (roll < awp) purchaseWeapon(a, 1);
     else if (roll < awp + shotgun) purchaseWeapon(a, 4);
+    else if (a.cash >= weaponPrices[6] && Math.random() < 0.25) purchaseWeapon(a, 6);
     else {
-      // CTはM4A1、TはAKを選びやすい
       const m4 = a.cash >= weaponPrices[5] &&
         (a.cash < weaponPrices[0] || Math.random() < (a.team === 2 ? 0.65 : 0.15));
       if (m4) purchaseWeapon(a, 5);
       else if (a.cash >= weaponPrices[0]) purchaseWeapon(a, 0);
     }
   }
-  if (a.armor < 100 && !purchaseBruteArmor(a)) purchaseArmor(a);
+  if (a.armor < 125 && !purchaseCrackArmor(a) && a.armor < 100 && !purchaseBruteArmor(a))
+    purchaseArmor(a);
   if (a.sideGun !== 3) purchaseWeapon(a, 3);
   purchaseNade(a, Math.floor(Math.random() * nadeNames.length));
-  // サブ武器を後から買っても、メイン武器があればそれを構える
   a.gun = a.primaryGun >= 0 ? a.primaryGun : a.sideGun;
 }
 function spawn(a: Actor) {
+  a.nadeBought = false;
   if (s.bomb && a.diedLastRound) {
     a.nade = -1;
     a.primaryGun = -1;
@@ -972,7 +1043,6 @@ function spawn(a: Actor) {
           dz = z - b.z,
           d = Math.hypot(dx, dz),
           eye = b.y + b.eye;
-        // Reject exposed shoulders as well as the centre, regardless of facing.
         if (
           d < 9 ||
           trace(b.x, eye, b.z, dx, 1.6 - eye, dz) >= 1 ||
@@ -1051,12 +1121,14 @@ function spawn(a: Actor) {
   a.preAimUntil = a.errorYaw = a.errorPitch = 0;
   a.walkUntil = a.walkDecisionTick = 0;
   a.strafeUntil = a.strafeCooldown = a.crouchUntil = a.crouchCooldown = 0;
-  a.peekMode = a.peekUntil = a.peekReturnUntil = a.peekCooldown = 0;
+  a.peekMode = a.peekUntil = a.peekReturnUntil = a.peekCooldown = a.peekBlocked = 0;
   a.peekWasVisible = false;
   a.peekVisibilityInitialized = false;
   a.peekTarget = -1;
   a.peekDirX = a.peekDirZ = a.peekSideX = a.peekSideZ = 0;
   a.botJumpUntil = a.botJumpCooldown = a.botJumpBlocked = 0;
+  a.crateGoalX = a.crateGoalZ = NaN;
+  a.crateUntil = a.crateCooldown = 0;
   a.overpeekUntil = a.overpeekCooldown = a.overpeekBlocked = 0;
   a.overpeekTarget = -1;
   a.jumpPeekUntil = a.jumpPeekCooldown = a.jumpPeekBlocked = 0;
@@ -1081,6 +1153,7 @@ function spawn(a: Actor) {
   a.skippedDrops.clear();
   a.dodgeId = -1;
   a.ammo.set(cap);
+  a.reserve.set(reserveMax);
   a.diedLastRound = false;
   a.finisher = 0;
   a.finisherTarget = a.heldBy = -1;
@@ -1092,7 +1165,6 @@ function spawn(a: Actor) {
     clear();
   }
 }
-// 13本先取。13ラウンド目の開始時に攻守交代
 const winRounds = 13,
   swapRound = 13;
 function swapSides() {
@@ -1122,7 +1194,6 @@ function round() {
     s.round++;
     s.buyTicks = 15 * 128;
     if (s.round === swapRound) swapSides();
-    // 支給額はサイドごとに数え直す（交代直後は1ラウンド目と同じ）
     const income = (s.round >= swapRound ? s.round - swapRound + 1 : s.round) * 1000;
     for (let i = 0; i < s.count; i++) {
       actors[i].cash += income;
@@ -1147,6 +1218,9 @@ export function start(bomb: boolean, team: number) {
   s.count = bomb ? 10 : 8;
   s.t = s.ct = s.tick = 0;
   s.round = s.buyTicks = s.matchWinner = 0;
+  blindPlans.clear();
+  s.lastAllyKiller = 0;
+  s.challenge = undefined;
   s.log.length = 0;
   droppedWeapons.length = 0;
   clearNades();
@@ -1164,20 +1238,52 @@ export function start(bomb: boolean, team: number) {
   }
   round();
 }
-// 基礎ブレ（AK, AWP, Pistol, Deagle, BirdStone）
-const baseSpread = [0.001, 0.0, 0.01, 0.0035, 0.013, 0.001];
+const baseSpread = [0.002, 0.0, 0.02, 0.0045, 0.023, 0.001, 0.0006];
 
-export function spread(a: Actor) {
-  const v = Math.sqrt(a.vx * a.vx + a.vz * a.vz);
-  if(a.knifeEquipped) return 0;
+export function isBotScoped(a: Actor, now = s.tick) {
   return (
-    (baseSpread[a.gun] ?? 0.001) +
-    (a.gun === 1 && (a !== p || !s.zoom) ? 0.14 : 0) +
-    v * (a.gun === 2 ? 0.035 : a.gun === 0 ? 0.032 : a.gun === 5 ? 0.029 : 0.039) +
-    a.bloom +
-    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.055 : 0)
+    a !== p &&
+    a.hp > 0 &&
+    !a.knifeEquipped &&
+    !a.nadeEquipped &&
+    !a.switchTicks &&
+    !a.reload &&
+    !a.blind &&
+    a.gun === 1 &&
+    a.sniperScopeTarget >= 0 &&
+    now >= a.sniperScopeUntil
   );
 }
+
+export function viewZoom(now = s.tick) {
+  const va = viewActor();
+  if (va === p) return s.zoom;
+  return isBotScoped(va, now) ? 1 : 0;
+}
+
+export function spread(a: Actor) {
+  const v = Math.hypot(a.vx, a.vz);
+  if (a.knifeEquipped) return 0;
+  const scoped = a === p
+    ? !!s.zoom
+    : isBotScoped(a, s.tick);
+  return (
+    (baseSpread[a.gun] ?? 0.001) +
+    (a.gun === 1 && !scoped ? 0.14 : 0) +
+    v * (a.gun === 2 ? 0.055 : a.gun === 0 ? 0.052 : a.gun === 5 ? 0.049 : a.gun === 6 ? 0.065 : 0.059) +
+    a.bloom +
+    (a.y > floorAt(a.x, a.z) + 0.01 ? 0.085 : 0)
+  );
+}
+
+function maxSpreadForBotShot(a: Actor) {
+  const levelScale = 1 + (6 - botDifficulty) * 0.2;
+  if (a.gun === 1) return 0.0022 * levelScale; // AWPはスコープ覗き込み＆停止後のみ
+  if (a.gun === 4) return 0.038 * levelScale;  // BirdStone
+  if (a.gun === 2) return 0.028 * levelScale;  // Pistol
+  return 0.013 * levelScale;                   // AK / Deagle / M4A1
+}
+
 function playerSpeed() {
   const k = input.keys,
     slow = k.has("ShiftLeft") || k.has("ShiftRight"),
@@ -1187,7 +1293,7 @@ function playerSpeed() {
       : slow
         ? movementTuning.walkSpeed
         : movementTuning.runSpeed;
-  return speed * (s.zoom ? 0.46 : 1) *
+  return speed * (s.zoom === 3 ? 0.76 : s.zoom ? 0.46 : 1) *
     (1 - 0.48 * Math.min(1, p.tag / 28)) *
     (p.knifeEquipped ? movementTuning.knifeSpeedMultiplier : 1);
 }
@@ -1199,7 +1305,7 @@ function damageTarget(
   killWeapon?: string,
   headAmount = amount * 4,
   quiet = false,
-  explosive = false, // 投げものは自分にも当たる
+  explosive = false,
 ) {
   if ((a.team === b.team && !(explosive && a === b)) || b.safe) return;
   if (!b.hp) return;
@@ -1218,13 +1324,12 @@ function damageTarget(
     s.hit = 22;
     s.head = head;
   }
- if (b.hp) return;
+  if (b.hp) return;
   if (b === p) {
     b.reload = 0;
     s.zoom = 0;
   }
   cancelReload(b);
-  // 掴んでいる側・掴まれている側がやられたら拘束を解く
   cancelFinisher(b);
   if (b.heldBy >= 0) cancelFinisher(actors[b.heldBy]);
   b.heldBy = -1;
@@ -1239,10 +1344,10 @@ function damageTarget(
     const lostPrimary = b.primaryGun >= 0,
       lostDeagle = b.sideGun === 3;
     if (lostPrimary) {
-      dropWeapon(b.primaryGun, b.ammo[b.primaryGun], b.x, b.y, b.z);
+      dropWeapon(b.primaryGun, b.ammo[b.primaryGun], b.reserve[b.primaryGun], b.x, b.y, b.z);
       b.primaryGun = -1;
     }
-    if (lostDeagle) dropWeapon(b.sideGun, b.ammo[b.sideGun], b.x, b.y, b.z);
+    if (lostDeagle) dropWeapon(b.sideGun, b.ammo[b.sideGun], b.reserve[b.sideGun], b.x, b.y, b.z);
     if (lostDeagle) b.sideGun = 2;
     if (lostPrimary || lostDeagle) {
       b.gun = b.sideGun;
@@ -1251,6 +1356,7 @@ function damageTarget(
     }
     b.armor = 0;
   }
+  if (a !== p && a !== b && a.team === p.team) s.lastAllyKiller = a.id;
   if (a === p && b !== p) {
     s.kills++;
     s.ace = s.bomb && s.kills === 5;
@@ -1273,7 +1379,6 @@ function damageTarget(
     expiry: s.tick + 500,
   });
 }
-// 弾が敵の体に当たる距離。しゃがみ中は、見た目と同じ姿勢(pose.ts)で判定する
 function hitActor(x: number, y: number, z: number, dx: number, dy: number, dz: number, b: Actor) {
   const head = ray(x, y, z, dx, dy, dz, b.x, b.y + b.eye, b.z, 0.18, 0.19, 0.18);
   const drop = Math.max(0, Math.min(0.53, 1.6 - b.eye)),
@@ -1282,7 +1387,6 @@ function hitActor(x: number, y: number, z: number, dx: number, dy: number, dz: n
   let body = ray(x, y, z, dx, dy, dz,
     b.x, b.y + (bottom + top) / 2, b.z, 0.31, (top - bottom) / 2, 0.28);
   if (bottom) {
-    // 脚は体の向きに合わせて回した座標で調べる
     const c = Math.cos(b.yaw), n = Math.sin(b.yaw), ox = x - b.x, oz = z - b.z;
     legPose(drop, b.step, Math.hypot(b.vx, b.vz)).forEach((leg, side) => {
       for (const [u, v] of [[leg.hip, leg.knee], [leg.knee, leg.foot]])
@@ -1296,7 +1400,6 @@ function hitActor(x: number, y: number, z: number, dx: number, dy: number, dz: n
   }
   return { dist: Math.min(head, body), head: head <= body };
 }
-// 1本の弾が最初に当たる敵と、壁を抜けた後の威力の倍率を調べる
 function castShot(a: Actor, dx: number, dy: number, dz: number) {
   const y = a.y + a.eye,
     power = penetrationPower[a.gun];
@@ -1317,7 +1420,6 @@ function castShot(a: Actor, dx: number, dy: number, dz: number) {
     const { scale, surfaces, through } = penetrate(a.x, y, a.z, dx, dy, dz, power, dist);
     if (scale > 0) return { dist, target, head, scale, surfaces, through };
   }
-  // 敵に届かない・いない場合は、弾が壁で止まる位置まで
   const { end, surfaces } = penetrate(a.x, y, a.z, dx, dy, dz, power);
   return { dist: end, target: -1, head: false, scale: 0, surfaces, through: false };
 }
@@ -1336,7 +1438,10 @@ function addImpacts(a: Actor, dx: number, dy: number, dz: number, surfaces: Surf
       y = a.y + a.eye + dy * dist,
       z = a.z + dz * dist;
     Object.assign(impacts[serial % impacts.length], surface, { serial, tick: s.tick, x, y, z });
-    if (surface.kind) addHole(x, y, z, holeRadius[a.gun]);
+    // 面の少し内側を削る。貫通力の高い銃ほど速く削れる
+    const inward = surface.kind === 2 ? -0.08 : 0.08;
+    if (carve(x + dx * inward, y + dy * inward, z + dz * inward,
+        carveRadius[a.gun], penetrationPower[a.gun])) removeFloatingMarks();
   }
 }
 function addTracer(a: Actor, dx: number, dy: number, dz: number, dist: number) {
@@ -1349,7 +1454,6 @@ function addTracer(a: Actor, dx: number, dy: number, dz: number, dist: number) {
   slot.team = a.team;
   slot.shooter = a.id;
   slot.gun = a.gun;
-  // 始点は描画側で銃口に置き換える
   slot.x = a.x;
   slot.y = y;
   slot.z = a.z;
@@ -1361,18 +1465,14 @@ function shoot(a: Actor) {
   if (a.switchTicks) return;
   const g = a.gun,
     shotgun = g === 4,
-    botError = 0.025 + 0.008 * (shotgun ? 0 : g) +
-      Math.hypot(a.vx, a.vz) * (0.003 + (1 - botProfile().tracking) * 0.008),
-    elite = botDifficulty === 6,
-    r = a === p ? spread(a) : botError * (elite ? 0.4 : 1),
-    cone = shotgun ? (a === p ? shotgunCone(a) : elite ? 0.045 : 0.055 + botError * 0.5) : 0,
+    r = spread(a),
+    cone = shotgun ? shotgunCone(a) : 0,
     totals = new Map<number, { amount: number; heads: number; hits: number; direct: boolean }>(),
     shot = new Set<Nade>();
   for (let k = 0; k < (shotgun ? shotgunPellets : 1); k++) {
     let yaw = a.yaw,
       pitch = a.pitch;
     if (shotgun) {
-      // 円の中に均等に散らす
       const radius = cone * Math.sqrt(Math.random()),
         angle = Math.random() * Math.PI * 2;
       yaw += (radius * Math.cos(angle)) / Math.max(0.2, Math.cos(pitch));
@@ -1386,8 +1486,8 @@ function shoot(a: Actor) {
       dz = -Math.cos(yaw) * Math.cos(pitch),
       hit = castShot(a, dx, dy, dz);
     addTracer(a, dx, dy, dz, hit.dist);
-    // 弾が届く範囲にある投げものは、撃つと壊れてその場で起爆する
     for (const n of nades) {
+      if (n.dud) continue;
       const nx = n.x - a.x, ny = n.y - a.y - a.eye, nz = n.z - a.z,
         along = nx * dx + ny * dy + nz * dz;
       if (along > 0 && along < hit.dist &&
@@ -1406,34 +1506,49 @@ function shoot(a: Actor) {
     total.hits++;
     totals.set(hit.target, total);
   }
-  sound(a, shotgun ? 3 : g === 5 ? 0 : g); // M4A1はAKの発射音 // BirdStoneはDeagleの発射音を使う
+  sound(a, shotgun || g === 6 ? 3 : g === 5 ? m4Sound : g); // QuartenはDeagleの発射音
   a.ammo[g]--;
-  a.reload = 0; // BirdStoneは装填を中断して撃てる
-  a.cool = delay[g] + (a === p ? 0 : elite ? 8 : 24);
+  a.reload = 0;
+  a.cool = delay[g];
   a.safe = 0;
   a.flash = 6;
-  if (a === p) {
-    applyRecoil(a, g);
-    const early = a.burst < 4;
-    a.burst++;
-    a.bloom = Math.min(
-      0.14,
-      a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : isRifle(g) && early ? 0.004 : 0.016),
-    );
-  }
-  // 散弾は相手ごとに合計して、まとめてダメージを与える
+  applyRecoil(a, g);
+  const early = a.burst < 4;
+  a.burst++;
+  a.bloom = Math.min(
+    0.14,
+    a.bloom + (g === 3 ? 0.08 : g === 2 ? 0.009 : isRifle(g) && early ? 0.004 : 0.016),
+  );
   for (const [target, total] of totals) {
-    // HPは整数で扱う
     const amount = Math.round(total.amount);
-    // 壁を抜けて当たった弾は、命中音を鳴らさない
-    if (amount && a === p && total.direct) sound(a, 5, true);
-    if (amount)
-      damageTarget(a, actors[target], amount,
-        total.heads * 2 >= total.hits, undefined, amount);
+    const victim = actors[target];
+    const hitY = a.y + a.eye;
+    const blockedBySmoke =
+      smokeBlocks(a.x, hitY, a.z, victim.x, victim.y + victim.eye * 0.6, victim.z);
+    if (amount && a === p && total.direct && !blockedBySmoke) {
+      sound(a, 5, true);
+    }
+    if (amount) {
+      damageTarget(
+        a,
+        victim,
+        amount,
+        total.heads * 2 >= total.hits,
+        undefined,
+        amount,
+      );
+    }
   }
-  shot.forEach(detonate);
+  for (const n of shot) {
+    if (n.type === FLASH) {
+      n.dud = true;
+      const idx = nades.indexOf(n);
+      if (idx >= 0) nades.splice(idx, 1);
+    } else {
+      detonate(n);
+    }
+  }
 }
-// ---- 投げもの ----
 function throwNade(a: Actor, lob: boolean, yaw = a.yaw, pitch = a.pitch) {
   nades.push(makeNade(a.nade, a.id, a.team, a.x, a.y + a.eye - 0.1, a.z, yaw, pitch + 0.12,
     lob ? nadeTuning.lobSpeed : nadeTuning.throwSpeed, a.vx * 0.6, a.vz * 0.6));
@@ -1448,7 +1563,6 @@ function flashActor(b: Actor, n: Nade) {
     d = Math.hypot(ex, ey, ez) || 0.01;
   if (d > 25 || trace(n.x, n.y + 0.1, n.z, ex, ey - 0.1, ez) < 1 ||
       smokeBlocks(n.x, n.y, n.z, b.x, b.y + b.eye, b.z)) return;
-  // 正面から見るほど長い。後ろを向いていれば一瞬
   const dot = -(Math.sin(b.yaw) * Math.cos(b.pitch) * ex + Math.sin(b.pitch) * ey -
       Math.cos(b.yaw) * Math.cos(b.pitch) * ez) / d,
     seconds = (dot > 0.5 ? 3.2 : dot > -0.2 ? 1.6 : 0.3) * (1 - Math.max(0, d - 10) / 20);
@@ -1456,6 +1570,7 @@ function flashActor(b: Actor, n: Nade) {
   if (b !== p) b.target = b.aimTarget = -1;
 }
 function detonate(n: Nade) {
+  if (n.dud) return;
   const index = nades.indexOf(n);
   if (index < 0) return;
   nades.splice(index, 1);
@@ -1465,6 +1580,16 @@ function detonate(n: Nade) {
     alive = actors.filter((b) => b.id < s.count && b.hp > 0 && !b.safe);
   if (n.type === FLASH) for (const b of alive) flashActor(b, n);
   else if (n.type === FRAG) {
+    const blastClearTicks = 320;
+    for (const zone of zones) {
+      if (zone.type !== SMOKE) continue;
+      const zDist = Math.hypot(zone.x - n.x, zone.y + 1 - n.y, zone.z - n.z);
+      if (zDist < 8) {
+        const z = zone as typeof zone & { clearedUntil?: number };
+        z.clearedUntil = Math.max(z.clearedUntil ?? 0, z.age + blastClearTicks);
+        z.life = Math.max(z.life, z.clearedUntil + 120);
+      }
+    }
     for (const b of alive) {
       const dx = b.x - n.x, dy = b.y + 0.9 - n.y, dz = b.z - n.z,
         d = Math.hypot(dx, dy, dz);
@@ -1473,11 +1598,12 @@ function detonate(n: Nade) {
       const amount = Math.round(d <= 1 ? 100 : (100 * (8 - d)) / 7);
       if (amount) damageTarget(owner, b, amount, false, nadeNames[FRAG], amount, false, true);
     }
+    // ダメージを与えた後で、壁を大きく吹き飛ばす
+    if (carve(n.x, n.y, n.z, 0)) removeFloatingMarks();
   } else {
     const y = topAt(n.x, n.z, 0.1),
       near = (zone: { x: number; z: number }) => Math.hypot(zone.x - n.x, zone.z - n.z) < 3.5;
     if (n.type === SMOKE) {
-      // 煙は炎を消す
       for (let i = zones.length - 1; i >= 0; i--)
         if (zones[i].type === MOLOTOV && near(zones[i])) zones.splice(i, 1);
       zones.push({ type: SMOKE, owner: n.owner, x: n.x, y, z: n.z, age: 0,
@@ -1488,8 +1614,14 @@ function detonate(n: Nade) {
   }
 }
 function updateNades() {
-  for (let i = nades.length - 1; i >= 0; i--)
-    if (i < nades.length && stepNade(nades[i], dt)) detonate(nades[i]);
+  for (let i = nades.length - 1; i >= 0; i--) {
+    if (i >= nades.length) continue;
+    if (nades[i].dud) {
+      nades.splice(i, 1);
+      continue;
+    }
+    if (stepNade(nades[i], dt)) detonate(nades[i]);
+  }
   for (let i = zones.length - 1; i >= 0; i--) {
     const zone = zones[i];
     if (++zone.age >= zone.life) zones.splice(i, 1);
@@ -1501,7 +1633,6 @@ function updateNades() {
       }
   }
 }
-// レベルごとの、投げものに反応する確率
 const dodgeChance = [0.05, 0.15, 0.3, 0.5, 0.75, 0.95];
 function seesPoint(a: Actor, x: number, y: number, z: number) {
   const profile = botProfile(),
@@ -1512,7 +1643,6 @@ function seesPoint(a: Actor, x: number, y: number, z: number) {
     trace(a.x, a.y + a.eye, a.z, dx, dy, dz) >= 1 &&
     !smokeBlocks(a.x, a.y + a.eye, a.z, x, y, z);
 }
-// (x, z) から離れる。壁がある方向は避けて、斜めや横へ逃げる
 function runFrom(a: Actor, x: number, z: number) {
   const away = Math.atan2(a.z - z, a.x - x),
     side = a.id % 2 ? 1 : -1;
@@ -1535,14 +1665,13 @@ function dodgeNade(a: Actor) {
   }
   if (a.blind) return false;
   for (const n of nades) {
-    if (n.type === SMOKE) continue;
+    if (n.type === SMOKE || n.dud) continue;
     let seen = a.nadeSeen.get(n.id);
     if (seesPoint(a, n.x, n.y, n.z)) {
       if (!seen) a.nadeSeen.set(n.id, (seen = { ticks: 0, roll: Math.random() }));
       seen.ticks++;
     }
     if (!seen) continue;
-    // 味方の投げものと、長く見えていたものほどよけやすい
     const chance = Math.min(0.98, dodgeChance[botDifficulty - 1] *
       (n.team === a.team ? 1.5 : 1) * Math.min(1.15, 0.7 + seen.ticks / 256));
     if (seen.roll >= chance) continue;
@@ -1553,7 +1682,6 @@ function dodgeNade(a: Actor) {
     const land = n.land,
       distance = Math.hypot(land.x - a.x, land.z - a.z);
     if (n.type === FLASH) {
-      // 起爆の直前に後ろを向く
       if (land.ticks - (s.tick - n.landTick!) > 80 || distance > 25) continue;
       a.yaw = a.aimYaw = approachAngle(a.yaw, Math.atan2(a.x - land.x, -(a.z - land.z)), 12 * dt);
       move(a, 0, 0, 0);
@@ -1562,12 +1690,10 @@ function dodgeNade(a: Actor) {
     if (distance > (n.type === FRAG ? 8 : nadeTuning.fireRadius + 1.2)) continue;
     if (a.dodgeId !== n.id) {
       a.dodgeId = n.id;
-      // 近くて、爆心から離れる向きにある隠れ場所だけ使う
       const spot = n.type === FRAG ? retreatSpot(a, land) : undefined;
       a.dodgeSpot = spot && Math.hypot(spot.x - a.x, spot.z - a.z) < 5 &&
         (spot.x - a.x) * (a.x - land.x) + (spot.z - a.z) * (a.z - land.z) > 0 ? spot : undefined;
     }
-    // 爆風が届かない陰に入ったら、そのまま待つ
     if (n.type === FRAG &&
         trace(land.x, land.y + 0.1, land.z, a.x - land.x, a.y + 0.9 - land.y - 0.1, a.z - land.z) < 1 &&
         trace(land.x, land.y + 0.1, land.z, a.x - land.x, a.y + a.eye - land.y - 0.1, a.z - land.z) < 1)
@@ -1578,7 +1704,6 @@ function dodgeNade(a: Actor) {
   }
   return false;
 }
-// 敵がいそうな場所へ投げる
 function botThrow(a: Actor) {
   if (a.nade < 0 || a.switchTicks || a.blind || s.tick < a.nadeCooldown ||
       (s.tick + a.id) % 32 || (a.target >= 0 && canSee(a, actors[a.target]))) return;
@@ -1593,14 +1718,12 @@ function botThrow(a: Actor) {
     const land = predictNade(makeNade(a.nade, a.id, a.team, a.x, a.y + a.eye - 0.1, a.z,
       yaw, pitch + 0.12, nadeTuning.throwSpeed), dt);
     if (Math.hypot(land.x - goal.x, land.z - goal.z) > 3.5) continue;
-    // 味方を巻き込む場所には投げない
     if (actors.some((b) => b.id < s.count && b.team === a.team && b.hp > 0 &&
         Math.hypot(land.x - b.x, land.z - b.z) < 5)) continue;
     throwNade(a, false, yaw, pitch);
     return;
   }
 }
-// バックスタブ演出：約0.8秒。途中の finisherCutAt で切る
 export const finisherTicks = 102,
   finisherCutAt = 38;
 function startFinisher(a: Actor, b: Actor) {
@@ -1610,7 +1733,6 @@ function startFinisher(a: Actor, b: Actor) {
   a.eye = b.eye = 1.6;
   a.y = floorAt(a.x, a.z);
   b.y = floorAt(b.x, b.z);
-  // 相手の真後ろへ寄せる（壁があれば今の位置のまま）
   const x = b.x - Math.sin(yaw) * 0.75,
     z = b.z + Math.cos(yaw) * 0.75;
   if (canMoveTo(x, z, a.y)) {
@@ -1726,7 +1848,6 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
       -movementTuning.groundAccelerationRate * dt,
     );
   }
-  // Acceleration on the held axis can outpace friction on the released one.
   const x = accelerate(side), z = accelerate(front),
     limit = Math.max(speed, Math.hypot(p.vx, p.vz)),
     factor = Math.min(1, limit / (Math.hypot(x, z) || 1));
@@ -1751,7 +1872,6 @@ function actorCanMoveTo(a: Actor, x: number, z: number) {
   return true;
 }
 
-// Preview the fractional tick without advancing physics or consuming input.
 export function cameraPosition(seconds: number, yaw: number) {
   if (!seconds || !p.hp || s.end || planting(p) || defusing(p) || p.finisher || p.heldBy >= 0)
     return p;
@@ -1911,33 +2031,76 @@ function moveBotJump(a: Actor, speed: number) {
   return true;
 }
 function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
+  const retrievingBomb = s.bomb && !s.planted && a.team === 1 && s.carrier < 0 &&
+    Math.hypot(goalX - s.bx, goalZ - s.bz) < 0.6;
+  const approachingPlantedBomb = s.bomb && s.planted && a.team === 2 &&
+    Math.hypot(goalX - s.bx, goalZ - s.bz) < 0.6;
+  const directBombTarget = retrievingBomb || approachingPlantedBomb;
+  const distToBomb = s.bomb ? Math.hypot(s.bx - a.x, s.bz - a.z) : Infinity;
+
   if (!Number.isFinite(a.navGoalX) ||
       Math.hypot(goalX - a.navGoalX, goalZ - a.navGoalZ) > 0.75) {
     a.navGoalX = goalX;
     a.navGoalZ = goalZ;
     a.navStuckTicks = a.navDetourUntil = 0;
   }
+
+  // ① 近くの乗れる木箱へ寄り道してジャンプで乗る判定（スパイク回収・解除接近中は寄り道しない）
+  if (!directBombTarget && s.tick < a.crateUntil && Number.isFinite(a.crateGoalX)) {
+    const distCrate = Math.hypot(a.crateGoalX - a.x, a.crateGoalZ - a.z);
+    if (distCrate < 0.45 && floorAt(a.x, a.z) > 0.15) {
+      a.crateUntil = 0;
+    } else {
+      goalX = a.crateGoalX;
+      goalZ = a.crateGoalZ;
+    }
+  } else if (
+    !directBombTarget &&
+    s.tick >= a.crateCooldown &&
+    a.botJumpUntil <= s.tick &&
+    a.y <= floorAt(a.x, a.z) + 0.02
+  ) {
+    const threat = a.target >= 0 ? actors[a.target] : undefined;
+    const crate = nearbyCrateSpot(
+      a,
+      5.0,
+      threat && threat.hp > 0 ? threat : undefined,
+    );
+    if (crate && crate.needsJump) {
+      a.crateGoalX = crate.x;
+      a.crateGoalZ = crate.z;
+      a.crateUntil = s.tick + 220;
+      a.crateCooldown = s.tick + 520 + (a.id % 5) * 40;
+      goalX = crate.x;
+      goalZ = crate.z;
+    } else {
+      a.crateCooldown = s.tick + 96;
+    }
+  }
+
   const remaining = Math.hypot(goalX - a.x, goalZ - a.z);
-  if (remaining < 0.12) {
+  const arriveRadius = retrievingBomb ? 0.85 : approachingPlantedBomb ? 0.7 : 0.12;
+  if (remaining < arriveRadius) {
     a.botJumpUntil = 0;
     a.navStuckTicks = a.navDetourUntil = 0;
     move(a, 0, 0, 0);
     return true;
   }
+
   let targetX = goalX,
     targetZ = goalZ;
-  if (s.tick < a.navDetourUntil &&
+  if (!directBombTarget && s.tick < a.navDetourUntil &&
       Math.hypot(a.navDetourX - a.x, a.navDetourZ - a.z) > 0.25) {
     targetX = a.navDetourX;
     targetZ = a.navDetourZ;
   } else {
     a.navDetourUntil = 0;
   }
-  // 目的地が低い箱の上なら、経路が「隣のマス」で終わらないようジャンプに切り替える
+
   const rise = floorAt(goalX, goalZ) - a.y,
-    needsJump = a.botJumpUntil > s.tick ||
+    needsJump = !directBombTarget && (a.botJumpUntil > s.tick ||
       (rise > 0.22 && rise <= botJumpTuning.maxRise && remaining < 3.5 &&
-        blocked(goalX, goalZ, a.y + 0.22));
+        blocked(goalX, goalZ, a.y + 0.22)));
   let route = needsJump ? -2 : next(a.x, a.z, targetX, targetZ);
   if (route === -2 && !needsJump && targetX !== goalX) {
     a.navDetourUntil = 0;
@@ -1986,15 +2149,49 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
     targetX = px(route);
     targetZ = pz(route);
   }
-  const stepLength = Math.hypot(targetX - a.x, targetZ - a.z) || 1,
-    probeX = a.x + ((targetX - a.x) / stepLength) * 0.05,
-    probeZ = a.z + ((targetZ - a.z) / stepLength) * 0.05;
-  if (!actorCanMoveTo(a, a.x, probeZ) && Math.abs(targetX - a.x) > 0.02)
-    targetZ = a.z;
-  else if (!actorCanMoveTo(a, probeX, a.z) && Math.abs(targetZ - a.z) > 0.02)
-    targetX = a.x;
+
+  // ② 壁から離れた位置を通るようにウェイポイントを補正（スパイク回収・解除接近中・木箱登り中は補正しない）
+  if (!directBombTarget && !needsJump && s.tick >= a.crateUntil && remaining > 1.8) {
+    const open = openLanePoint(a, { x: targetX, z: targetZ }, 1.0);
+    if (open && wallClearance(a) < 1.2) {
+      targetX = open.x;
+      targetZ = open.z;
+    }
+  }
+
+  // ③ 進行方向が壁に近すぎる場合、壁と逆側へ軽く押し離すベクトルを足す（スパイク近くでは押し離さない）
+  let moveX = targetX - a.x,
+    moveZ = targetZ - a.z;
+  if (!directBombTarget && !needsJump && s.tick >= a.crateUntil && distToBomb > 2.2) {
+    const floor = floorAt(a.x, a.z);
+    let pushX = 0,
+      pushZ = 0;
+    for (let k = 0; k < 8; k++) {
+      const ang = (k * Math.PI) / 4;
+      const sx = Math.sin(ang),
+        sz = Math.cos(ang);
+      if (blocked(a.x + sx * 0.95, a.z + sz * 0.95, floor)) {
+        pushX -= sx;
+        pushZ -= sz;
+      }
+    }
+    const pushLen = Math.hypot(pushX, pushZ);
+    if (pushLen > 0.01) {
+      const moveLen = Math.hypot(moveX, moveZ) || 1;
+      moveX = moveX / moveLen + (pushX / pushLen) * 0.45;
+      moveZ = moveZ / moveLen + (pushZ / pushLen) * 0.45;
+    }
+  }
+
+  const stepLength = Math.hypot(moveX, moveZ) || 1,
+    probeX = a.x + (moveX / stepLength) * 0.05,
+    probeZ = a.z + (moveZ / stepLength) * 0.05;
+  if (!actorCanMoveTo(a, a.x, probeZ) && Math.abs(moveX) > 0.02)
+    moveZ = 0;
+  else if (!actorCanMoveTo(a, probeX, a.z) && Math.abs(moveZ) > 0.02)
+    moveX = 0;
   const beforeDistance = Math.hypot(targetX - a.x, targetZ - a.z);
-  move(a, targetX - a.x, targetZ - a.z, speed);
+  move(a, moveX, moveZ, speed);
   if (beforeDistance - Math.hypot(targetX - a.x, targetZ - a.z) < 0.002) {
     if (++a.navStuckTicks >= 24) {
       const dx = goalX - a.x,
@@ -2027,8 +2224,6 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   }
   return true;
 }
-// Start a deliberate peek when an enemy first becomes visible. Lower difficulties
-// use a simple forward peek; higher difficulties mix normal, over- and jiggle-peeks.
 function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botProfile>, now: number) {
   if (now < a.peekCooldown || a.peekMode !== 0) return;
   const level = botDifficulty;
@@ -2038,12 +2233,12 @@ function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botPro
     mode = roll < 0.24 ? 2 : 1;
   } else if (level === 4) {
     mode = roll < 0.28 ? 3 : roll < 0.52 ? 2 : 1;
-  } else if (level >= 5) {
+  } else if (level === 5) {
     mode = roll < 0.36 ? 3 : roll < 0.68 ? 2 : 1;
+  } else if (level >= 6) {
+    mode = roll < 0.2 ? 3 : roll < 0.78 ? 2 : 1;
   }
 
-  // Preserve the bot's current travel direction when it is already moving.
-  // If it was stationary at the instant of spotting the enemy, advance toward them.
   const velocity = Math.hypot(a.vx, a.vz);
   const towardX = target.x - a.x;
   const towardZ = target.z - a.z;
@@ -2052,23 +2247,23 @@ function startBotPeek(a: Actor, target: Actor, profile: ReturnType<typeof botPro
   const directionZ = velocity > 0.2 ? a.vz / velocity : towardZ / towardLength;
   a.peekDirX = directionX;
   a.peekDirZ = directionZ;
-  // Jiggle movement is perpendicular to the enemy's line of sight.
   const side = Math.random() < 0.5 ? -1 : 1;
   a.peekSideX = (-towardZ / towardLength) * side;
   a.peekSideZ = (towardX / towardLength) * side;
   a.peekMode = mode;
+  a.peekBlocked = 0;
   if (mode === 3) {
     a.peekUntil = now + 9 + Math.round(profile.awareness * 5);
     a.peekReturnUntil = a.peekUntil + 9 + Math.round(profile.awareness * 5);
   } else if (mode === 2) {
-    a.peekUntil = now + 58 + Math.round(profile.awareness * 24);
+    a.peekUntil = now + (level >= 6 ? 96 : 58) + Math.round(profile.awareness * 32);
     a.peekReturnUntil = 0;
   } else {
     a.peekUntil = now + 36 + Math.round(profile.awareness * 20);
     a.peekReturnUntil = 0;
   }
   a.peekTarget = target.id;
-  a.peekCooldown = a.peekUntil + (mode === 3 ? 42 : 76) + Math.round((1 - profile.awareness) * 48);
+  a.peekCooldown = a.peekUntil + (mode === 3 ? 42 : mode === 2 ? 64 : 76) + Math.round((1 - profile.awareness) * 48);
 }
 
 function updateBotPeekMovement(a: Actor, now: number, speed: number) {
@@ -2077,27 +2272,42 @@ function updateBotPeekMovement(a: Actor, now: number, speed: number) {
   if (a.peekMode === 4 && now >= a.peekReturnUntil) {
     a.peekMode = 0;
     a.peekTarget = -1;
+    a.peekBlocked = 0;
     return false;
   }
   if ((a.peekMode === 1 || a.peekMode === 2) && now >= a.peekUntil) {
     a.peekMode = 0;
     a.peekTarget = -1;
+    a.peekBlocked = 0;
     return false;
   }
-  const x = a.peekMode === 3 ? a.peekSideX
+  let x = a.peekMode === 3 ? a.peekSideX
     : a.peekMode === 4 ? -a.peekSideX
     : a.peekDirX;
-  const z = a.peekMode === 3 ? a.peekSideZ
+  let z = a.peekMode === 3 ? a.peekSideZ
     : a.peekMode === 4 ? -a.peekSideZ
     : a.peekDirZ;
+  if (a.peekMode === 2 && botDifficulty >= 6) {
+    x = a.peekDirX * 0.72 + a.peekSideX * 0.72;
+    z = a.peekDirZ * 0.72 + a.peekSideZ * 0.72;
+  }
   const beforeX = a.x;
   const beforeZ = a.z;
   move(a, x, z, speed);
-  // A wall or another actor can block a peek. Do not keep forcing movement
-  // against the obstruction; end this peek cleanly instead.
   if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001) {
+    a.peekBlocked++;
+    if (a.peekMode === 2 && a.peekBlocked < 10) {
+      move(a, a.peekSideX, a.peekSideZ, speed);
+      if (Math.hypot(a.x - beforeX, a.z - beforeZ) >= 0.001) {
+        a.peekBlocked = 0;
+      }
+      return true;
+    }
     a.peekMode = 0;
     a.peekTarget = -1;
+    a.peekBlocked = 0;
+  } else {
+    a.peekBlocked = 0;
   }
   return true;
 }
@@ -2125,12 +2335,10 @@ function startReload(a: Actor) {
   a.reload = reloadTimeOf(a.gun);
   sound(a, 6);
 }
-// BirdStoneは、弾が残っていれば装填中でも撃てる
 const canShootNow = (a: Actor) => !a.reload || a.gun === 4;
 function player(locked: boolean, now?: number) {
   const k = input.keys,
-    speed = input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
-  // 自分でマウスを引いて打ち消した分は、後で戻さない
+    speed = input.sens * 0.002 * (s.zoom === 3 ? input.mult * 0.55 : s.zoom ? input.mult / (s.zoom * 2) : 1);
   if (input.my > 0)
     p.recoilPitch = Math.max(0, p.recoilPitch - input.my * speed);
   if (input.mx * p.recoilYaw < 0)
@@ -2146,9 +2354,12 @@ function player(locked: boolean, now?: number) {
     return;
   }
   if (input.slot) equip(input.slot);
-  if (p.gun === 1 && (p.switchTicks || p.reload)) s.zoom = 0;
+  if ((p.gun === 1 || p.gun === 6) && (p.switchTicks || p.reload)) s.zoom = 0;
   else if (!p.knifeEquipped && !p.nadeEquipped && input.zoom && p.gun === 1)
     s.zoom = (s.zoom + 1) % 3;
+  // Quartenは右クリックで2.5倍のスコープ（zoom = 3）
+  else if (!p.knifeEquipped && !p.nadeEquipped && input.zoom && p.gun === 6)
+    s.zoom = s.zoom ? 0 : 3;
   const low = k.has("ControlLeft") || k.has("ControlRight");
   p.eye += ((low ? 1.07 : 1.6) - p.eye) * 0.24;
   latency?.read(s.tick);
@@ -2162,14 +2373,12 @@ function player(locked: boolean, now?: number) {
   const oldX = p.vx, oldZ = p.vz;
   move(p);
   latency?.motion(s.tick, p.yaw, p.vx - oldX, p.vz - oldZ);
-  // Landing consumes the buffered press in this tick, without integrating twice.
   if (jumpUntil >= s.tick) takeOff();
-  if (!locked && !p.knifeEquipped && !p.nadeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && !p.reload) {
+  if (!locked && !p.knifeEquipped && !p.nadeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && p.reserve[p.gun] && !p.reload) {
     s.zoom = 0;
     startReload(p);
   }
   if (p.nadeEquipped) {
-    // 左クリックで遠投、右クリックで下手投げ
     if (!p.switchTicks && (input.shot || input.zoom)) throwNade(p, !input.shot);
   } else if (p.knifeEquipped) {
     if (input.shot && !p.knifeCooldown) knifeAttack(p);
@@ -2183,8 +2392,6 @@ function player(locked: boolean, now?: number) {
   if (input.pickup) tryPickup(p);
   if (input.drop && !p.nadeEquipped) dropCurrentWeapon(p);
 }
-// Enemy-location confidence decays continuously with the age of each clue.
-// Direct sight is strongest; teammate sightings and sound are weaker memories.
 function botEnemyConfidence(
   a: Actor,
   personallyVisible: boolean,
@@ -2195,8 +2402,6 @@ function botEnemyConfidence(
   let confidence = 0;
   if (shared) {
     const ageSeconds = shared.visible ? 0 : Math.max(0, now * dt - shared.lostAt);
-    // Teammate sighting confidence scales with bot difficulty: level 1 starts
-    // lower, while level 5 trusts a teammate's live visual confirmation fully.
     const teammateVisualConfidence = Math.min(1, 0.55 + ((botDifficulty - 1) / 4) * 0.45);
     confidence = Math.max(
       confidence,
@@ -2205,8 +2410,6 @@ function botEnemyConfidence(
   }
   if (Number.isFinite(a.heardTick) && a.heardTick >= 0) {
     const ageSeconds = Math.max(0, (now - a.heardTick) * dt);
-    // A sound starts below visual confidence. At five seconds it remains a
-    // medium-strength clue, then gradually fades instead of expiring abruptly.
     confidence = Math.max(
       confidence,
       0.66 * Math.exp(-ageSeconds / 12),
@@ -2217,8 +2420,6 @@ function botEnemyConfidence(
 
 function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence: number, now: number) {
   const ground = floorAt(a.x, a.z);
-  // Avoid exact floating-point equality: tiny floor-height differences must not
-  // prevent a grounded bot from starting a jump peek.
   if (a.jumpPeekState !== 0 || now < a.jumpPeekCooldown ||
       a.y > ground + 0.025 || a.vy > 0.05) return false;
   const dx = targetX - a.x,
@@ -2235,9 +2436,9 @@ function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence
   a.jumpPeekUntil = now + 112;
   a.jumpPeekBlocked = 0;
   a.jumpPeekCooldown = now + 1024 + Math.round((1 - botProfile().awareness) * 512);
-  // Give jump-peek movement priority over a normal peek controller.
   a.peekMode = 0;
   a.peekTarget = -1;
+  a.peekBlocked = 0;
   a.y = ground;
   a.vy = jumpSpeed;
   a.apexCrouch = false;
@@ -2286,10 +2487,8 @@ function updateBotJumpPeek(a: Actor, now: number, speed: number) {
   return true;
 }
 
-// ---- レベル6のボット ----
 const elite = () => botDifficulty === 6;
 type Known = { id: number; x: number; z: number };
-// アーマー込みの体力
 const vitality = (a: Actor) => a.hp + a.armor;
 function aimToward(a: Actor, x: number, z: number) {
   const rate = botProfile().aimRate * dt,
@@ -2299,7 +2498,6 @@ function aimToward(a: Actor, x: number, z: number) {
   a.yaw = a.aimYaw;
   a.pitch = a.aimPitch;
 }
-// 与えたダメージは味方全員が正確に把握している扱いなので、敵の残り体力をそのまま比べる
 function updateStance(a: Actor, known: Known, now: number) {
   if (now < a.stanceUntil && a.stanceTarget === known.id) return;
   const diff = vitality(a) - vitality(actors[known.id]),
@@ -2309,7 +2507,6 @@ function updateStance(a: Actor, known: Known, now: number) {
   a.stanceUntil = now + 128;
   a.stanceSpot = a.stance < 0 ? retreatSpot(a, known) : undefined;
 }
-// 近くの味方と組んで、同じ場所へ同時に射線を通す
 function startDuo(a: Actor, target: Pt, now: number) {
   a.duoCooldown = now + 384;
   const mate = actors.find((b) => b !== a && b !== p && b.id < s.count && b.team === a.team &&
@@ -2340,7 +2537,6 @@ function updateDuo(a: Actor, visible: boolean, now: number) {
     return false;
   }
   const at = (b: Actor, spot: Pt) => Math.hypot(b.x - spot.x, b.z - spot.z) < 0.5;
-  // 二人とも隠れ場所に着いたら（遅くても1.5秒後に）同時に出る
   if (!duo.go && (now >= duo.deadline || (at(a, duo.hide[i]) && at(mate, duo.hide[1 - i])))) {
     duo.go = true;
     duo.until = now + 256;
@@ -2351,7 +2547,6 @@ function updateDuo(a: Actor, visible: boolean, now: number) {
   else if (!moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed)) a.duo = undefined;
   return true;
 }
-// レベル6の移動。何かしたら true
 function eliteMove(a: Actor, known: Known | undefined, visible: boolean, now: number) {
   if (known) updateStance(a, known, now);
   else a.stance = 0;
@@ -2362,8 +2557,7 @@ function eliteMove(a: Actor, known: Known | undefined, visible: boolean, now: nu
     else moveBotTo(a, a.stanceSpot.x, a.stanceSpot.z, movementTuning.runSpeed);
     return true;
   }
-  // 解除や爆弾運びは、敵が見えていない限り優先する
-  if (s.bomb && !visible && (s.planted ? a.team === 2 : s.carrier === a.id)) return false;
+  if (s.bomb && !visible && (s.planted ? a.team === 2 : s.carrier === a.id || s.carrier < 0)) return false;
   if (a.duo) return updateDuo(a, visible, now);
   if (!known) return false;
   const distance = Math.hypot(known.x - a.x, known.z - a.z);
@@ -2376,7 +2570,6 @@ function eliteMove(a: Actor, known: Known | undefined, visible: boolean, now: nu
   }
   return false;
 }
-// 敵の情報がない時は、警戒されにくい場所で待ち伏せる
 function updateAmbush(a: Actor, now: number) {
   if (s.bomb && (s.planted ? a.team !== 1 : a.team !== 2)) return false;
   if (!a.ambush || now >= a.ambushUntil) {
@@ -2410,11 +2603,9 @@ function updateAmbush(a: Actor, now: number) {
   }
   return true;
 }
-// ---- 設置・解除の音へのピーク ----
 let rallyPlan: RallyPlan | undefined;
 const atSpot = (a: Actor, spot: Pt) => Math.hypot(a.x - spot.x, a.z - spot.z) < 0.5;
 function joinRally(a: Actor, noise: NoiseEvent, now: number) {
-  // ピーク中に鳴り直しても、最初の動きを続ける
   if (a.rally && now < a.rally.plan.until) return;
   if (!rallyPlan || rallyPlan.serial !== noise.serial || rallyPlan.team !== a.team) {
     const deadline = noise.tick + (noise.id === 16 ? 256 : 192);
@@ -2425,7 +2616,7 @@ function joinRally(a: Actor, noise: NoiseEvent, now: number) {
       ids: [],
       created: now,
       deadline,
-      go: !elite(), // レベル6は全員の準備を待ってから、一斉に出る
+      go: !elite(),
       until: deadline + 384,
     };
   }
@@ -2441,7 +2632,6 @@ function updateRally(a: Actor, visible: boolean, now: number) {
   const rally = a.rally;
   if (!rally) return false;
   const { plan } = rally;
-  // 出る前に敵と出会ったら、そのまま戦う
   if (now >= plan.until || (visible && !plan.go)) {
     a.rally = undefined;
     return false;
@@ -2451,7 +2641,6 @@ function updateRally(a: Actor, visible: boolean, now: number) {
     return other.hp <= 0 || other.rally?.plan !== plan || atSpot(other, other.rally.hide);
   }))) plan.go = true;
   const goal = plan.go ? rally.peek : rally.hide;
-  // updateRally の移動中エイム部分
   if (!visible) {
     const targetY = floorAt(plan.target.x, plan.target.z) + 1.5;
     if (plan.go || hasLineOfSight(a, plan.target.x, targetY, plan.target.z)) {
@@ -2464,13 +2653,11 @@ function updateRally(a: Actor, visible: boolean, now: number) {
   else if (!moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed)) a.rally = undefined;
   return true;
 }
-// レベル6：装填を待つより早く撃てるなら、落ちている武器に持ち替える
 function updateQuickSwap(a: Actor) {
   if (!elite() || !s.bomb || !a.reload) return false;
   let best: DroppedWeapon | undefined,
     bestTicks: number = a.reload;
   for (const drop of droppedWeapons) {
-    // 弾がない、今より安い、メイン装填中のサブ武器、は対象外
     if (a.skippedDrops.has(drop.id) || !drop.ammo || weaponPrices[drop.gun] < weaponPrices[a.gun] ||
         (isPrimary(a.gun) && !isPrimary(drop.gun)) || Math.abs(a.y - drop.y) > 1) continue;
     const distance = Math.hypot(drop.x - a.x, drop.z - a.z),
@@ -2487,8 +2674,6 @@ function updateQuickSwap(a: Actor) {
   a.skippedDrops.add(best.id);
   return false;
 }
-// ---- プリエイム ----
-// 敵がいそうな位置。直前に自分で見た場所、味方の視認、聞いた音の順に使う
 function guessEnemy(a: Actor, now: number): Pt | undefined {
   if (now - a.seenTick < 192) return { x: a.seenX, z: a.seenZ };
   let best: Pt | undefined,
@@ -2505,7 +2690,6 @@ function guessEnemy(a: Actor, now: number): Pt | undefined {
   }
   return best ?? (now < a.heardUntil ? { x: a.heardX, z: a.heardZ } : undefined);
 }
-// enemy から自分へ来る道をたどって、最初に見える場所（敵が出てくる角）
 function emergence(a: Actor, enemy: Pt): Pt | undefined {
   let { x, z } = enemy;
   for (let i = 0; i < 120; i++) {
@@ -2521,21 +2705,18 @@ function emergence(a: Actor, enemy: Pt): Pt | undefined {
 function predictAim(a: Actor, now: number): Pt | undefined {
   const clue = guessEnemy(a, now);
   if (clue) return emergence(a, clue);
-  if (a.ambush) return undefined; // 待ち伏せ中は決めた方向を見る
-  // 手がかりがない時は、敵が来るはずの方向
+  if (a.ambush) return undefined;
   if (s.bomb && s.planted)
     return emergence(a, a.team === 1 ? mapInfo.ctSpawn : { x: s.bx, z: s.bz });
   if (s.bomb && a.team === 2) return emergence(a, mapInfo.tSpawn);
   const heading = Math.hypot(a.vx, a.vz) > 0.3 ? Math.atan2(a.vx, -a.vz) : a.yaw;
   return preaimTarget(a, heading, () => false);
 }
-// 思考で決めた向きを、旋回速度の範囲で予測位置へ向ける。yaw, pitch は思考前の向き
 function steerAim(a: Actor, yaw: number, pitch: number) {
   const now = s.tick,
     enemy = actors[a.target];
   a.errorYaw *= 0.93;
   a.errorPitch *= 0.93;
-  // 敵が見えている間の照準は、戦闘の処理に任せる
   if (enemy && enemy.hp > 0 && canSee(a, enemy)) {
     a.seenX = enemy.x;
     a.seenZ = enemy.z;
@@ -2551,7 +2732,6 @@ function steerAim(a: Actor, yaw: number, pitch: number) {
     wantPitch = a.pitch;
   const point = a.preAim;
   if (point) {
-    // 上級のボットほど頭の高さに置く
     const height = floorAt(point.x, point.z) + (botDifficulty >= 4 ? 1.52 : 1.3);
     wantYaw = Math.atan2(point.x - a.x, -(point.z - a.z));
     wantPitch = Math.atan2(height - a.y - a.eye,
@@ -2561,8 +2741,58 @@ function steerAim(a: Actor, yaw: number, pitch: number) {
   a.yaw = a.aimYaw = approachAngle(yaw, wantYaw, rate);
   a.pitch = a.aimPitch = pitch + clamp(wantPitch - pitch, -rate, rate);
 }
+function knifeRush(a: Actor) {
+  if (!isEmpty(a, a.gun) || a.blind) return false;
+  const enemy = actors.find((b) => b.id < s.count && b.team !== a.team && b.hp > 0 && canSee(a, b));
+  if (!enemy) return false;
+  const dx = enemy.x - a.x, dz = enemy.z - a.z,
+    rate = botProfile().aimRate * dt;
+  a.yaw = a.aimYaw = approachAngle(a.yaw, Math.atan2(dx, -dz), rate);
+  if (Math.hypot(dx, dz) > knifeStats.range * 0.7) moveBotTo(a, enemy.x, enemy.z, movementTuning.runSpeed);
+  else {
+    move(a, 0, 0, 0);
+    if (!a.knifeCooldown) knifeAttack(a);
+  }
+  return true;
+}
+const blindPlans = new Map<number, { until: number; next: number; x: number; z: number }>();
+function blindFire(a: Actor) {
+  if (botDifficulty < 5 || !a.hp || a.switchTicks || a.reload || a.knifeEquipped ||
+      a.nadeEquipped || a.blind || !a.ammo[a.gun] || a.gun === 4) return;
+  const enemies = actors.filter((b, i) => i < s.count && b.team !== a.team && b.hp > 0);
+  if (enemies.some((b) => canSee(a, b))) return;
+  let plan = blindPlans.get(a.id);
+  const eyeY = a.y + a.eye,
+    now = s.tick * dt;
+  if (!plan || s.tick >= plan.next || plan.next - s.tick > 384) {
+    const seen = enemies
+      .map((b) => enemySightings[a.team][b.id])
+      .find((v) => !v.visible && now - v.lostAt >= 0 && now - v.lostAt < 1.5);
+    const guess = seen ? { x: seen.x, z: seen.z }
+      : s.tick < a.heardUntil ? { x: a.heardX, z: a.heardZ } : undefined;
+    if (!guess) return;
+    const x = guess.x + (Math.random() - 0.5) * 1.2,
+      z = guess.z + (Math.random() - 0.5) * 1.2,
+      distance = Math.hypot(x - a.x, z - a.z),
+      yaw = Math.atan2(x - a.x, -(z - a.z)),
+      dy = 1.2 - eyeY,
+      length = Math.hypot(distance, dy) || 1;
+    const smoke = smokeBlocks(a.x, eyeY, a.z, x, 1.2, z),
+      wall = trace(a.x, eyeY, a.z, x - a.x, dy, z - a.z) < 1;
+    if ((!smoke && !wall) || distance > 28 || Math.abs(angleDelta(a.yaw, yaw)) > 1) return;
+    if (wall && penetrate(a.x, eyeY, a.z, (x - a.x) / length, dy / length, (z - a.z) / length,
+      penetrationPower[a.gun], length).scale < 0.2) return;
+    const shoots = Math.random() < (botDifficulty === 6 ? 0.6 : 0.35);
+    plan = { until: shoots ? s.tick + 64 : 0, next: s.tick + 384, x, z };
+    blindPlans.set(a.id, plan);
+  }
+  if (s.tick >= plan.until || a.cool) return;
+  a.yaw = Math.atan2(plan.x - a.x, -(plan.z - a.z)) + (Math.random() - 0.5) * 0.06;
+  a.pitch = Math.atan2(1.2 - eyeY, Math.hypot(plan.x - a.x, plan.z - a.z));
+  shoot(a);
+}
 export function updateBot(a: Actor) {
-  // 目がくらんでいる間は立ち止まる
+  if (knifeRush(a)) return;
   if (a.blind) {
     move(a, 0, 0, 0);
     return;
@@ -2575,7 +2805,6 @@ export function updateBot(a: Actor) {
   a.aimPitch = pitch;
   thinkBot(a);
   steerAim(a, yaw, pitch);
-  // 1tickに複数の処理が照準を動かしても、合計が旋回速度を超えないようにする
   const rate = botProfile().aimRate * dt;
   a.yaw = a.aimYaw = approachAngle(yaw, a.yaw, rate);
   a.pitch = a.aimPitch = pitch + clamp(a.pitch - pitch, -rate, rate);
@@ -2584,8 +2813,6 @@ function thinkBot(a: Actor) {
   const profile = botProfile(),
     now = s.tick;
   let crouching = now < a.crouchUntil;
-  // Crouch posture is maintained outside combat too, so a bot cannot remain
-  // visually crouched after its investigation/engagement branch ends.
   a.eye += ((crouching ? 1.07 : 1.6) - a.eye) * 0.22;
   if (updateQuickSwap(a)) return;
   let nearest = Infinity,
@@ -2605,15 +2832,11 @@ function thinkBot(a: Actor) {
     if (enemy !== a.target) {
       a.target = enemy;
       a.aimTarget = enemy;
-        a.aimHead = enemy >= 0 && Math.random() < profile.headChance;
+      a.aimHead = enemy >= 0 && Math.random() < profile.headChance;
       a.reaction = Math.round(
         profile.reactionSeconds * 128 * (0.82 + Math.random() * 0.36),
       );
       if (enemy >= 0) {
-        const target = actors[enemy],
-          x = target.x - a.x,
-          z = target.z - a.z;
-        // 照準は飛ばさず、旋回して合わせる。最初は少しだけ狙いがずれる
         a.errorYaw = (Math.random() * 2 - 1) * profile.initialError;
         a.errorPitch = (Math.random() * 2 - 1) * profile.initialError * 0.42;
       }
@@ -2621,31 +2844,6 @@ function thinkBot(a: Actor) {
   }
   const b = actors[a.target],
     personallyVisible = !!b && b.hp > 0 && canSee(a, b);
-  // AWP bots must spend time scoped in on the current target before firing.
-  // Once scoped, they plant their feet; movement and airborne shots are forbidden.
-  if (a.gun === 1 && personallyVisible && b) {
-    if (a.sniperScopeTarget !== b.id) {
-      a.sniperScopeTarget = b.id;
-      a.sniperScopeUntil = now + 48; // 0.375 seconds at 128 ticks per second
-    }
-  } else {
-    a.sniperScopeTarget = -1;
-    a.sniperScopeUntil = 0;
-  }
-  const sniperScoped = a.gun === 1 && personallyVisible && !!b &&
-    a.sniperScopeTarget === b.id && now >= a.sniperScopeUntil;
-  if (sniperScoped) move(a, 0, 0, 0);
-  if (!a.peekVisibilityInitialized) {
-    // Do not mistake an enemy already visible at round start for a wall peek.
-    a.peekVisibilityInitialized = true;
-    a.peekWasVisible = personallyVisible;
-  } else if (personallyVisible && b) {
-    if (!a.peekWasVisible || a.peekTarget !== b.id)
-      startBotPeek(a, b, profile, now);
-    a.peekWasVisible = true;
-  } else {
-    a.peekWasVisible = false;
-  }
   if (a.lastNoiseSerial < noiseSerial) {
     for (const noise of botNoiseEvents) {
       if (
@@ -2657,9 +2855,8 @@ function thinkBot(a: Actor) {
       const dx = noise.x - a.x,
         dz = noise.z - a.z,
         distance = Math.hypot(dx, dz),
-        // Gunshots (weapon sound IDs 0-3) travel across the entire map.
-        // Other sounds are limited to the same half-map hearing radius as the player.
-        radius = noise.id < 4 || noise.id >= 16 ? 100 : 24 * Math.max(1, profile.hearing);
+        radius = noise.id === m4Sound ? m4HearingRange
+          : noise.id < 4 || noise.id >= 16 ? 100 : 24 * Math.max(1, profile.hearing);
       if (distance > radius) continue;
       a.heardTarget = noise.actor;
       a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
@@ -2667,7 +2864,7 @@ function thinkBot(a: Actor) {
       a.heardZ = noise.z + (Math.random() * 2 - 1) * a.heardError;
       a.heardTick = noise.tick;
       a.heardUntil = now + Math.round((1.2 + profile.awareness * 2.4) * 128);
-      if (s.bomb && noise.id >= 16) joinRally(a, noise, now);
+      if (s.bomb && (noise.id === 16 || noise.id === 17)) joinRally(a, noise, now);
     }
     a.lastNoiseSerial = noiseSerial;
   }
@@ -2688,11 +2885,55 @@ function thinkBot(a: Actor) {
       }
     }
   }
+
+  // AWPスコープ判定：交戦圏・索敵・プリエイム中からスコープを覗き始める
+  const wantsSniperScope =
+    a.gun === 1 &&
+    !a.switchTicks &&
+    !a.reload &&
+    !a.knifeEquipped &&
+    !a.nadeEquipped &&
+    !a.blind &&
+    (personallyVisible || shared !== undefined || now < a.heardUntil ||
+      (s.bomb && (s.planted || a.team === 2)));
+
+  if (wantsSniperScope) {
+    if (a.sniperScopeTarget < 0) {
+      a.sniperScopeTarget = personallyVisible && b ? b.id : 100;
+      const scopeDelay = Math.max(24, Math.round(52 - botDifficulty * 4));
+      a.sniperScopeUntil = now + scopeDelay;
+    } else if (personallyVisible && b && a.sniperScopeTarget !== b.id && a.sniperScopeTarget < 10) {
+      a.sniperScopeTarget = b.id;
+    }
+  } else {
+    a.sniperScopeTarget = -1;
+    a.sniperScopeUntil = 0;
+  }
+
+  const sniperScoped = isBotScoped(a, now);
+  if (sniperScoped) move(a, 0, 0, 0);
+
+  if (!a.peekVisibilityInitialized) {
+    a.peekVisibilityInitialized = true;
+    a.peekWasVisible = personallyVisible;
+  } else if (personallyVisible && b) {
+    if (!a.peekWasVisible || a.peekTarget !== b.id)
+      startBotPeek(a, b, profile, now);
+    a.peekWasVisible = true;
+  } else {
+    a.peekWasVisible = false;
+  }
+
   const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
+  const retrieving = s.bomb && !s.planted && a.team === 1 && s.carrier < 0;
+  const ctDefusingBomb = s.bomb && s.planted && a.team === 2 && defusing(a);
+  if (ctDefusingBomb) {
+    move(a, 0, 0, 0);
+    return;
+  }
   if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
-      now >= a.jumpPeekCooldown && !personallyVisible && !a.safe) {
-    // Re-evaluate several times per second. Strong teammate sightings are also
-    // valid clues, rather than being excluded by a low confidence ceiling.
+      now >= a.jumpPeekCooldown && !personallyVisible && !a.safe && !retrieving &&
+      !(s.bomb && s.planted && a.team === 2)) {
     a.jumpPeekDecisionTick = now + 32;
     const hasLocationClue = shared !== undefined ||
       (Number.isFinite(a.heardTick) && a.heardTick >= 0);
@@ -2705,7 +2946,6 @@ function thinkBot(a: Actor) {
       if (Math.random() < chance)
         startBotJumpPeek(a, clueX, clueZ, enemyConfidence, now);
     } else if (!hasLocationClue && Math.random() < 0.0015 * profile.awareness) {
-      // With no information at all, jump-peeking is deliberately exceptional.
       const directionX = Math.sin(a.yaw),
         directionZ = -Math.cos(a.yaw);
       startBotJumpPeek(
@@ -2717,7 +2957,6 @@ function thinkBot(a: Actor) {
       );
     }
   }
-  // レベル6が追う・引く・連携する相手
   const knownId = personallyVisible ? b!.id : shared ? sharedId : now < a.heardUntil ? a.heardTarget : -1,
     known: Known | undefined = knownId < 0 || actors[knownId].hp <= 0 ? undefined : {
       id: knownId,
@@ -2729,23 +2968,24 @@ function thinkBot(a: Actor) {
     investigateZ = personallyVisible ? b!.z : shared?.z ??
       (now < a.heardUntil ? a.heardZ : undefined),
     bombObjective = s.bomb && !s.planted,
-    bombAttacker = bombObjective && a.team === 1,
-    retrieving = bombAttacker && s.carrier < 0,
     investigating = investigateX !== undefined && investigateZ !== undefined &&
       !(bombObjective && !personallyVisible && !shared) &&
       !(retrieving && !personallyVisible) &&
       !(s.bomb && a.team === 1 && !personallyVisible);
   if (investigating) {
-    const dx = investigateX! - a.x,
+    const part = personallyVisible && b
+        ? visiblePoint(a, b, [0, b.eye - (a.aimHead ? 0.08 : 0.32)])
+        : undefined,
+      dx = investigateX! - a.x,
       dz = investigateZ! - a.z,
       distance = Math.hypot(dx, dz),
       lead = personallyVisible ? (0.025 + profile.prediction * 0.17) : 0,
-      aimX = personallyVisible ? b!.x + b!.vx * lead : investigateX!,
-      aimZ = personallyVisible ? b!.z + b!.vz * lead : investigateZ!,
+      aimX = personallyVisible ? (part?.x ?? b!.x) + b!.vx * lead : investigateX!,
+      aimZ = personallyVisible ? (part?.z ?? b!.z) + b!.vz * lead : investigateZ!,
       aimDx = aimX - a.x,
       aimDz = aimZ - a.z,
       targetHeight = personallyVisible && b
-        ? b.y + b.eye - (a.aimHead ? 0.08 : 0.32)
+        ? part?.y ?? b.y + b.eye - (a.aimHead ? 0.08 : 0.32)
         : a.y + 1.28,
       movingError = personallyVisible && b
         ? Math.hypot(b.vx, b.vz) * (1 - profile.tracking) * 0.014
@@ -2772,25 +3012,40 @@ function thinkBot(a: Actor) {
     a.yaw = a.aimYaw;
     a.pitch = a.aimPitch;
     if (a.reaction > 0) a.reaction--;
+
+    const currentSpread = spread(a);
+    const spreadReady = currentSpread <= maxSpreadForBotShot(a);
     const yawError = Math.abs(angleDelta(a.yaw, trueYaw)),
       pitchError = Math.abs(a.pitch - (desiredPitch - a.errorPitch)),
-      aimReady = yawError <= profile.aimTolerance + movingError &&
-        pitchError <= profile.aimTolerance + crouchError,
+      aimReady = yawError <= profile.aimTolerance &&
+        pitchError <= profile.aimTolerance,
       sniperStable = a.gun !== 1 || (
         sniperScoped &&
-        Math.hypot(a.vx, a.vz) <= 0.18 &&
-        a.y <= floorAt(a.x, a.z) + 0.01 &&
-        Math.abs(a.vy) <= 0.05
-      ),
-      canFire = personallyVisible && aimReady && sniperStable &&
-        !a.reaction && !a.cool && canShootNow(a) && a.ammo[a.gun];
+        Math.hypot(a.vx, a.vz) <= 0.15 &&
+        a.y <= floorAt(a.x, a.z) + 0.02 &&
+        Math.abs(a.vy) <= 0.08
+      );
+
+    // 拡散率が許容値に収まるまで止まって精度を出す（AWPはスコープ覗き込み待ちでも停止）
+    const waitForAccuracy = personallyVisible && (
+      (a.gun === 1 && wantsSniperScope && (!sniperScoped || !spreadReady)) ||
+      (a.gun !== 1 && aimReady && !spreadReady)
+    );
+    if (waitForAccuracy) {
+      move(a, 0, 0, 0);
+    }
+
+    const canFire = personallyVisible && aimReady && spreadReady && sniperStable &&
+      !a.reaction && !a.cool && canShootNow(a) && a.ammo[a.gun];
     const threat = personallyVisible && targetFacing(a, b!),
       recentShot = botNoiseEvents.some((noise) =>
-        noise.team !== a.team && noise.id < 4 && now - noise.tick <= 20 &&
-        Math.hypot(noise.x - a.x, noise.z - a.z) < 100,
+        noise.team !== a.team && isGunshot(noise.id) && now - noise.tick <= 20 &&
+        Math.hypot(noise.x - a.x, noise.z - a.z) <
+          (noise.id === m4Sound ? m4HearingRange : 100),
       ),
       threatened = threat || recentShot || (personallyVisible && distance < 18);
     if (canFire) shoot(a);
+
     const nearEnemy = personallyVisible
       ? distance < 13
       : shared !== undefined && distance < 15 || now < a.heardUntil && distance < 12;
@@ -2819,45 +3074,34 @@ function thinkBot(a: Actor) {
     }
     crouching = now < a.crouchUntil;
     const moving = now < a.strafeUntil;
-    const peekSpeed = crouching
+    const combatMoveSpeed = crouching
       ? movementTuning.crouchSpeed
-      : walking ? movementTuning.walkSpeed : 3.5;
+      : movementTuning.walkSpeed;
+    const keepOverpeeking = !sniperScoped && elite() && a.peekMode === 2 && now < a.peekUntil;
     const tactical = (!sniperScoped && updateRally(a, personallyVisible, now)) ||
-      (elite() && (!sniperScoped || a.stance < 0) &&
+      (elite() && (!sniperScoped || a.stance < 0) && !keepOverpeeking &&
         eliteMove(a, known, personallyVisible, now));
     const jumpPeeking = sniperScoped || tactical ? false : updateBotJumpPeek(a, now, 3.25);
     const peeking = sniperScoped || tactical
       ? false
-      : jumpPeeking || updateBotPeekMovement(a, now, peekSpeed);
-    if (tactical) {
-      // 移動は updateRally か eliteMove が済ませた
+      : jumpPeeking || updateBotPeekMovement(a, now, combatMoveSpeed);
+    if (waitForAccuracy || tactical) {
+      // 精度待ちまたは戦術移動中
     } else if (sniperScoped) {
-      // Keep the AWP user stationary after scope-in until the target is lost.
       move(a, 0, 0, 0);
     } else if (peeking) {
-      // The peek movement intentionally takes precedence over reactive strafing:
-      // spotting an enemy must not instantly cancel the direction of the peek.
+      // ピーク中の移動
     } else if (s.planted && a.team !== 1) {
-      moveBotTo(
-        a,
-        s.bx,
-        s.bz,
-        crouching ? movementTuning.crouchSpeed : walking ? movementTuning.walkSpeed : 3.5,
-      );
+      moveBotTo(a, s.bx, s.bz, combatMoveSpeed);
     } else if (moving) {
-      const sign = a.id % 2 ? 1 : -1,
-        speed = crouching
-          ? movementTuning.crouchSpeed
-          : walking
-            ? movementTuning.walkSpeed
-            : 3.5;
-      move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, speed);
+      const sign = a.id % 2 ? 1 : -1;
+      move(a, Math.cos(a.yaw) * sign, Math.sin(a.yaw) * sign, combatMoveSpeed);
     } else if (!personallyVisible && (shared !== undefined || now < a.heardUntil)) {
       moveBotTo(
         a,
         investigateX!,
         investigateZ!,
-        crouching ? movementTuning.crouchSpeed : walking ? movementTuning.walkSpeed : 3.5,
+        walking ? movementTuning.walkSpeed : combatMoveSpeed,
       );
     } else {
       move(a, 0, 0, 0);
@@ -2868,8 +3112,9 @@ function thinkBot(a: Actor) {
   const clueZ = shared?.z ?? (now < a.heardUntil ? a.heardZ : undefined);
   const hasClue = clueX !== undefined && clueZ !== undefined;
   if (updateRally(a, false, now)) return;
-  if (elite() && eliteMove(a, known, false, now)) return;
-  if (elite() && !hasClue && updateAmbush(a, now)) return;
+  if (updateChallenge(a)) return;
+  if (!retrieving && elite() && eliteMove(a, known, false, now)) return;
+  if (!retrieving && elite() && !hasClue && updateAmbush(a, now)) return;
   if (updateCtHold(a, now, hasClue, clueX, clueZ)) return;
   if (a.aimTarget !== -1) {
     a.aimTarget = -1;
@@ -2883,9 +3128,10 @@ function thinkBot(a: Actor) {
   )) return;
   if (s.bomb && !retrieving && updateBotPickup(a)) return;
   if (updateTAttack(a, now, clueX, clueZ)) return;
+
   let [x, z] = patrol[a.goal];
   if (s.bomb) {
-    if (s.planted || (s.carrier < 0 && a.team === 1)) {
+    if (s.planted || retrieving) {
       x = s.bx;
       z = s.bz;
     } else {
@@ -2898,14 +3144,42 @@ function thinkBot(a: Actor) {
     a.path = -1;
     [x, z] = patrol[a.goal];
   }
-  if (!b) a.yaw = Math.atan2(x - a.x, -(z - a.z));
+
+  const distToGoal = Math.hypot(x - a.x, z - a.z);
+  if (!b) {
+    // 目標地点に極端に近づいたときの反転・ぐるぐる回転を防ぐ
+    if ((!retrieving && !(s.bomb && s.planted && a.team === 2)) || distToGoal > 0.65) {
+      const hop = next(a.x, a.z, x, z);
+      const lookX = hop >= 0 ? px(hop) : x;
+      const lookZ = hop >= 0 ? pz(hop) : z;
+      if (Math.hypot(lookX - a.x, lookZ - a.z) > 0.25) {
+        a.yaw = approachAngle(a.yaw, Math.atan2(lookX - a.x, -(lookZ - a.z)), 10 * dt);
+      }
+    }
+  }
+
   const heardNearby = now < a.heardUntil &&
     Math.hypot(a.heardX - a.x, a.heardZ - a.z) < 12,
     patrolSpeed = crouching
       ? movementTuning.crouchSpeed
-      : !bombAttacker && (heardNearby || shared !== undefined)
+      : !retrieving && !(s.bomb && a.team === 1) && (heardNearby || shared !== undefined)
         ? movementTuning.walkSpeed
-        : 3.5;
+        : s.bomb && s.planted && a.team === 2
+          ? movementTuning.runSpeed
+          : 3.5;
+
+  if ((retrieving || (s.bomb && s.planted && a.team === 2)) && distToGoal < 1.35) {
+    // スパイク回収・解除圏内に入ったら、余計な回り込みを止めてまっすぐ近づく
+    const dx = s.bx - a.x,
+      dz = s.bz - a.z;
+    if (Math.hypot(dx, dz) > 0.2) {
+      move(a, dx, dz, patrolSpeed);
+    } else {
+      move(a, 0, 0, 0);
+    }
+    return;
+  }
+
   if (!moveBotTo(a, x, z, patrolSpeed) &&
       !(s.bomb && s.planted && a.team !== 1)) {
     let alternative = -1,
@@ -2926,11 +3200,10 @@ function thinkBot(a: Actor) {
     }
   }
 }
-// ---- T側の作戦（地形の計算は tactics.ts） ----
 type TRound = {
   go: boolean;
   lurked: Set<number>;
-  cleared: Map<string, number>; // 確認済みの角（"ボット:角" → 有効期限tick）
+  cleared: Map<string, number>;
   posts?: Pt[];
   look: Map<number, { index: number; x: number; z: number; until: number }>;
 };
@@ -2938,8 +3211,19 @@ function newTRound(): TRound {
   return { go: false, lurked: new Set(), cleared: new Map(), look: new Map() };
 }
 let tRound = newTRound();
+function updateChallenge(a: Actor) {
+  const c = s.challenge;
+  if (!c || c.id !== a.id || c.round !== s.round || !s.bomb) return false;
+  if (s.planted || (s.carrier < 0 && a.team === 1) || (c.until && s.tick > c.until))
+    return false;
+  if (!c.until && Math.hypot(a.x - c.x, a.z - c.z) < 2) c.until = s.tick + 10 * 128;
+  const hop = next(a.x, a.z, c.x, c.z);
+  if (hop >= 0) a.yaw = Math.atan2(px(hop) - a.x, -(pz(hop) - a.z));
+  if (c.until) move(a, 0, 0, 0);
+  else moveBotTo(a, c.x, c.z, 3.5);
+  return true;
+}
 function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
-  // 爆弾が落ちている間は、今まで通り回収を優先する
   if (!s.bomb || a.team !== 1 || (!s.planted && s.carrier < 0)) return false;
   const squad = actors.filter(
     (b, i) => i > 0 && i < s.count && b.team === 1 && b.hp > 0,
@@ -2947,7 +3231,6 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   const plan = attackPlan(s.site),
     mates = squad.filter((b) => b.id !== s.carrier),
     order = a.id === s.carrier ? 0 : mates.indexOf(a) + 1,
-    // 3人目の味方は、敵スポーン側へ回り込む
     lurker = !s.planted && order === 3;
   let goal: Pt;
   if (s.planted) {
@@ -2958,7 +3241,6 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
     if (Math.hypot(a.x - goal.x, a.z - goal.z) < 4) tRound.lurked.add(a.id);
   } else if (!tRound.go) {
     goal = plan.entries[order % Math.max(1, plan.entries.length)] ?? plan.site;
-    // 全員が配置についたら（または20秒で）同時に突入する
     const ready = squad.every((b) => {
       const n = b.id === s.carrier ? 0 : mates.indexOf(b) + 1,
         spot = plan.entries[n % Math.max(1, plan.entries.length)];
@@ -2972,12 +3254,10 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   }
 
   const arrived = Math.hypot(goal.x - a.x, goal.z - a.z) < 0.55;
-  // 進む向き。到着後はサイト方向を基準に警戒角を探す
   const hop = arrived ? -1 : next(a.x, a.z, goal.x, goal.z),
     ahead = arrived ? plan.site : hop >= 0 ? { x: px(hop), z: pz(hop) } : goal,
     heading = Math.atan2(ahead.x - a.x, -(ahead.z - a.z));
 
-  // 0.25秒ごとに、警戒する角を選び直す。視線が切れた場合も選び直す
   let look = tRound.look.get(a.id);
   const lookVisible = look
     ? hasLineOfSight(a, look.x, floorAt(look.x, look.z) + 1.5, look.z)
@@ -2993,7 +3273,6 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
       now % 128 === 0 && !arrived)
     tRound.cleared.set(a.id + ":" + look.index, now + 640);
 
-  // 音や味方の情報があり、かつ実際に視線が通る場合のみそちらを優先して狙う
   const clueVisible = clueX !== undefined && clueZ !== undefined &&
     Math.hypot(clueX - a.x, clueZ - a.z) < 18 &&
     hasLineOfSight(a, clueX, floorAt(clueX, clueZ) + 1.48, clueZ);
@@ -3027,7 +3306,6 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
     const cand = angles[i];
     if (next(a.x, a.z, cand.x, cand.z) === -2) continue;
 
-    // 他の生きているCTボットと近すぎるアングルは避ける
     let crowded = false;
     for (let j = 1; j < s.count; j++) {
       const other = actors[j];
@@ -3044,7 +3322,6 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
       ? Math.max(0, 14 - Math.hypot(cand.lookX - focusX, cand.lookZ - focusZ)) * 0.25
       : Math.max(0, 18 - travelDist) * 0.08;
 
-    // 難易度が高いほど高スコアのアングルを優先しやすい
     const weight = 0.5 + (botDifficulty / 5) * 0.8;
     const value =
       cand.score * weight +
@@ -3063,15 +3340,13 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
     a.ctAngleIdx = Math.floor(Math.random() * angles.length);
     best = angles[a.ctAngleIdx];
   }
-  // 約2.5〜5秒ホールド
   a.ctHoldUntil = now + Math.round((2.5 + Math.random() * 2.5) * 128);
   return best;
 }
 
 function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, clueZ?: number) {
   if (a.team !== 2) return false;
-  // 爆弾設置後で解除に向かうフェーズは objective / 解除優先を邪魔しない
-  if (s.bomb && s.planted && now >= a.ctRoamCooldown) return false;
+  if (s.bomb && s.planted) return false;
 
   const angles = getCtAngles();
   let current = a.ctAngleIdx >= 0 ? angles[a.ctAngleIdx] : undefined;
@@ -3084,8 +3359,6 @@ function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, c
   const distToSpot = Math.hypot(current.x - a.x, current.z - a.z);
   const arrived = distToSpot < 0.55;
 
-  // プリエイム先：気配があるときは気配方向へ寄せ、通常は強アングルの lookAt（頭〜胸高）を狙う
- // プリエイム先：実際に視線が通る気配があればそこへ寄せ、通らなければ強アングルの lookAt を確認
   let lookTargetX = current.lookX;
   let lookTargetY = current.lookY;
   let lookTargetZ = current.lookZ;
@@ -3128,7 +3401,7 @@ function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, c
   const walkWhenClose = distToSpot < 3.5 && botProfile().walk > 0.3;
   const speed = walkWhenClose ? movementTuning.walkSpeed : 3.5;
   if (!moveBotTo(a, current.x, current.z, speed)) {
-    a.ctHoldUntil = 0; // 到達できない場合はすぐ別アングルへ切り替え
+    a.ctHoldUntil = 0;
   }
   return true;
 }
@@ -3167,29 +3440,27 @@ function win(team: number) {
   }
   s.buyTicks = 0;
 }
-// 解除より高低差を広めに取る（高さ1.15の箱の上にも手が届く）
 function canTakeBomb(a: Actor) {
   const floor = floorAt(s.bx, s.bz);
   return (
-    (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 < 4 &&
-    Math.abs(a.y - floor) < 1.3 &&
+    (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 < 4.5 &&
+    Math.abs(a.y - floor) < 1.5 &&
     trace(a.x, a.y + 1.4, a.z, s.bx - a.x, floor + 0.2 - a.y - 1.4, s.bz - a.z) >= 1
   );
 }
-// 解除している間は移動も射撃もできない。ボットは敵が見えるか撃たれたら中断して戦う
 export function defusing(a: Actor) {
   if (!s.bomb || !s.planted || a.team !== 2 || !a.hp || a.finisher || a.heldBy >= 0)
     return false;
   const floor = floorAt(s.bx, s.bz);
   if (
-    (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 >= 4 ||
-    Math.abs(a.y - floor) >= 1 ||
+    (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 >= 4.5 ||
+    Math.abs(a.y - floor) >= 1.3 ||
     a.y !== floorAt(a.x, a.z) ||
     a.vy !== 0 ||
     trace(a.x, a.y + 0.7, a.z, s.bx - a.x, floor - a.y - 0.5, s.bz - a.z) < 1
   ) return false;
   if (a === p) return input.keys.has("KeyE");
-  return !a.tag && !actors.some(
+  return !actors.some(
     (b) => b.id < s.count && b.team !== a.team && b.hp > 0 && canSee(a, b),
   );
 }
@@ -3210,7 +3481,6 @@ function objective(planter: number) {
       a.y === floorAt(a.x, a.z) &&
       (s.planted || i !== 0 || input.keys.has("KeyE"))
     ) {
-      // 触り始めた瞬間に鳴る（17=設置、16=解除）。続けているかは音では分からない
       if (a.use === 0) sound(a, s.planted ? 16 : 17);
       if (++a.use >= (s.planted ? 640 : 384)) {
         if (s.planted) {
@@ -3231,7 +3501,6 @@ function objective(planter: number) {
   if (!ct || (s.planted && s.time <= 0)) win(1);
   else if (!s.planted && (!t || s.time <= 0)) win(2);
 }
-// 爆破モードで死亡した後の味方観戦（死亡1.5秒後から）
 function spectateTargets() {
   return actors.filter(
     (a) => a !== p && a.id < s.count && a.team === p.team && a.hp > 0,
@@ -3266,10 +3535,12 @@ export function tick(now?: number) {
   if (s.end) {
     if (--s.end === 0 && !s.matchWinner) round();
     updateEnemySightings();
+    if (viewActor() !== p) s.zoom = viewZoom(s.tick);
     return;
   }
   if (s.matchWinner) {
     updateEnemySightings();
+    if (viewActor() !== p) s.zoom = viewZoom(s.tick);
     return;
   }
   if (s.bomb && s.buyTicks > 0) {
@@ -3297,11 +3568,18 @@ export function tick(now?: number) {
     a.bloom = Math.max(0, a.bloom - (a.gun === 3 ? 0.00085 : 0.0012));
     recoverRecoil(a);
     if (a.reload && !--a.reload) {
-      if (a.gun !== 4) a.ammo[a.gun] = cap[a.gun];
-      // BirdStoneは1発込めて、満タンでなければ次の1発へ
-      else if (++a.ammo[a.gun] < cap[a.gun]) startReload(a);
+      if (a.gun !== 4) {
+        if (a.reserve[a.gun]) {
+          a.reserve[a.gun]--;
+          a.ammo[a.gun] = cap[a.gun];
+        }
+      } else if (a.reserve[a.gun]) {
+        a.reserve[a.gun]--;
+        if (++a.ammo[a.gun] < cap[a.gun] && a.reserve[a.gun]) startReload(a);
+      }
     }
-   if (!a.ammo[a.gun] && !a.reload && !planting(a) && !defusing(a)) startReload(a);
+    if (!a.ammo[a.gun] && a.reserve[a.gun] && !a.reload && !planting(a) && !defusing(a)) startReload(a);
+    if (a !== p && isEmpty(a, a.gun)) switchFromEmpty(a);
     if (a.finisher) updateFinisher(a);
     if (a.finisher || a.heldBy >= 0) {
       cancelReload(a);
@@ -3325,11 +3603,17 @@ export function tick(now?: number) {
       player(locked, now);
       input.slot = 0;
       input.shot = input.jump = input.zoom = input.reload = input.pickup = input.drop = false;
-    } else if (!locked) updateBot(a);
+    } else if (!locked) {
+      updateBot(a);
+      blindFire(a);
+    }
   }
   resolveActorCollisions();
   if (s.bomb) objective(planter);
   updateEnemySightings();
+  if (viewActor() !== p) {
+    s.zoom = viewZoom(s.tick);
+  }
 }
 export type MapPingKind = "go" | "alert";
 export type MapPing = {
@@ -3344,8 +3628,8 @@ export const mapPings: MapPing[] = [];
 let nextPingId = 1;
 
 export function addMapPing(kind: MapPingKind, x: number, z: number) {
-  const clampedX = Math.max(-22, Math.min(22, x));
-  const clampedZ = Math.max(-22, Math.min(22, z));
+  const clampedX = Math.max(-mapSize / 2, Math.min(mapSize / 2, x));
+  const clampedZ = Math.max(-mapSize / 2, Math.min(mapSize / 2, z));
   if (mapPings.length >= 16) mapPings.shift();
   mapPings.push({
     id: nextPingId++,
@@ -3363,5 +3647,5 @@ function hasLineOfSight(a: Actor, tx: number, ty: number, tz: number) {
 }
 function cancelReload(a: Actor) {
   a.reload = 0;
-  if (a === p) s.stopReloadSound();
+  s.stopReloadSound(a.id);
 }

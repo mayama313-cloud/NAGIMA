@@ -15,7 +15,9 @@ export type ChatView = {
   lastAllyKiller?: number; // 追加: 最後にキルした味方の id
   players: { id: number; name: string; team: number; hp: number }[];
   awp: boolean; // 自分がAWPを持っている
+  kills: number; // 自分のこのラウンドのキル数
 };
+export type Place = "A" | "B" | "Mid";
 type Side = "ally" | "enemy";
 type Pending = {
   at: number;
@@ -24,15 +26,25 @@ type Pending = {
   pool: string[];
   preferredId?: number;
   fixedText?: string;
+  from?: number; // この人だけが発言する
 };
 const cooldown = 5000; // 同じボットが次に話せるまで
 
-export function createChat(toxic: () => boolean, random: () => number = Math.random) {
+export function createChat(
+  toxic: () => boolean,
+  random: () => number = Math.random,
+  // 敵が「〜に来い」と言った時に呼ぶ
+  onChallenge: (bot: number, place: Place) => void = () => {},
+) {
   let queue: Pending[] = [],
     last: ChatView | undefined,
     lastBot = -1,
     spoke = new Map<number, number>(),
-    replyAt = -Infinity;
+    replyAt = -Infinity,
+    // ラウンド内の出来事
+    advantage = false, // 味方が2人以上多い場面があった
+    clutch = false, // 自分だけ残り、敵が2人以上いた
+    praised = false;
   const listeners: ((m: ChatMessage) => void)[] = [];
   const emit = (m: ChatMessage) => listeners.forEach((f) => f(m));
   const chance = (p: number) => random() < p;
@@ -61,7 +73,12 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
       ? ["?", "what?", "why?", "lol", "noob"]
       : ["?", "noob", "you're too weak lol", "stop playing this game lol", "ggez"];
     if (side === "enemy" && view.awp) pool.push("stop using AWP noob");
-    if (!view.matchWinner) pool.push("gg"); // 勝敗が決まる前の gg は煽り
+    if (side === "enemy") pool.push("LMFAO", "LMAO");
+    if (!view.matchWinner) {
+      pool.push("gg"); // 勝敗が決まる前の gg は煽り
+      if (side === "enemy")
+        pool.push("come to A b**ch", "come to B b**ch", "come to Mid b**ch");
+    }
     return pool;
   }
   // 連投しないボットを選んで発言させる
@@ -70,6 +87,7 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
     const baseCandidates = view.players.filter(
       (b) =>
         b.id !== 0 &&
+        (item.from === undefined || b.id === item.from) &&
         (b.team === myTeam) === (item.side === "ally") &&
         b.id !== lastBot &&
         now - (spoke.get(b.id) ?? -Infinity) >= cooldown,
@@ -85,13 +103,16 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
 
     lastBot = bot.id;
     spoke.set(bot.id, now);
+    const text = item.fixedText ?? pick(item.pool);
     emit({
       id: bot.id,
       name: bot.name,
       ally: item.side === "ally",
       channel: item.channel,
-      text: item.fixedText ?? pick(item.pool),
+      text,
     });
+    const place = /^come to (A|B|Mid) /.exec(text)?.[1] as Place | undefined;
+    if (place) onChallenge(bot.id, place);
   }
   return {
     onMessage(f: (m: ChatMessage) => void) {
@@ -103,6 +124,7 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
       lastBot = -1;
       spoke = new Map();
       replyAt = -Infinity;
+      advantage = clutch = praised = false;
     },
     // 自分の発言。定型の言葉には、味方が便乗することがある
     // 自分の発言。定型の言葉には、味方が便乗することがある
@@ -149,8 +171,32 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
       const before = last;
       last = view;
       if (before && view.round < before.round) queue = [];
+      if (before && view.round !== before.round) advantage = clutch = praised = false;
       if (before && view.bomb) {
-        const myTeam = view.players[0].team;
+        const myTeam = view.players[0].team,
+          me = view.players[0];
+        if (!view.winner) {
+          const alive = view.players.filter((b) => b.hp > 0),
+            allies = alive.filter((b) => b.team === myTeam).length,
+            enemies = alive.length - allies;
+          if (allies - enemies >= 2) advantage = true;
+          if (me.hp > 0 && allies === 1 && enemies >= 2) clutch = true;
+          // 味方がやられたら、本人がたまに謝る
+          for (const b of view.players) {
+            const old = before.players[b.id];
+            if (b.id && b.team === myTeam && old && old.hp > 0 && b.hp <= 0 && chance(0.15))
+              queue.push({ at: now + 500 + random() * 1000, side: "ally",
+                channel: "team", pool: ["sorry"], from: b.id });
+          }
+        }
+        // 3キル以上かクラッチ成功で、味方や敵が驚く（1ラウンド1回まで）
+        const clutched = clutch && view.winner === myTeam && !before.winner;
+        if (!praised && (clutched || (view.kills >= 3 && before.kills < 3))) {
+          praised = true;
+          const pool = ["why you are so good", "holy", "go to pro"];
+          if (chance(0.6)) plan(now, "ally", pool, "all");
+          if (chance(0.4)) plan(now, "enemy", pool, "all", 1500);
+        }
         if (view.winner && !before.winner) {
           const won = view.winner === myTeam;
           if (view.matchWinner) {
@@ -159,6 +205,9 @@ export function createChat(toxic: () => boolean, random: () => number = Math.ran
           }
           if (won) {
             if (chance(0.35)) plan(now, "ally", ["nc", "ns"]);
+          } else if (toxic() && advantage && chance(0.6)) {
+            // 勝てそうな場面から負けた
+            plan(now, chance(0.5) ? "ally" : "enemy", ["f**king aim", "ewww"]);
           } else if (toxic() && chance(0.4)) {
             const side: Side = chance(0.5) ? "ally" : "enemy";
             plan(now, side, toxicPool(side, view));

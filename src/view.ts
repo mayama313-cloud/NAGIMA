@@ -1,6 +1,8 @@
 ﻿import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { walls, floorAt, mapInfo } from "./world.ts";
+import {
+  walls, floorAt, mapInfo, mapId, mapSize, broken, brokenList, wallDamage, wallAtVoxel, VOXEL, GRID, LEVELS,
+} from "./world.ts";
 import {
   cameraPosition,
   viewActor,
@@ -17,8 +19,9 @@ import {
   impacts,
   reloadTimeOf,
   bloodHits,
+  visionTuning,
 } from "./game.ts";
-import { nades, zones, blasts, FLASH, FRAG, SMOKE, MOLOTOV } from "./grenade.ts";
+import { nades, zones, blasts, FLASH, FRAG, SMOKE, MOLOTOV, isSmokeCleared, smokeBlocks } from "./grenade.ts";
 import { legPose, legLength, type Point } from "./pose.ts";
 
 const renderer = new T.WebGLRenderer({
@@ -133,21 +136,24 @@ function sign(
   m.rotation.y = angle;
   world.add(m);
 }
-box(world, 0, -0.25, 0, 48, 0.5, 48, 0xa59c89);
-for (let i = -20; i <= 20; i += 4) {
-  box(world, i, 0.002, 0, 0.018, 0.004, 44, 0x756e61);
-  box(world, 0, 0.002, i, 44, 0.004, 0.018, 0x756e61);
+const snowy = mapId === "sapporo";
+box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : 0xa59c89);
+for (let i = 4 - mapSize / 2; i <= mapSize / 2 - 4; i += 4) {
+  box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
+  box(world, 0, 0.002, i, mapSize, 0.004, 0.018, snowy ? 0xb4c0c8 : 0x756e61);
 }
 // 建物・遮蔽物・箱。高さで見た目を変える（world.ts の layout から作られる）
+const wallStart = parts.length;
 for (const b of walls) {
   const { x, z, w, d, h } = b;
   if (h >= 4) {
     // 建物：漆喰の壁、石の土台、瓦の縁
-    const plaster = x < -7 ? 0xc9975f : x > 7 ? 0xb9b0a0 : 0xd8c39a;
+    const plaster = snowy ? (x < -7 ? 0x8fa3b0 : x > 7 ? 0x9b8f86 : 0xc7cdd1)
+      : x < -7 ? 0xc9975f : x > 7 ? 0xb9b0a0 : 0xd8c39a;
     box(world, x, h / 2, z, w, h, d, plaster);
     box(world, x, 0.25, z, w + 0.06, 0.5, d + 0.06, 0x6f665a);
-    box(world, x, h - 0.06, z, w + 0.16, 0.18, d + 0.16, 0x8f4a35);
-  } else if (h >= 2) {
+    box(world, x, h - 0.06, z, w + 0.16, 0.18, d + 0.16, snowy ? 0xf4f8fa : 0x8f4a35); // 冬は屋根に雪
+  } else if (h >= 3) {
     // 高い遮蔽物：金属コンテナ
     // 本体は縁取りより少し低くして、上の面が重ならないようにする
     box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, 0x4f6b72);
@@ -155,11 +161,35 @@ for (const b of walls) {
       box(world, x, y, z, w + 0.06, 0.16, d + 0.06, steel);
   } else {
     // 乗れる低い箱：木箱
-    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, 0xa9713d);
+    // サッポロでは雪山として描く
+    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, snowy ? 0xe9f0f4 : 0xa9713d);
     for (const y of [0.06, h - 0.06])
-      box(world, x, y, z, w + 0.04, 0.12, d + 0.04, 0x6b4526);
+      box(world, x, y, z, w + 0.04, 0.12, d + 0.04, snowy ? 0xc3d2dc : 0x6b4526);
   }
 }
+// 壁は壊れるので、他の地形とは別のメッシュにする
+const brokenTexture = new T.Data3DTexture(broken, GRID, LEVELS, GRID);
+brokenTexture.format = T.RedFormat;
+brokenTexture.unpackAlignment = 1;
+brokenTexture.needsUpdate = true;
+const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true });
+// 壊れた立方体の中にある画素は描かない
+wallMaterial.onBeforeCompile = (shader) => {
+  shader.uniforms.uBroken = { value: brokenTexture };
+  shader.vertexShader = "varying vec3 vWall;\n" + shader.vertexShader.replace(
+    "#include <begin_vertex>",
+    "#include <begin_vertex>\nvWall = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+  shader.fragmentShader = "uniform highp sampler3D uBroken;\nvarying vec3 vWall;\n" +
+    shader.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+      vec3 q = vWall - normalize(cross(dFdx(vWall), dFdy(vWall))) * 0.1;
+      if (q.y > 0.0 && q.y < 5.0 && abs(q.x) < ${(mapSize / 2).toFixed(1)} && abs(q.z) < ${(mapSize / 2).toFixed(1)} &&
+          texture(uBroken, vec3(q.x / ${mapSize.toFixed(1)} + 0.5, q.y / 5.0, q.z / ${mapSize.toFixed(1)} + 0.5)).r > 0.5) discard;`);
+};
+const wallParts = parts.splice(wallStart),
+  wallMesh = new T.Mesh(mergeGeometries(wallParts), wallMaterial);
+wallMesh.castShadow = wallMesh.receiveShadow = true;
+world.add(wallMesh);
+for (const g of wallParts) g.dispose();
 // サイトの範囲を床に描き、上にサイト名の看板を出す
 mapInfo.sites.forEach((site, i) => {
   const col = i === 0 ? red : blue,
@@ -172,13 +202,14 @@ mapInfo.sites.forEach((site, i) => {
   for (const angle of [0, Math.PI])
     sign(label, site.x, 5.4, site.z, 2.6, i === 0 ? "#b52e15" : "#065a69", angle);
 });
-for (let i = 0; i < 42; i++) {
+// 背景はマップの外にだけ置く
+for (let i = 0; i < 42 && !snowy; i++) {
   const x = ((i * 13) % 61) - 30,
     h = 5 + ((i * 31) % 16);
   box(world, x, h / 2, -36 - (i % 5) * 6, 4, h, 5, 0x71808a);
   box(world, -39, h / 2, x, 5, h, 4, 0x647585);
 }
-for (const x of [-21, 12, 32]) {
+for (const x of snowy ? [] : [-21, 12, 32]) {
   const z = x === 12 ? -27 : -34;
   for (const j of [-1, 1]) {
     box(world, x + j * 3, 8, z, 0.85, 17, 1.2, red, j * 0.19);
@@ -193,6 +224,17 @@ for (const x of [-21, 12, 32]) {
     box(world, x + i, 16.65, z, 0.09, 1.38, 0.1, red, i % 2 ? 0.8 : -0.8);
   box(world, x, 17.1, z, 25, 0.11, 0.18, red);
 }
+if (snowy) {
+  // 給油所の屋根看板と、周りの街並み
+  for (const angle of [0, Math.PI]) sign("GAS", 0, 6.2, 6, 10, "#c2410c", angle);
+  for (let i = 0; i < 40; i++) {
+    const at = ((i * 13) % 71) - 35,
+      h = 5 + ((i * 31) % 12),
+      edge = mapSize / 2 + 7 + (i % 3) * 5;
+    box(world, at, h / 2, i % 2 ? -edge : edge, 4, h, 4, 0x8794a0);
+    box(world, i % 2 ? -edge : edge, h / 2, at, 4, h, 4, 0x7b8894);
+  }
+}
 const harbor = new T.Mesh(
   mergeGeometries(parts),
   new T.MeshLambertMaterial({ vertexColors: true }),
@@ -203,7 +245,7 @@ for (const g of parts) g.dispose();
 parts.length = 0;
 // 武器モデル。手持ち・ボット・落ちている武器で共通。前方は -Z。
 const tube = new T.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2);
-const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62, -0.58];
+const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62, -0.58, -0.8];
 function part(
   parent: T.Object3D,
   geo: T.BufferGeometry,
@@ -282,6 +324,17 @@ function gunModel(gun: number) {
     b(black, -0.095, 0.11, 0.055, 0.13, 0.065, -0.3);
     b(black, -0.005, 0.27, 0.045, 0.045, 0.2);
     b(dark, -0.04, 0.37, 0.07, 0.15, 0.06);
+  } else if (gun === 6) {
+    // Quarten: 長い銃身と小さな照準器のDMR
+    b(dark, 0, 0, 0.08, 0.11, 0.46);
+    b(0x8d7a55, -0.01, -0.3, 0.07, 0.085, 0.2);
+    t(black, 0.015, -0.6, 0.022, 0.4);
+    t(dark, 0.015, -0.78, 0.034, 0.06);
+    b(black, -0.11, -0.04, 0.055, 0.13, 0.09);
+    b(black, -0.095, 0.13, 0.055, 0.13, 0.065, -0.3);
+    b(0x8d7a55, -0.015, 0.33, 0.065, 0.12, 0.22);
+    t(black, 0.105, -0.02, 0.032, 0.18);
+    b(black, 0.068, -0.02, 0.03, 0.03, 0.08);
   } else if (gun === 4) {
     // BirdStone: 上下2連の太い銃身と、青いポンプ
     b(dark, 0, -0.01, 0.1, 0.12, 0.3);
@@ -312,7 +365,7 @@ const bots = actors.map(() => {
   const upper = new T.Group();
   upper.add(vest, flash);
   root.add(upper, left, right);
-  const guns = [0, 1, 2, 3, 4, 5].map((g) => {
+  const guns = [0, 1, 2, 3, 4, 5, 6].map((g) => {
     const model = gunModel(g);
     model.position.set(0.17, 1.33, -0.48);
     model.scale.setScalar(1.15);
@@ -360,8 +413,9 @@ const equipMotions = [
   { x: 0.18, y: 0.22, z: 0.05, pitch: 0.32, yaw: -0.5, roll: 0.82 },
   { x: 0.16, y: 0.24, z: 0.06, pitch: 0.18, yaw: -0.25, roll: 0.45 },
   { x: 0.13, y: 0.16, z: 0.03, pitch: -0.22, yaw: -0.1, roll: -0.34 },
+  { x: 0.18, y: 0.26, z: 0.07, pitch: 0.2, yaw: 0.3, roll: 0.4 },
 ];
-const weapons = [0, 1, 2, 3, 4, 5].map((g) => {
+const weapons = [0, 1, 2, 3, 4, 5, 6].map((g) => {
   const root = gunModel(g),
     skin = 0x493e36;
   // 右手
@@ -454,7 +508,10 @@ function syncTracers(title: boolean) {
     const tracer = tracers[i],
       mesh = tracerMeshes[i],
       age = s.tick - tracer.tick;
-    if (title || !tracer.serial || age < 0 || age > 14) {
+    // M4A1はスモークを通る弾道が見えない
+    if (title || !tracer.serial || age < 0 || age > 14 ||
+        (tracer.gun === 5 && smokeBlocks(tracer.x, tracer.y, tracer.z,
+          tracer.endX, tracer.endY, tracer.endZ))) {
       mesh.visible = false;
       continue;
     }
@@ -596,7 +653,7 @@ function syncImpacts(title: boolean) {
     // 壁の飾り縁に埋まらないように、その分だけ手前に出す
     const { y, wallHeight: h } = hit,
       lip = h >= 4 ? (y > h - 0.15 ? 0.085 : y < 0.5 ? 0.035 : 0)
-        : h >= 2 ? (y < 0.16 || y > h - 0.16 ? 0.035 : 0)
+        : h >= 3 ? (y < 0.16 || y > h - 0.16 ? 0.035 : 0)
           : y < 0.12 || y > h - 0.12 ? 0.025 : 0,
       out = 0.004 + (hit.serial % 8) * 0.0003 + (hit.ny ? 0 : lip);
     if (fresh) {
@@ -753,11 +810,15 @@ function syncNades(title: boolean) {
     }
   let smokes = 0, fires = 0;
   for (const g of [...smokePool, ...firePool]) g.visible = false;
-  if (!title)
+ if (!title)
     for (const zone of zones) {
       const fire = zone.type === MOLOTOV,
         g = fire ? firePool[fires++] : smokePool[smokes++];
       if (!g) continue;
+      if (!fire && isSmokeCleared(zone)) {
+        g.visible = false;
+        continue;
+      }
       g.visible = true;
       g.position.set(zone.x, zone.y, zone.z);
       const fade = Math.min(1, (zone.life - zone.age) / 128);
@@ -768,7 +829,13 @@ function syncNades(title: boolean) {
           flame.position.y = h / 2;
           flame.scale.set(0.11, h, 0.11);
         });
-      } else g.scale.setScalar(zone.r * Math.min(1, zone.age / 80) * fade);
+      } else {
+        // 吹き飛ばしから復帰した直後は、少し時間をかけて煙が膨らみ戻る
+        const recover = zone.clearedUntil !== undefined
+          ? Math.min(1, Math.max(0, (zone.age - zone.clearedUntil) / 64))
+          : 1;
+        g.scale.setScalar(zone.r * Math.min(1, zone.age / 80) * fade * recover);
+      }
     }
   blasts.forEach((blast, i) => {
     const mesh = blastPool[i],
@@ -788,6 +855,52 @@ function syncNades(title: boolean) {
   heldNades.forEach((model, type) => (model.visible =
     !title && viewer.hp > 0 && viewer.nadeEquipped && viewer.nade === type));
 }
+// ---- 壊れた壁の断面 ----
+const cavity = new T.Mesh(new T.BufferGeometry(),
+  new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
+cavity.frustumCulled = false;
+world.add(cavity);
+let cavityVersion = -1;
+function syncWalls() {
+  if (cavityVersion === wallDamage.version) return;
+  cavityVersion = wallDamage.version;
+  brokenTexture.needsUpdate = true;
+  const position: number[] = [],
+    color: number[] = [],
+    shade = new T.Color();
+  // 壊れた立方体に接している、残った壁の面を作る
+  for (const at of brokenList) {
+    const cell = [at % GRID, Math.floor(at / GRID) % LEVELS, Math.floor(at / (GRID * LEVELS))];
+    for (let axis = 0; axis < 3; axis++)
+      for (const side of [-1, 1]) {
+        const n = [...cell];
+        n[axis] += side;
+        const [i, j, k] = n;
+        if (i < 0 || j < 0 || k < 0 || i >= GRID || j >= LEVELS || k >= GRID ||
+            broken[i + GRID * (j + LEVELS * k)]) continue;
+        const wall = wallAtVoxel(i, j, k);
+        if (!wall) continue;
+        const u = (axis + 1) % 3, w = (axis + 2) % 3;
+        // ばらつきを付けて、削れた岩肌のように見せる
+        shade.setHex(wall.material.chip).multiplyScalar(0.34 + ((i * 7 + j * 13 + k * 5 + axis) % 6) * 0.035);
+        for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
+          const p = [...cell];
+          p[axis] += side > 0 ? 1 : 0;
+          p[u] += a;
+          p[w] += b;
+          position.push(p[0] * VOXEL - mapSize / 2, Math.min(wall.h, p[1] * VOXEL), p[2] * VOXEL - mapSize / 2);
+          color.push(shade.r, shade.g, shade.b);
+        }
+      }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+  geometry.setAttribute("color", new T.Float32BufferAttribute(color, 3));
+  geometry.computeVertexNormals();
+  cavity.geometry.dispose();
+  cavity.geometry = geometry;
+  renderer.shadowMap.needsUpdate = true;
+}
 export function resize() {
   renderer.setSize(innerWidth, innerHeight);
   cam.aspect = innerWidth / innerHeight;
@@ -798,10 +911,11 @@ export function draw(title: boolean, seconds: number) {
   syncDroppedWeapons(title);
   syncTracers(title);
   syncImpacts(title);
+  syncWalls();
   syncBlood(title);
   syncNades(title);
   const viewer = viewActor();
-  const fov = title ? 54 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76;
+  const fov = title ? 54 : s.zoom === 3 ? 34 : s.zoom === 1 ? 32 : s.zoom ? 14 : visionTuning.playerFov;
   if (cam.fov !== fov) {
     cam.fov = fov;
     cam.updateProjectionMatrix();
@@ -815,7 +929,7 @@ export function draw(title: boolean, seconds: number) {
   } else {
     const gain = p.finisher || p.heldBy >= 0
       ? 0
-      : input.sens * 0.002 * (s.zoom ? input.mult / (s.zoom * 2) : 1);
+      : input.sens * 0.002 * (s.zoom === 3 ? input.mult * 0.55 : s.zoom ? input.mult / (s.zoom * 2) : 1);
     const pos = cameraPosition(seconds, p.yaw + input.mx * gain);
     cam.position.set(pos.x, pos.y + (p.hp ? p.eye : 0.43), pos.z);
     cam.rotation.set(

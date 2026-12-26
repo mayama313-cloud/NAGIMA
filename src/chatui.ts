@@ -1,12 +1,13 @@
 // チャットの表示と入力。Enterで開く／投稿、Shiftを単独で押すと宛先を切り替える。
-import { createChat, type Channel, type ChatView } from "./chat.ts";
+import { createChat, type Channel, type ChatView, type Place } from "./chat.ts";
 
 export function initChat(options: {
   toxic: () => boolean;
   canOpen: () => boolean;
   onOpen: () => void;
+  onChallenge: (bot: number, place: Place) => void;
 }) {
-  const chat = createChat(options.toxic);
+  const chat = createChat(options.toxic, Math.random, options.onChallenge);
   const root = document.createElement("div");
   root.id = "chat";
   root.innerHTML =

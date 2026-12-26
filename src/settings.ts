@@ -33,6 +33,7 @@ const dead: Record<string, string> = {
   Digit4: "復帰時 Deagle",
   Digit5: "復帰時 BirdStone",
   Digit6: "復帰時 M4A1",
+  Digit7: "復帰時 Quarten",
 };
 const defaults = {
   sens: 1,

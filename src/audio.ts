@@ -1,6 +1,7 @@
 import audioFiles, { local } from "virtual:audio-files";
 import { state as s, p, viewActor } from "./game.ts";
 import { trace } from "./world.ts";
+import { smokeBlocks } from "./grenade.ts";
 
 export const titles = [
   "AK",
@@ -25,6 +26,7 @@ export const titles = [
   "フラグ爆発",
   "スモーク展開",
   "モロトフ着火",
+  "M4A1", // 22
 ];
 
 const ctx = new AudioContext({ latencyHint: "interactive" }),
@@ -52,7 +54,7 @@ function synth(id: number) {
 
   const freq = [
       112, 74, 180, 86, 95, 55, 680, 990, 0, 810, 75, 230, 105, 1260, 1840,
-      310, 1900, 420, 2400, 48, 300, 200,
+      310, 1900, 420, 2400, 48, 300, 200, 140,
     ][id],
     notes = [110, 130.81, 82.41, 98];
 
@@ -88,6 +90,9 @@ function synth(id: number) {
         (1.1 * Math.sin(phase) + 1.2 * lp * Math.exp(-t * 60)) *
           Math.exp(-t * 14) * Math.min(1, t * 700),
       ));
+    } else if (id === 22) {
+      // M4A1：消音器の「プシュッ」という短くこもった音
+      v[i] = (lp + 0.25 * Math.sin(6.283 * freq * t)) * Math.exp(-t * 34);
     } else if (id === 16) {
       // 解除開始「ピピッ」：短い高音を2回
       v[i] = t % 0.11 < 0.06 && t < 0.17
@@ -132,7 +137,9 @@ function synth(id: number) {
 const fallback = titles.map((_, i) => synth(i)),
   bank = fallback.slice();
 
-const nodes = Array.from({ length: 48 }, () => {
+// 定位用の部品は1つの音につき1回だけ使う。使い回すと、HRTFが前の音の方向から
+// 今の方向へ少しずつ移るため、足音の出だしが別の方向から聞こえる
+function makeChain() {
   const pan = ctx.createPanner(),
     filter = ctx.createBiquadFilter(),
     gain = ctx.createGain();
@@ -149,21 +156,75 @@ const nodes = Array.from({ length: 48 }, () => {
   filter.Q.value = -2;
 
   pan.connect(filter).connect(gain).connect(main);
+  return { pan, filter, gain };
+}
+// 同時に鳴らせる数は48まで
+const nodes = Array.from({ length: 48 }, () => ({
+  ...makeChain(),
+  until: 0,
+  source: null as AudioBufferSourceNode | null,
+  started: false,
+}));
 
-  return {
-    pan,
-    filter,
-    gain,
-    until: 0,
-    source: null as AudioBufferSourceNode | null,
-    started: false,
-  };
-});
+const reloadMap = new Map<
+  number,
+  { source: AudioBufferSourceNode; slot: (typeof nodes)[number] }
+>();
 
 let reloadNode: (typeof nodes)[number] | null = null,
   reloadSource: AudioBufferSourceNode | null = null;
 
-export function stopReloadSound() {
+function stopReloadEntry(
+  actorId: number,
+  entry: { source: AudioBufferSourceNode; slot: (typeof nodes)[number] },
+) {
+  reloadMap.delete(actorId);
+  try {
+    entry.source.stop();
+  } catch {
+    // 既に停止済みの場合は無視する。
+  }
+  try {
+    entry.source.disconnect();
+  } catch {
+    // 切断済みの場合は無視する。
+  }
+  if (entry.slot.source === entry.source) {
+    entry.slot.source = null;
+    entry.slot.started = false;
+    entry.slot.until = 0;
+  }
+}
+
+export function stopReloadSound(actorId?: number) {
+  if (actorId !== undefined) {
+    const entry = reloadMap.get(actorId);
+    if (entry) stopReloadEntry(actorId, entry);
+    if (actorId === p.id) {
+      const src = reloadSource,
+        slot = reloadNode;
+      reloadSource = null;
+      reloadNode = null;
+      if (src) {
+        try {
+          src.stop();
+        } catch {}
+        try {
+          src.disconnect();
+        } catch {}
+        if (slot && slot.source === src) {
+          slot.source = null;
+          slot.started = false;
+          slot.until = 0;
+        }
+      }
+    }
+    return;
+  }
+
+  for (const [id, entry] of reloadMap) {
+    stopReloadEntry(id, entry);
+  }
   const src = reloadSource,
     slot = reloadNode;
   reloadSource = null;
@@ -188,18 +249,37 @@ export function stopReloadSound() {
 
 let foot = 1;
 
-s.sound = (id, x, y, z, self, ally) => {
+s.sound = (
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+  self: boolean,
+  ally = false,
+  actorId?: number,
+) => {
   if (ctx.state !== "running") return;
 
+  const resolvedActorId = actorId ?? (self ? p.id : undefined);
+  if (id === 6 && resolvedActorId !== undefined) {
+    stopReloadSound(resolvedActorId);
+  }
+
   const ear = viewActor();
-  const gun = id < 4;
+  const gun = id < 4 || id === 22;
   const step = id === 4 || id === 15;
   // 銃声と、設置・解除の開始音はマップ全体に届く
-  const far = gun || id >= 16;
+  const far = id < 4 || (id >= 16 && id !== 22);
+  const range = id === 22 ? 18 : 24; // M4A1は18mまで
 
   const listenerX = ear.x;
   const listenerY = ear.y + ear.eye;
   const listenerZ = ear.z;
+
+  // スモーク越しでは命中効果音を鳴らさない
+  if (id === 5 && smokeBlocks(x, y, z, listenerX, listenerY, listenerZ)) {
+    return;
+  }
 
   const dx = x - listenerX;
   const dy = y - listenerY;
@@ -210,7 +290,7 @@ s.sound = (id, x, y, z, self, ally) => {
     : Math.hypot(dx, dz);
 
   // 遠くまで届く音以外は、24m以内でのみ再生する。
-  if (!self && !far && horizontalDistance > 24) return;
+  if (!self && !far && horizontalDistance > range) return;
 
   const distance = self
     ? 0
@@ -246,11 +326,21 @@ s.sound = (id, x, y, z, self, ally) => {
   n.source = null;
   n.started = false;
 
+  // 前の音の定位が残らないよう、部品を作り直す
+  n.pan.disconnect();
+  n.filter.disconnect();
+  n.gain.disconnect();
+  Object.assign(n, makeChain());
+
   const src = ctx.createBufferSource();
   n.source = src;
 
   // 古い音源の終了イベントで新しい音源の状態を壊さない。
   src.onended = () => {
+    if (resolvedActorId !== undefined) {
+      const cur = reloadMap.get(resolvedActorId);
+      if (cur?.source === src) reloadMap.delete(resolvedActorId);
+    }
     if (reloadSource === src) {
       reloadSource = null;
       reloadNode = null;
@@ -266,7 +356,7 @@ s.sound = (id, x, y, z, self, ally) => {
   // 距離による音量減衰。
   const distanceGain = far
     ? 1 / (1 + distance * 0.035)
-    : Math.max(0, 1 - (horizontalDistance / 24) ** 2);
+    : Math.max(0, 1 - (horizontalDistance / range) ** 2);
 
   const pitch = step
     ? (foot = -foot) * 0.05
@@ -280,6 +370,10 @@ s.sound = (id, x, y, z, self, ally) => {
   // 命中音は銃声に埋もれないように大きめ
   const baseGain = id === 5
     ? 1.3
+    : id === 22
+    ? self
+      ? 0.26
+      : 0.34
     : gun
     ? self
       ? 0.44
@@ -347,11 +441,20 @@ s.sound = (id, x, y, z, self, ally) => {
   try {
     src.start();
     n.started = true;
-    if (id === 6 && self) {
-      reloadSource = src;
-      reloadNode = n;
+    if (id === 6) {
+      if (resolvedActorId !== undefined) {
+        reloadMap.set(resolvedActorId, { source: src, slot: n });
+      }
+      if (self) {
+        reloadSource = src;
+        reloadNode = n;
+      }
     }
   } catch {
+    if (resolvedActorId !== undefined) {
+      const cur = reloadMap.get(resolvedActorId);
+      if (cur?.source === src) reloadMap.delete(resolvedActorId);
+    }
     if (reloadSource === src) {
       reloadSource = null;
       reloadNode = null;

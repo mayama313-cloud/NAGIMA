@@ -1,3 +1,17 @@
+import { sapporoLayout, sapporoInfo } from "./sapporo.ts";
+
+// タイトルで選んだマップ。切り替えるとページを読み込み直す
+export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド" };
+export const mapStorageKey = "nagima.map";
+function storedMap(): keyof typeof mapNames {
+  try {
+    return localStorage.getItem(mapStorageKey) === "sapporo" ? "sapporo" : "ascent";
+  } catch {
+    return "ascent";
+  }
+}
+export const mapId = storedMap();
+
 export const walls: {
   x: number;
   z: number;
@@ -5,6 +19,7 @@ export const walls: {
   d: number;
   h: number;
   material: Material;
+  carved?: boolean; // どこかが壊れている
 }[] = [];
 
 // ============================================================
@@ -12,36 +27,38 @@ export const walls: {
 //   depth: 貫通力1.0の銃が抜ける限界の厚さ(m)。0なら絶対に抜けない
 //   keep : 抜けた弾に残る威力の倍率
 // ============================================================
-export type Material = { depth: number; keep: number; chip: number }; // chip: 破片の色
+// chip: 破片の色, soft: 弾での削れやすさ, blast: フラグで吹き飛ぶ半径(m)
+export type Material = { depth: number; keep: number; chip: number; soft: number; blast: number };
 export const materials = {
-  wood: { depth: 4, keep: 0.9, chip: 0xc99a5b }, // もろい：低い箱
-  metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb }, // 普通：高い遮蔽物
-  concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0 }, // 固い：建物の壁（角だけ抜ける）
-  solid: { depth: 0, keep: 0, chip: 0xd8cfc0 }, // 抜けない：外周
+  wood: { depth: 4, keep: 0.9, chip: 0xc99a5b, soft: 1.1, blast: 2.7 }, // もろい：低い箱
+  metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb, soft: 0.75, blast: 2.1 }, // 普通：高い遮蔽物
+  concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0, soft: 0.55, blast: 1.8 }, // 固い：建物の壁（角だけ抜ける）
+  solid: { depth: 0, keep: 0, chip: 0xd8cfc0, soft: 0, blast: 0 }, // 抜けない：外周
 } satisfies Record<string, Material>;
 type MaterialName = keyof typeof materials;
 
-const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", o: "wood" };
+const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood" };
 
 // 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
 // 例: [21, 26, 14, 14, "wood"]
 const materialOverrides: [number, number, number, number, MaterialName][] = [];
 
 function materialAt(c: number, r: number): MaterialName {
-  const o = materialOverrides.find((v) => c >= v[0] && c <= v[1] && r >= v[2] && r <= v[3]);
+  const o = mapId === "ascent" && materialOverrides.find((v) => c >= v[0] && c <= v[1] && r >= v[2] && r <= v[3]);
   return o ? o[4] : materialByChar[layout[r][c]];
 }
 
 // ============================================================
 // マップ（1文字 = 1m四方。上が北 = CT側、左がA側）
-//   #  建物の壁（高さ4.2）
-//   H  高い遮蔽物（高さ3.2、乗れない）
+//   #  建物の壁（高さ5.0）
+//   H  高い遮蔽物（高さ3.3、M の上から頂点しゃがみで乗れる）
+//   M  中くらいの箱（高さ2.2、o の上から頂点しゃがみで乗れる）
 //   o  低い箱（高さ1.1、ジャンプ＋頂点しゃがみで乗れる）
 //   .  床
 // 形を変える時は、この44行×44文字だけを書き換える。
 // 通路は幅3マス以上、スポーンの前後の行は空けておく。
 // ============================================================
-export const layout = [
+const ascentLayout = [
   "############################################",
   "################............################",
   "########.............................#######",
@@ -88,13 +105,18 @@ export const layout = [
   "############################################",
 ];
 
-const heightsByChar: Record<string, number> = { "#": 4.2, H: 3.2, o: 1.1 };
+export const layout = mapId === "sapporo" ? sapporoLayout : ascentLayout;
+export const mapSize = layout.length;
+const half = mapSize / 2;
+const heightsByChar: Record<string, number> = { "#": 5, H: 3.3, M: 2.2, o: 1.1 };
+// 段差は o・M・H の順に1.1mずつ（頂点しゃがみで登れる高さは約1.19m、なしだと約1.05m）。
+// H から # は1.7mあるので登れない
 
 // 同じ文字が並ぶ部分を、できるだけ大きな長方形にまとめて壁にする
 function buildWalls() {
   const used = layout.map((row) => Array.from(row, () => false));
-  for (let r = 0; r < 44; r++)
-    for (let c = 0; c < 44; c++) {
+  for (let r = 0; r < mapSize; r++)
+    for (let c = 0; c < mapSize; c++) {
       const ch = layout[r][c];
       if (!heightsByChar[ch] || used[r][c]) continue;
       let w = 1,
@@ -102,20 +124,20 @@ function buildWalls() {
       const material = materialAt(c, r),
         same = (col: number, row: number) =>
           layout[row][col] === ch && !used[row][col] && materialAt(col, row) === material;
-      while (c + w < 44 && same(c + w, r)) w++;
+      while (c + w < mapSize && same(c + w, r)) w++;
       while (
-        r + d < 44 &&
+        r + d < mapSize &&
         Array.from({ length: w }, (_, k) => k).every(
           (k) => same(c + k, r + d),
         )
       ) d++;
       for (let i = 0; i < d; i++) for (let k = 0; k < w; k++) used[r + i][c + k] = true;
-      walls.push({ x: c - 22 + w / 2, z: r - 22 + d / 2, w, d, h: heightsByChar[ch], material: materials[material] });
+      walls.push({ x: c - half + w / 2, z: r - half + d / 2, w, d, h: heightsByChar[ch], material: materials[material] });
     }
   // 外周
   for (const s of [-1, 1]) {
-    walls.push({ x: 22.75 * s, z: 0, w: 1.5, d: 47, h: 6.5, material: materials.solid });
-    walls.push({ x: 0, z: 22.75 * s, w: 44, d: 1.5, h: 6.5, material: materials.solid });
+    walls.push({ x: (half + 0.75) * s, z: 0, w: 1.5, d: mapSize + 3, h: 6.5, material: materials.solid });
+    walls.push({ x: 0, z: (half + 0.75) * s, w: mapSize, d: 1.5, h: 6.5, material: materials.solid });
   }
 }
 buildWalls();
@@ -124,7 +146,7 @@ buildWalls();
 // MAP INFORMATION
 // ============================================================
 
-export const mapInfo = {
+const ascentInfo = {
   sites: [
     { x: -14, z: -11, half: 3 }, // A
     { x: 14, z: -10, half: 3 }, // B
@@ -147,9 +169,10 @@ export const mapInfo = {
   ] as [string, number, number, number, number][],
 };
 
+export const mapInfo = mapId === "sapporo" ? sapporoInfo : ascentInfo;
 export function area(x: number, z: number) {
-  const c = Math.floor(x + 22),
-    r = Math.floor(z + 22),
+  const c = Math.floor(x + half),
+    r = Math.floor(z + half),
     zone = mapInfo.zones.find((v) => c >= v[1] && c <= v[2] && r >= v[3] && r <= v[4]);
   return zone ? zone[0] : "MID";
 }
@@ -274,14 +297,16 @@ export function trace(
   let t = Infinity;
 
   for (const b of walls) {
-    t = Math.min(
-      t,
-      ray(
-        x, y, z, dx, dy, dz,
-        b.x, b.h / 2, b.z,
-        b.w / 2, b.h / 2, b.d / 2,
-      ),
+    let hit = ray(
+      x, y, z, dx, dy, dz,
+      b.x, b.h / 2, b.z,
+      b.w / 2, b.h / 2, b.d / 2,
     );
+    if (b.carved && hit < t) {
+      const [from, to] = span(b, x, y, z, dx, dy, dz);
+      hit = solidPieces(from, to, x, y, z, dx, dy, dz, true)[0]?.[0] ?? Infinity;
+    }
+    t = Math.min(t, hit);
   }
 
   return Math.min(t, terrainRay(x, y, z, dx, dy, dz));
@@ -291,19 +316,95 @@ export function trace(
 // PENETRATION
 // ============================================================
 
-// 弾で削れた穴（球の範囲は壁の厚さに数えない）
-type Hole = { x: number; y: number; z: number; r: number };
-const holes: Hole[] = [];
-export function clearHoles() {
-  holes.length = 0;
+// 壁は VOXEL(m) の立方体の単位で壊れる。broken は描画の3Dテクスチャにもそのまま使う
+export const VOXEL = 0.25,
+  GRID = mapSize / VOXEL, // 横と奥行き
+  LEVELS = 20; // 高さ (5m)
+export const broken = new Uint8Array(GRID * LEVELS * GRID);
+export const brokenList: number[] = [];
+const hurt = new Float32Array(broken.length);
+export const wallDamage = { version: 0 };
+export function resetWalls() {
+  broken.fill(0);
+  hurt.fill(0);
+  brokenList.length = 0;
+  for (const b of walls) b.carved = false;
+  wallDamage.version++;
 }
-export function addHole(x: number, y: number, z: number, r: number) {
-  const near = holes.find((h) => Math.hypot(h.x - x, h.y - y, h.z - z) < h.r);
-  if (near) near.r = Math.min(0.22, near.r + r * 0.25); // 同じ所を撃つと少しずつ広がる
-  else {
-    if (holes.length >= 256) holes.shift();
-    holes.push({ x, y, z, r });
+const voxelIndex = (i: number, j: number, k: number) => i + GRID * (j + LEVELS * k);
+export function isBroken(x: number, y: number, z: number) {
+  const i = Math.floor((x + half) / VOXEL), j = Math.floor(y / VOXEL), k = Math.floor((z + half) / VOXEL);
+  return i >= 0 && i < GRID && j >= 0 && j < LEVELS && k >= 0 && k < GRID &&
+    broken[voxelIndex(i, j, k)] > 0;
+}
+// その立方体に重なる壊せる壁（外周は壊れない）
+export function wallAtVoxel(i: number, j: number, k: number) {
+  const x = (i + 0.5) * VOXEL - half, z = (k + 0.5) * VOXEL - half, bottom = j * VOXEL;
+  return walls.find((b) => b.material.soft > 0 && bottom < b.h &&
+    Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2);
+}
+// 球の範囲を削る。bullet は弾の威力(銃の貫通力)、省略すると爆発で一気に吹き飛ばす
+export function carve(x: number, y: number, z: number, radius: number, bullet?: number) {
+  const reach = bullet === undefined ? 2.7 : radius,
+    range = (v: number, max: number) =>
+      [Math.max(0, Math.floor((v - reach) / VOXEL)), Math.min(max - 1, Math.floor((v + reach) / VOXEL))],
+    [i0, i1] = range(x + half, GRID), [j0, j1] = range(y, LEVELS), [k0, k1] = range(z + half, GRID);
+  let changed = false;
+  for (let k = k0; k <= k1; k++)
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const at = voxelIndex(i, j, k);
+        if (broken[at]) continue;
+        const d = Math.hypot((i + 0.5) * VOXEL - half - x, (j + 0.5) * VOXEL - y, (k + 0.5) * VOXEL - half - z);
+        if (d > reach) continue;
+        const wall = wallAtVoxel(i, j, k);
+        if (!wall) continue;
+        if (bullet === undefined) {
+          if (d > wall.material.blast) continue;
+        } else {
+          // 当たった中心ほど大きく削れる
+          hurt[at] += 100 * wall.material.soft * bullet * Math.max(0, 1 - (d / radius) * 0.6);
+          if (hurt[at] < 100) continue;
+        }
+        broken[at] = 255;
+        brokenList.push(at);
+        changed = true;
+        const cx = (i + 0.5) * VOXEL - half, cz = (k + 0.5) * VOXEL - half;
+        for (const b of walls)
+          if (Math.abs(cx - b.x) < b.w / 2 && Math.abs(cz - b.z) < b.d / 2) b.carved = true;
+      }
+  if (changed) wallDamage.version++;
+  return changed;
+}
+// 線の区間 [from, to] のうち、壊れていない部分。first なら最初の1つだけ返す
+function solidPieces(from: number, to: number, x: number, y: number, z: number,
+  dx: number, dy: number, dz: number, first = false) {
+  const pieces: [number, number][] = [];
+  if (to <= from) return pieces;
+  const start = from + 1e-6,
+    axis = (o: number, d: number) => {
+      const cell = Math.floor((o + d * start) / VOXEL),
+        next = d > 0 ? ((cell + 1) * VOXEL - o) / d : d < 0 ? (cell * VOXEL - o) / d : Infinity;
+      return { cell, next, step: Math.sign(d), size: d ? VOXEL / Math.abs(d) : Infinity };
+    },
+    a = axis(x + half, dx), b = axis(y, dy), c = axis(z + half, dz);
+  let t = from;
+  while (t < to) {
+    const near = a.next < b.next ? (a.next < c.next ? a : c) : b.next < c.next ? b : c,
+      end = Math.min(near.next, to),
+      gone = a.cell >= 0 && a.cell < GRID && b.cell >= 0 && b.cell < LEVELS &&
+        c.cell >= 0 && c.cell < GRID && broken[voxelIndex(a.cell, b.cell, c.cell)];
+    if (!gone && end > t) {
+      const last = pieces[pieces.length - 1];
+      if (last && t - last[1] < 1e-6) last[1] = end;
+      else if (first && last) break;
+      else pieces.push([t, end]);
+    } else if (first && pieces.length) break;
+    t = end;
+    near.cell += near.step;
+    near.next += near.size;
   }
+  return pieces;
 }
 
 // 線が壁の中にいる区間 [入る距離, 出る距離]
@@ -319,22 +420,6 @@ function span(b: (typeof walls)[number], x: number, y: number, z: number,
     Math.max(0, Math.min(a, c), Math.min(e, f), Math.min(g, h)),
     Math.min(Math.max(a, c), Math.max(e, f), Math.max(g, h)),
   ];
-}
-
-// 区間 [from, to] から、穴を通る部分を除いた残り
-function solidPieces(from: number, to: number, x: number, y: number, z: number,
-  dx: number, dy: number, dz: number) {
-  let pieces: [number, number][] = to > from ? [[from, to]] : [];
-  for (const h of holes) {
-    const t = (h.x - x) * dx + (h.y - y) * dy + (h.z - z) * dz,
-      miss = (x + dx * t - h.x) ** 2 + (y + dy * t - h.y) ** 2 + (z + dz * t - h.z) ** 2;
-    if (miss >= h.r * h.r) continue;
-    const half = Math.sqrt(h.r * h.r - miss);
-    pieces = pieces.flatMap(([a, b]) =>
-      ([[a, Math.min(b, t - half)], [Math.max(a, t + half), b]] as [number, number][])
-        .filter(([u, v]) => v > u));
-  }
-  return pieces;
 }
 
 export type Surface = {
@@ -360,7 +445,10 @@ export function penetrate(
   const parts: Part[] = [];
   for (const wall of walls) {
     const [from, to] = span(wall, x, y, z, dx, dy, dz);
-    if (to > from) parts.push({ from, to, wall });
+    if (to <= from) continue;
+    if (!wall.carved) parts.push({ from, to, wall });
+    else for (const [a, b] of solidPieces(from, to, x, y, z, dx, dy, dz))
+      parts.push({ from: a, to: b, wall });
   }
   parts.sort((u, v) => u.from - v.from);
   // つながっている壁は、ひとかたまりとして扱う
@@ -378,11 +466,23 @@ export function penetrate(
       oz = (z + dz * dist - wall.z) / (wall.d / 2),
       top = Math.abs(py - wall.h) < 1e-4,
       alongX = !top && Math.abs(Math.abs(ox) - 1) * wall.w < Math.abs(Math.abs(oz) - 1) * wall.d;
+    let nx = alongX ? Math.sign(ox) : 0,
+      ny = top ? 1 : 0,
+      nz = !top && !alongX ? Math.sign(oz) : 0;
+    const inside = !top && Math.abs(Math.abs(ox) - 1) * wall.w > 0.01 &&
+      Math.abs(Math.abs(oz) - 1) * wall.d > 0.01;
+    if (inside) {
+      const max = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)),
+        sign = kind === 2 ? 1 : -1;
+      nx = Math.abs(dx) === max ? sign * Math.sign(dx) : 0;
+      ny = Math.abs(dy) === max ? sign * Math.sign(dy) : 0;
+      nz = Math.abs(dz) === max ? sign * Math.sign(dz) : 0;
+    }
     surfaces.push({
       dist,
-      nx: alongX ? Math.sign(ox) : 0,
-      ny: top ? 1 : 0,
-      nz: !top && !alongX ? Math.sign(oz) : 0,
+      nx,
+      ny,
+      nz,
       kind,
       chip: wall.material.chip,
       wallHeight: wall.h,
@@ -403,10 +503,9 @@ export function penetrate(
         return { scale: 0, end: dist, surfaces, through: false };
       };
       if (limit <= 0) return stop(from);
-      for (const [a, b] of solidPieces(from, Math.min(to, distance), x, y, z, dx, dy, dz)) {
-        if (used + (b - a) / limit >= 1) return stop(a + (1 - used) * limit);
-        used += (b - a) / limit;
-      }
+      const thickness = Math.min(to, distance) - from;
+      if (used + thickness / limit >= 1) return stop(from + (1 - used) * limit);
+      used += thickness / limit;
       keep = Math.min(keep, wall.material.keep * gunPower);
     }
     through = true;
@@ -420,15 +519,15 @@ export function penetrate(
 // PATHFINDING
 // ============================================================
 
-const N = 44;
+const N = mapSize;
 const L = N * N;
 
 const routes = new Int16Array(L * L).fill(-1);
 const queue = new Int16Array(L);
 const open = new Uint8Array(L);
 
-export const px = (i: number) => (i % N) - 21.5;
-export const pz = (i: number) => Math.floor(i / N) - 21.5;
+export const px = (i: number) => (i % N) - half + 0.5;
+export const pz = (i: number) => Math.floor(i / N) - half + 0.5;
 
 for (let i = 0; i < L; i++) {
   open[i] = +!blocked(px(i), pz(i));
@@ -473,8 +572,8 @@ for (let goal = 0; goal < L; goal++) {
 }
 
 function cell(x: number, z: number) {
-  const gx = Math.floor(x + 22);
-  const gz = Math.floor(z + 22);
+  const gx = Math.floor(x + half);
+  const gz = Math.floor(z + half);
 
   if (gx < 0 || gx >= N || gz < 0 || gz >= N) {
     return -1;
@@ -546,7 +645,7 @@ function buildCtAngles(): CtAngle[] {
     const x = px(i);
     const z = pz(i);
 
-    if (Math.abs(x) > 20.5 || Math.abs(z) > 20.5) continue;
+    if (Math.abs(x) > half - 1.5 || Math.abs(z) > half - 1.5) continue;
 
     const baseFloor = floorAt(x, z);
     const eyeY = baseFloor + 1.6;
@@ -662,7 +761,7 @@ function buildCtAngles(): CtAngle[] {
         Math.abs(x) < 4.5 ||
         Math.abs(lookX) < 4.5;
 
-      const nearBack = z < -13 || lookZ < -13;
+      const nearBack = z < -half * 0.6 || lookZ < -half * 0.6;
 
       const defenseBonus =
         (nearSite ? 1.4 : 0) +

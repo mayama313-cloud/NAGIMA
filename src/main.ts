@@ -25,6 +25,9 @@ import {
   armorPrice,
   buyBruteArmor,
   bruteArmorPrice,
+  buyCrackArmor,
+  crackArmorPrice,
+  inBuyZone,
   isPrimary,
   shotgunCone,
   aimedDroppedWeapon,
@@ -34,7 +37,7 @@ import {
   adr,
   type MapPingKind,
 } from "./game.ts";
-import { nadeNames, nadePrices, zones, SMOKE } from "./grenade.ts";
+import { nadeNames, nadePrices, zones, SMOKE, isSmokeCleared } from "./grenade.ts";
 import { draw, resize } from "./view.ts";
 import {
   cross,
@@ -48,7 +51,7 @@ import {
   toxicEnabled,
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
-import { walls, area, trace, floorAt, mapInfo } from "./world.ts";
+import { walls, area, trace, floorAt, mapInfo, mapSize, mapId, mapNames, mapStorageKey } from "./world.ts";
 import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
 const el = (id: string) => document.getElementById(id)!;
@@ -196,7 +199,8 @@ shopButton("buy-awp", "buy-birdstone", "BirdStone");
 shopButton("buy-armor", "buy-brute", "ブルートアーマー");
 primary.add(new Option("BirdStone"));
 primary.add(new Option("M4A1"));
-const primaryGuns = [0, 1, 4, 5]; // 選択欄の順番と武器番号の対応
+primary.add(new Option("Quarten"));
+const primaryGuns = [0, 1, 4, 5, 6]; // 選択欄の順番と武器番号の対応
 const shopWeapons = [
   { gun: 2, id: "buy-pistol" },
   { gun: 3, id: "buy-deagle" },
@@ -204,14 +208,17 @@ const shopWeapons = [
   { gun: 1, id: "buy-awp" },
   { gun: 4, id: "buy-birdstone" },
   { gun: 5, id: "buy-m4" },
+  { gun: 6, id: "buy-quarten" },
 ];
 shopButton("buy-ak", "buy-m4", "M4A1");
+shopButton("buy-ak", "buy-quarten", "Quarten");
 nadeNames.forEach((name, type) => shopButton("buy-brute", "buy-nade" + type, name));
+shopButton("buy-brute", "buy-crack", "クラックアーマー");
 // 購入画面を「武器」「アーマー」「投げもの」に分けて並べ直す
 const shopGroups: [string, string[]][] = [
-  ["武器", ["buy-pistol", "buy-deagle", "buy-birdstone", "buy-m4", "buy-ak", "buy-awp"]],
-  ["アーマー", ["buy-armor", "buy-brute"]],
-  ["投げもの（1人1つ）", nadeNames.map((_, type) => "buy-nade" + type)],
+  ["武器", ["buy-pistol", "buy-deagle", "buy-birdstone", "buy-m4", "buy-ak", "buy-quarten", "buy-awp"]],
+  ["アーマー", ["buy-armor", "buy-brute", "buy-crack"]],
+  ["投げもの（1ラウンドに1つ購入）", nadeNames.map((_, type) => "buy-nade" + type)],
 ];
 const shopRoot = document.createElement("div");
 shopRoot.style.cssText = "grid-column:1/-1;width:100%;display:flex;flex-direction:column;gap:10px";
@@ -252,15 +259,24 @@ function refreshShop(message = "") {
   }
   nadePrices.forEach((price, type) => {
     const button = el("buy-nade" + type) as HTMLButtonElement;
-    button.disabled = !s.buyTicks || p.cash < price || p.nade >= 0;
+    button.disabled = !s.buyTicks || p.cash < price || p.nade >= 0 || p.nadeBought;
     el("buy-nade" + type + "-detail").textContent = p.nade === type
       ? dollars(price) + " 所持中"
+      : p.nadeBought
+        ? "このラウンドは購入済み"
       : p.nade >= 0
         ? dollars(price) + " 投げもの所持中"
         : p.cash < price
           ? dollars(price) + " 資金不足"
           : dollars(price) + " 購入後 " + dollars(p.cash - price);
   });
+  (el("buy-crack") as HTMLButtonElement).disabled =
+    !s.buyTicks || p.cash < crackArmorPrice || p.armor >= 125;
+  el("buy-crack-detail").textContent = p.armor >= 125
+    ? dollars(crackArmorPrice) + " 装備済み (AR 125)"
+    : p.cash < crackArmorPrice
+      ? dollars(crackArmorPrice) + " 資金不足"
+      : dollars(crackArmorPrice) + " AR 125 (購入後 " + dollars(p.cash - crackArmorPrice) + ")";
   const armorButton = el("buy-armor") as HTMLButtonElement;
   armorButton.disabled = !s.buyTicks || p.cash < armorPrice || p.armor >= 50;
   (el("buy-brute") as HTMLButtonElement).disabled =
@@ -283,6 +299,8 @@ nadeNames.forEach((name, type) => {
 for (const item of shopWeapons)
   el(item.id).onclick = () =>
     refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
+el("buy-crack").onclick = () =>
+  refreshShop(buyCrackArmor() ? "クラックアーマーを購入しました" : "購入できません");
 el("buy-brute").onclick = () =>
   refreshShop(buyBruteArmor() ? "ブルートアーマーを購入しました" : "購入できません");
 el("buy-armor").onclick = () =>
@@ -343,7 +361,7 @@ const bigMap = () => {
   const size = Math.min(hud.width, hud.height) * 0.76;
   return {
     size,
-    k: size / 48,
+    k: size / (mapSize + 4),
     left: (hud.width - size) / 2,
     top: (hud.height - size) / 2,
   };
@@ -364,8 +382,8 @@ function mapMouse(dx: number, dy: number) {
     return;
   }
   const { k } = bigMap();
-  cursorX = Math.max(-22, Math.min(22, cursorX + dx / k));
-  cursorZ = Math.max(-22, Math.min(22, cursorZ + dy / k));
+  cursorX = Math.max(-mapSize / 2, Math.min(mapSize / 2, cursorX + dx / k));
+  cursorZ = Math.max(-mapSize / 2, Math.min(mapSize / 2, cursorZ + dy / k));
 }
 function releasePin() {
   const kind = dragKind(pinDrag ?? 0);
@@ -402,7 +420,7 @@ function drawWorldPins() {
   const v = viewActor(),
     w = hud.width,
     h = hud.height,
-    fov = s.zoom === 1 ? 32 : s.zoom ? 14 : 76, // view.ts の画角と同じ値
+    fov = s.zoom === 3 ? 34 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76, // view.ts の画角と同じ値
     focal = h / 2 / Math.tan((fov * Math.PI) / 360),
     sy = Math.sin(v.yaw),
     cy = Math.cos(v.yaw),
@@ -629,9 +647,35 @@ function drawStatsOverlay() {
   text("5：スタッツを閉じる", w / 2, h - 32, white, small, "center");
   c.restore();
 }
+// タイトルのマップ選択。地形は起動時に作るので、切り替えたら読み込み直す
+const mapSelect = document.createElement("select");
+mapSelect.setAttribute("aria-label", "マップ");
+for (const [id, name] of Object.entries(mapNames))
+  mapSelect.add(new Option("マップ: " + name, id, id === mapId, id === mapId));
+el("play").before(mapSelect);
+mapSelect.onchange = () => {
+  try {
+    localStorage.setItem(mapStorageKey, mapSelect.value);
+    location.reload();
+  } catch {
+    mapSelect.value = mapId; // 保存できない環境では切り替えられない
+  }
+};
+// ミニマップの1mあたりのピクセル数（44mのマップで3）
+const mk = 132 / mapSize;
 const shopOpen = () => !running && !shopPanel.hidden;
 const chat = initChat({
   toxic: toxicEnabled,
+  // 敵の「come to 〜」：そのボットは次のラウンド、宣言した場所へ来る
+  onChallenge: (id, place) => {
+    const point = place === "Mid"
+      ? {
+          x: (mapInfo.tSpawn.x + mapInfo.ctSpawn.x) / 2,
+          z: (mapInfo.tSpawn.z + mapInfo.ctSpawn.z) / 2,
+        }
+      : mapInfo.sites[place === "A" ? 0 : 1];
+    s.challenge = { id, x: point.x, z: point.z, round: s.round + 1, until: 0 };
+  },
   canOpen: () => started && (running || shopOpen()),
   // 入力を始めたら、押しっぱなしの操作を止める
   onOpen: () => {
@@ -650,6 +694,8 @@ function updateChat() {
       id, name: names[id], team: a.team, hp: a.hp,
     })),
     awp: p.gun === 1 && !p.knifeEquipped,
+    kills: s.kills,
+    lastAllyKiller: s.lastAllyKiller,
   });
 }
 function pause(buy: boolean) {
@@ -783,7 +829,8 @@ function press(code: string, event: Event) {
       input.drop = true;
       break;
     case "KeyB":
-      pause(true);
+      // 爆破モードでは、スポーンから離れていると開かない
+      if (!s.bomb || inBuyZone(p)) pause(true);
       break;
     case "KeyP":
       pause(false);
@@ -916,23 +963,23 @@ plan.fillStyle = "#09161dc9";
 plan.fillRect(0, 0, 144, 144);
 // 建物は灰色、高い遮蔽物は青緑、低い箱は茶色
 for (const b of walls) {
-  plan.fillStyle = b.h >= 4 ? "#7d8c91" : b.h >= 2 ? "#527379" : "#a9713d";
+  plan.fillStyle = b.h >= 4 ? "#7d8c91" : b.h >= 3 ? "#527379" : "#a9713d";
   plan.fillRect(
-    72 + (b.x - b.w / 2) * 3,
-    72 + (b.z - b.d / 2) * 3,
-    b.w * 3,
-    b.d * 3,
+    72 + (b.x - b.w / 2) * mk,
+    72 + (b.z - b.d / 2) * mk,
+    b.w * mk,
+    b.d * mk,
   );
 }
 plan.font = "bold 15px Arial";
 plan.textAlign = "center";
 mapInfo.sites.forEach((site, i) => {
   plan.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
-  plan.fillText(i === 0 ? "A" : "B", 72 + site.x * 3, 77 + site.z * 3);
+  plan.fillText(i === 0 ? "A" : "B", 72 + site.x * mk, 77 + site.z * mk);
 });
 function radar() {
-  const x = 91 + p.x * 3,
-    y = 118 + p.z * 3;
+  const x = 91 + p.x * mk,
+    y = 118 + p.z * mk;
   c.drawImage(map, 19, 46);
   // The normal-sound hearing radius is half the minimap's 48-unit width.
   // Clip the translucent circle to the minimap viewport.
@@ -943,7 +990,7 @@ function radar() {
   c.globalAlpha = 0.18;
   c.fillStyle = white;
   c.beginPath();
-  c.arc(x, y, 24 * 3, 0, Math.PI * 2);
+  c.arc(x, y, 24 * mk, 0, Math.PI * 2);
   c.fill();
   c.globalAlpha = 0.48;
   c.strokeStyle = white;
@@ -956,7 +1003,7 @@ function radar() {
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
     if (a === p || a.hp <= 0 || a.team !== p.team) continue;
-    c.fillRect(88.5 + a.x * 3, 115.5 + a.z * 3, 5, 5);
+    c.fillRect(88.5 + a.x * mk, 115.5 + a.z * mk, 5, 5);
   }
 
   const sightings = enemySightings[p.team],
@@ -968,13 +1015,13 @@ function radar() {
       const sighting = sightings[i];
       if (sighting.visible) {
         c.globalAlpha = 1;
-        c.fillRect(89 + sighting.x * 3, 116 + sighting.z * 3, 4, 4);
+        c.fillRect(89 + sighting.x * mk, 116 + sighting.z * mk, 4, 4);
       } else {
         const alpha = sightingOpacity(sighting.lostAt, now);
         if (!alpha) continue;
         c.globalAlpha = alpha;
         c.beginPath();
-        c.arc(91 + sighting.x * 3, 118 + sighting.z * 3, 2.5, 0, Math.PI * 2);
+        c.arc(91 + sighting.x * mk, 118 + sighting.z * mk, 2.5, 0, Math.PI * 2);
         c.fill();
       }
     }
@@ -990,7 +1037,7 @@ function radar() {
     c.lineTo(x + Math.sin(p.yaw) * 11, y - Math.cos(p.yaw) * 11);
     c.stroke();
   }
-  drawPins(91, 118, 3, 4);
+  drawPins(91, 118, mk, 4);
   c.restore();
 }
 function drawSkull(x: number, y: number) {
@@ -1061,7 +1108,7 @@ function overlay() {
     y = h / 2;
   c.clearRect(0, 0, w, h);
   const v = viewActor();
-  if (v.hp > 0 && zones.some((z) => z.type === SMOKE &&
+  if (v.hp > 0 && zones.some((z) => z.type === SMOKE && !isSmokeCleared(z) &&
       Math.hypot(v.x - z.x, v.y + v.eye - z.y - 1, v.z - z.z) < z.r * Math.min(1, z.age / 80))) {
     c.fillStyle = "#aab2b4f2";
     c.fillRect(0, 0, w, h);
@@ -1090,11 +1137,14 @@ function overlay() {
     text("MELEE", w - 126, h - 45, white, large);
   else {
     text(nums[v.ammo[v.gun]], w - 126, h - 45, white, large);
-    text(nums[cap[v.gun]], w - 70, h - 46);
+    // BirdStoneは予備の弾数、それ以外は予備マガジンの本数
+    text("予備 " + nums[v.reserve[v.gun]] + (v.gun === 4 ? "発" : "本"), w - 80, h - 46);
   }
   text(rates[fps], 20, 28);
   text(ticks[tps], 102, 28, gold);
-  if (!s.zoom) {
+  // HUDより先に描いて、体力や弾数がスコープの黒枠に隠れないようにする
+  if (s.zoom === 3 && p.hp > 0) dmrScope();
+  if (!s.zoom || s.zoom === 3) {
     radar();
     text(area(p.x, p.z), 91, 208, white, small, "center");
   }
@@ -1186,7 +1236,7 @@ function overlay() {
     }
     const pickup = p.hp && aimedDroppedWeapon(p);
     if (s.buyTicks <= 0 && pickup)
-      text(keyName("KeyF") + " 拾得 " + guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "）", x, y + 92, gold, small, "center");
+      text(keyName("KeyF") + " 拾得 " + guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "・予備" + pickup.reserve + (pickup.gun === 4 ? "発" : "本") + "）", x, y + 92, gold, small, "center");
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
@@ -1240,7 +1290,7 @@ function overlay() {
     );
     if (!p.hp && !s.bomb) {
       c.fillStyle = "#091518dc";
-      c.fillRect(x - 290, y - 18, 580, 76);
+      c.fillRect(x - 340, y - 18, 680, 76);
       text(
         guns.map((g, i) => keyName("Digit" + (i + 1), 1) + " " + g).join("  "),
         x,
@@ -1254,15 +1304,50 @@ function overlay() {
     }
     return;
   }
-  if (s.zoom) {
+  if (s.zoom && s.zoom !== 3) {
     c.fillStyle = "black";
     c.fillRect(0, y, w, 1);
     c.fillRect(x, 0, 1, h);
-  } else {
-    // 画角76度で、角度(ラジアン)を画面上の半径(px)に直す
-    if (p.gun !== 4 || p.knifeEquipped ||
-        !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
-      cross(c, x, y, spread(p) * h * 0.58);
+  } else if (s.zoom !== 3 && v.blind <= 0) {
+    if (v.nadeEquipped) {
+      // グレネード所持時：大きな十字クロスヘア
+      const gap = 14;
+      const len = 36;
+      c.save();
+      c.lineCap = "round";
+
+      // 縁取り
+      c.strokeStyle = "#000000a6";
+      c.lineWidth = 4.5;
+      c.beginPath();
+      c.moveTo(x - gap - len, y); c.lineTo(x - gap, y);
+      c.moveTo(x + gap, y);       c.lineTo(x + gap + len, y);
+      c.moveTo(x, y - gap - len); c.lineTo(x, y - gap);
+      c.moveTo(x, y + gap);       c.lineTo(x, y + gap + len);
+      c.stroke();
+
+      // 十字本体
+      c.strokeStyle = gold;
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.moveTo(x - gap - len, y); c.lineTo(x - gap, y);
+      c.moveTo(x + gap, y);       c.lineTo(x + gap + len, y);
+      c.moveTo(x, y - gap - len); c.lineTo(x, y - gap);
+      c.moveTo(x, y + gap);       c.lineTo(x, y + gap + len);
+      c.stroke();
+
+      // 中心ドット
+      c.fillStyle = white;
+      c.beginPath();
+      c.arc(x, y, 2, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    } else {
+      // 画角76度で、角度(ラジアン)を画面上の半径(px)に直す
+      if (p.gun !== 4 || p.knifeEquipped ||
+          !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
+        cross(c, x, y, spread(p) * h * 0.58);
+    }
   }
 }
 function simulate() {
@@ -1272,6 +1357,12 @@ function simulate() {
   last = now;
   while (acc >= dt * 1000) {
     tick(now);
+    // スポーンから離れたら、購入画面を閉じてゲームに戻る
+    if (shop && !shopPanel.hidden && s.buyTicks > 0 && !inBuyZone(p)) {
+      shopPanel.hidden = true;
+      home.hidden = false; // マウスを再ロックできなかった時はメニューを出す
+      lockGame();
+    }
     if (shop && s.buyTicks === 0) {
       shop = false;
       options(false);
@@ -1285,6 +1376,42 @@ function simulate() {
 }
 setInterval(simulate, 4);
 let scoped = false;
+// Quartenのスコープ：丸い視野の外を黒くして、細い照準線と赤い点を描く
+function dmrScope() {
+  const w = c.canvas.clientWidth, h = c.canvas.clientHeight,
+    x = w / 2, y = h / 2,
+    r = Math.min(w, h) * 0.46;
+  c.save();
+  c.fillStyle = "#000";
+  c.beginPath();
+  c.rect(0, 0, w, h);
+  c.arc(x, y, r, 0, Math.PI * 2, true);
+  c.fill();
+  // 視野の縁はレンズのように暗くする
+  const lens = c.createRadialGradient(x, y, r * 0.8, x, y, r);
+  lens.addColorStop(0, "rgba(0,0,0,0)");
+  lens.addColorStop(1, "rgba(0,0,0,0.85)");
+  c.fillStyle = lens;
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fill();
+  c.strokeStyle = "#000";
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    // 外側は太く、中心の近くは細く
+    for (const [from, to, width] of [[0.04, 0.45, 1], [0.45, 1, 4]]) {
+      c.lineWidth = width;
+      c.beginPath();
+      c.moveTo(x + dx * r * from, y + dy * r * from);
+      c.lineTo(x + dx * r * to, y + dy * r * to);
+      c.stroke();
+    }
+  }
+  c.fillStyle = "#ff3b30";
+  c.beginPath();
+  c.arc(x, y, 2, 0, Math.PI * 2);
+  c.fill();
+  c.restore();
+}
 function frame(now: number) {
   const live = running || shopOpen();
   if (live) {
@@ -1306,8 +1433,10 @@ function frame(now: number) {
       );
     }
     count++;
-    if (scoped !== !!s.zoom || (s.zoom && scope.style.display !== "block")) {
-      scoped = !!s.zoom;
+    // Quartenののぞき込み(3)では、AWPのスコープは出さない
+    const scopeOn = s.zoom === 1 || s.zoom === 2;
+    if (scoped !== scopeOn || (scopeOn && scope.style.display !== "block")) {
+      scoped = scopeOn;
       scope.style.display = scoped ? "block" : "none";
     }
     if (now - base >= 1000) {

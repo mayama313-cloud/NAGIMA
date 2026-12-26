@@ -1,6 +1,6 @@
 // Tの戦術用の地形計算。壁の形と mapInfo だけから求めるので、マップが変わっても使える。
 import {
-  mapInfo, next, px, pz, floorAt, blocked, trace, getCtAngles,
+  mapInfo, mapSize, next, px, pz, floorAt, blocked, trace, getCtAngles,
   type CtAngle,
 } from "./world.ts";
 
@@ -13,7 +13,7 @@ export type AttackPlan = {
 };
 
 const cells: Pt[] = [];
-for (let i = 0; i < 44 * 44; i++)
+for (let i = 0; i < mapSize * mapSize; i++)
   if (!blocked(px(i), pz(i))) cells.push({ x: px(i), z: pz(i) });
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -211,4 +211,101 @@ export function objectiveSpot(self: Pt, target: Pt, taken: Pt[]) {
     return { hide: hide ?? peek, peek };
   }
   return undefined;
+}
+export type CrateSpot = Pt & {
+  floorY: number;
+  distance: number;
+  needsJump: boolean;
+};
+
+// 壁・障害物からどれくらい離れているか（最大 2.5m まで計測）
+export function wallClearance(pt: Pt, floor = floorAt(pt.x, pt.z)): number {
+  const step = 0.25;
+  for (let r = 0.5; r <= 2.5; r += step) {
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      if (blocked(pt.x + Math.sin(a) * r, pt.z + Math.cos(a) * r, floor)) {
+        return Math.max(0, r - step);
+      }
+    }
+  }
+  return 2.5;
+}
+
+// 近くに「乗れる木箱（床面が groundY より高く、2m 未満）」があれば返す
+export function nearbyCrateSpot(
+  self: Pt,
+  maxDist = 6,
+  threat?: Pt,
+): CrateSpot | undefined {
+  const groundY = floorAt(self.x, self.z);
+  const candidates: CrateSpot[] = [];
+
+  for (const c of cells) {
+    const d = dist(self, c);
+    if (d < 0.6 || d > maxDist) continue;
+    const fy = floorAt(c.x, c.z);
+    // 木箱などの低い乗れる足場（段差が 0.15m 以上〜 1.25m 以下をジャンプ圏内とする）
+    const stepUp = fy - groundY;
+    if (stepUp < 0.15 || stepUp > 1.25 || fy >= 2.0) continue;
+    if (!Number.isFinite(pathLength(self, c))) continue;
+
+    // 敵（threat）がいる場合は、箱に乗ることで射線が通るか・有利になるかも加味
+    const hasLine = threat ? sees(c, threat) : false;
+    const score =
+      (hasLine ? 4 : 0) +
+      fy * 1.5 -
+      d * 0.4 +
+      Math.min(1.5, wallClearance(c, fy)) * 0.5;
+
+    candidates.push({
+      x: c.x,
+      z: c.z,
+      floorY: fy,
+      distance: d,
+      needsJump: stepUp > 0.25,
+      ...({ _score: score } as object),
+    });
+  }
+
+  candidates.sort((a, b) => {
+    const sa = (a as CrateSpot & { _score: number })._score;
+    const sb = (b as CrateSpot & { _score: number })._score;
+    return sb - sa;
+  });
+
+  return candidates[0];
+}
+
+// 壁際を避けつつ、目標へ向かう中間ウェイポイントを探す
+export function openLanePoint(
+  self: Pt,
+  goal: Pt,
+  minClearance = 1.1,
+): Pt | undefined {
+  const totalD = dist(self, goal);
+  if (totalD < 2) return undefined;
+  const lookDist = Math.min(6, totalD * 0.6);
+  const baseAngle = Math.atan2(goal.x - self.x, -(goal.z - self.z));
+
+  let best: Pt | undefined;
+  let bestScore = -Infinity;
+
+  for (let k = -4; k <= 4; k++) {
+    const a = baseAngle + k * 0.28;
+    const cand: Pt = {
+      x: self.x + Math.sin(a) * lookDist,
+      z: self.z - Math.cos(a) * lookDist,
+    };
+    if (blocked(cand.x, cand.z, floorAt(self.x, self.z))) continue;
+    const clr = wallClearance(cand);
+    if (clr < minClearance) continue;
+    const towardGoal = lookDist - dist(cand, goal);
+    const score = towardGoal * 1.4 + clr * 1.2;
+    if (score > bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  return best;
 }
