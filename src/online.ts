@@ -12,7 +12,7 @@ import {
   clear,
 } from "./game.ts";
 import { mapId, mapNames } from "./world.ts";
-import { Delta, keys, encode, type Action } from "./wire.ts";
+import { Delta, keys, encode, tickMs, type Action } from "./wire.ts";
 import { snapshot } from "./snapshot.ts";
 
 const el = (id: string) => document.getElementById(id)!;
@@ -30,10 +30,13 @@ export class Online {
   yaw = 0;
   pitch = 0;
   ping = 0;
+  private pingStamp = 0;
   jitter = 0;
   lastPacket = 0;
   deadline = 0;
   events: Action[] = [];
+  pendingYaw = 0;
+  pendingPitch = 0;
   history: {
     seq: number;
     yaw: number;
@@ -41,6 +44,13 @@ export class Online {
     mask: number;
     jump: boolean;
   }[] = [];
+  receiveMs = 0;
+  tickInterval = 0;
+  correction = 0;
+  private clockOffset = 0;
+  private renderTime = 0;
+  private predictionTime = 0;
+  private corrections: { at: number; x: number; y: number; z: number }[] = [];
   frames: { at: number; poses: ReturnType<typeof pose>[] }[] = [];
   socket?: WebSocket;
   mask = 0;
@@ -91,13 +101,15 @@ export class Online {
         return;
       }
       if (ws.readyState === 1 && !ws.bufferedAmount && now >= next) {
-        const period = this.ready ? 1000 / 60 : 500;
+        const period = this.ready ? tickMs : 500;
         next += period;
         if (next <= now) next = now + period;
         const mask = this.live ? this.mask : 0;
+        this.seq++;
+        if (this.live) this.predict(next - period);
         ws.send(
           encode({
-            seq: ++this.seq,
+            seq: this.seq,
             time: time(),
             echo: this.echo,
             mask: mask | (this.ready ? 1024 : 0),
@@ -112,7 +124,9 @@ export class Online {
     ws.onopen = send;
     ws.onmessage = ({ data }) => {
       if (ws !== this.socket) return;
-      this.lastPacket = performance.now();
+      const received = performance.now();
+      this.receiveMs = received - this.lastPacket;
+      this.lastPacket = received;
       if (typeof data === "string") {
         const info = JSON.parse(data);
         if (info.waiting) {
@@ -159,46 +173,60 @@ export class Online {
       if (!packet) return;
       this.echo = packet.now;
       const sample = time() - packet.time;
-      if (sample >= 0 && sample < 2000) {
+      if (packet.time > this.pingStamp && sample >= 0 && sample < 2000) {
+        this.pingStamp = packet.time;
         if (!this.ping) this.ping = sample;
         this.jitter = 0.9 * this.jitter + 0.1 * Math.abs(sample - this.ping);
         this.ping = 0.85 * this.ping + 0.15 * sample;
       }
-      this.status(Math.round(this.ping) + " ms");
+      this.tickInterval = packet.interval;
+      // Estimate server time continuously. Packet jitter must not reset
+      // the playhead, even when several snapshots arrive together.
+      const offset = packet.now + this.ping / 2 - received;
+      this.clockOffset = this.live
+        ? this.clockOffset +
+          Math.max(-0.5, Math.min(0.5, (offset - this.clockOffset) * 0.04))
+        : offset;
       this.events = this.events.filter((e) => e.id > packet.ack);
       const old = pose(p),
         round = s.round,
         cash = p.cash;
       snapshot(p.id, [], packet.values);
-      if (!this.live || s.round !== round) {
+      const reset = !this.live || s.round !== round;
+      if (reset) {
         this.frames = [];
         this.history = [];
+        this.corrections = [];
+        this.renderTime = 0;
+        this.predictionTime = received;
+        this.pendingYaw = this.pendingPitch = 0;
       }
       this.frames.push({ at: packet.now, poses: actors.map(pose) });
-      if (this.frames.length > 16) this.frames.shift();
+      if (this.frames.length > 24) this.frames.shift();
       this.history = this.history.filter((h) => h.seq > packet.input);
-      const saved = input.keys;
-      const taps = input.taps;
-      const jump = input.jump;
-      input.taps = new Set();
       for (const h of this.history) {
-        input.keys = new Set(keys.filter((_, i) => h.mask & (1 << i)));
-        input.jump = h.jump;
-        p.yaw += h.yaw;
-        p.pitch = Math.max(-1.53, Math.min(1.53, p.pitch + h.pitch));
-        if (h.mask !== -1) predictMovement();
+        this.rotate(h.yaw, h.pitch);
+        this.advance(h.mask, h.jump);
       }
-      input.keys = saved;
-      input.taps = taps;
-      input.jump = jump;
-      if (
-        this.live &&
-        s.round === round &&
-        p.hp &&
-        Math.hypot(old.x - p.x, old.y - p.y, old.z - p.z) < 1
-      )
-        for (const key of axes) p[key] = old[key] + 0.28 * (p[key] - old[key]);
+      this.rotate(this.pendingYaw, this.pendingPitch);
+      // Compare the same simulation instant, excluding the visual offset.
+      this.correction = reset
+        ? 0
+        : Math.hypot(old.x - p.x, old.y - p.y, old.z - p.z);
+      if (!p.hp || this.correction >= 1) this.corrections = [];
+      else if (this.correction > 0.00001)
+        this.corrections.push({
+          at: received,
+          x: old.x - p.x,
+          y: old.y - p.y,
+          z: old.z - p.z,
+        });
       this.live = true;
+      this.status(
+        `ping ${this.ping.toFixed(1)} ms  jitter ${this.jitter.toFixed(1)} ms\n` +
+          `受信 ${this.receiveMs.toFixed(1)} ms  tick ${this.tickInterval.toFixed(1)} ms\n` +
+          `補正 ${(1000 * this.correction).toFixed(2)} mm`,
+      );
       if (cash !== p.cash) this.onPurchase();
     };
     ws.onclose = (e) => {
@@ -260,56 +288,81 @@ export class Online {
           input.keys.has(key) || input.taps.has(key) ? m | (1 << i) : m,
         0,
       ) | (input.held ? 512 : 0);
-    const last = this.history.at(-1);
-    if (last && last.seq === this.seq + 1 && last.mask === -1) {
-      last.yaw += yaw;
-      last.pitch += pitch;
-    } else if (yaw || pitch)
-      this.history.push({
-        seq: this.seq + 1,
-        yaw,
-        pitch,
-        mask: -1,
-        jump: false,
-      });
+    this.pendingYaw += yaw;
+    this.pendingPitch += pitch;
   }
-  predict() {
-    if (!this.live) return;
-    const jump = this.jump;
-    this.jump = false;
+  private rotate(yaw: number, pitch: number) {
+    p.yaw += yaw;
+    p.pitch = Math.max(-1.53, Math.min(1.53, p.pitch + pitch));
+  }
+  private advance(mask: number, jump: boolean) {
+    const held = input.keys,
+      taps = input.taps,
+      pressed = input.jump;
+    input.keys = new Set(keys.filter((_, i) => mask & (1 << i)));
+    input.taps = new Set();
     input.jump = jump;
-    predictMovement();
-    input.jump = false;
+    try {
+      predictMovement();
+    } finally {
+      input.keys = held;
+      input.taps = taps;
+      input.jump = pressed;
+    }
+  }
+  private predict(at: number) {
+    // One history record per transmitted command, independent of rAF.
+    this.predictionTime = at;
     this.history.push({
-      seq: this.seq + 1,
-      yaw: 0,
-      pitch: 0,
+      seq: this.seq,
+      yaw: this.pendingYaw,
+      pitch: this.pendingPitch,
       mask: this.mask,
-      jump,
+      jump: this.jump,
     });
-    if (this.history.length > 128) this.history.shift();
+    this.pendingYaw = this.pendingPitch = 0;
+    this.advance(this.mask, this.jump);
+    input.taps.clear();
+    this.jump = false;
+    if (this.history.length > 300) this.history.shift();
+  }
+  renderSeconds() {
+    return this.live
+      ? Math.max(0, Math.min(tickMs, performance.now() - this.predictionTime)) /
+          1000
+      : 0;
   }
   display() {
     if (!this.live) return;
-    const at =
-      this.echo +
-      performance.now() -
-      this.lastPacket -
-      Math.min(80, 50 + this.ping * 0.15 + this.jitter * 1.5);
+    const now = performance.now();
+    this.corrections = this.corrections.filter((c) => now - c.at < 100);
+    for (const key of axes) {
+      network.cameraOffset[key] = 0;
+      for (const c of this.corrections)
+        network.cameraOffset[key] += c[key] * (1 - (now - c.at) / 100);
+    }
+    const delay = Math.min(80, 50 + this.ping * 0.15 + this.jitter * 1.5);
+    this.renderTime = Math.max(this.renderTime, now + this.clockOffset - delay);
     const frames = this.frames;
-    while (frames.length > 2 && frames[1].at <= at) frames.shift();
+    while (frames.length > 2 && frames[1].at <= this.renderTime) frames.shift();
     const [a, b] = frames;
     if (a && b) {
-      const t = Math.min(
-        1,
-        Math.max(0, (at - a.at) / Math.max(1, b.at - a.at)),
+      const t = Math.max(
+        0,
+        Math.min(1, (this.renderTime - a.at) / Math.max(1, b.at - a.at)),
       );
+      const ahead = Math.min(100, Math.max(0, this.renderTime - b.at)) / 1000;
       for (const actor of actors)
         if (actor !== p) {
           const u = a.poses[actor.id],
             v = b.poses[actor.id];
-          for (const key of [...axes, "pitch"] as const)
-            actor[key] = u[key] + (v[key] - u[key]) * t;
+          for (const key of axes) actor[key] = u[key] + (v[key] - u[key]) * t;
+          if (actor.hp && ahead > 0) {
+            actor.x += actor.vx * ahead;
+            actor.y += actor.vy * ahead;
+            actor.z += actor.vz * ahead;
+          }
+          actor.pitch = u.pitch + (v.pitch - u.pitch) * t;
           const angle = v.yaw - u.yaw;
           actor.yaw = u.yaw + Math.atan2(Math.sin(angle), Math.cos(angle)) * t;
         }

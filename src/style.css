@@ -139,6 +139,9 @@ header button {
 }
 #leaveRoom { margin-top: 22px; }
 #netStatus {
+  white-space: pre;
+  text-align: right;
+  line-height: 1.4;
   position: fixed;
   top: 10px;
   right: 14px;

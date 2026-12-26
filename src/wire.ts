@@ -1,3 +1,4 @@
+export const tickMs = 1000 / 60;
 export const keys = [
   "KeyW",
   "KeyS",
@@ -60,17 +61,25 @@ export function decode(buf: ArrayBuffer): Command {
 export class Delta {
   values: number[] = [];
   seq = 0;
-  pack(now: number, c: Command, ack: number, values: number[]) {
-    const buf = new ArrayBuffer(48 + values.length * 8);
-    new Float64Array(buf, 0, 6).set([
+  pack(
+    now: number,
+    c: Command,
+    ack: number,
+    values: number[],
+    interval = 0,
+    echoTime = c.time,
+  ) {
+    const buf = new ArrayBuffer(56 + values.length * 8);
+    new Float64Array(buf, 0, 7).set([
       ++this.seq,
       now,
-      c.time,
+      echoTime,
       c.seq,
       ack,
       values.length,
+      interval,
     ]);
-    const data = new Float32Array(buf, 48);
+    const data = new Float32Array(buf, 56);
     let n = 0;
     for (let i = 0; i < values.length; i++) {
       const v = Math.fround(values[i]);
@@ -81,15 +90,19 @@ export class Delta {
       }
     }
     this.values.length = values.length;
-    return buf.slice(0, 48 + n * 4);
+    return buf.slice(0, 56 + n * 4);
   }
   unpack(buf: ArrayBuffer) {
-    const [seq, now, time, input, ack, length] = new Float64Array(buf, 0, 6);
+    const [seq, now, time, input, ack, length, interval] = new Float64Array(
+      buf,
+      0,
+      7,
+    );
     if (seq <= this.seq) return;
     this.seq = seq;
-    const data = new Float32Array(buf, 48);
+    const data = new Float32Array(buf, 56);
     this.values.length = length;
     for (let i = 0; i < data.length; i += 2) this.values[data[i]] = data[i + 1];
-    return { now, time, input, ack, values: this.values };
+    return { now, time, input, ack, interval, values: this.values };
   }
 }

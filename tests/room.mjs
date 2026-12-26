@@ -59,6 +59,72 @@ export async function connect(create, check) {
     server.close();
   }
 }
+if (import.meta.main) {
+  // Drive the room clock explicitly so arrival order, gaps and batching
+  // can be asserted without depending on OS timer resolution.
+  const seen = [];
+  const room = new Room(() => ({
+    step([seat]) {
+      seen.push([seat.command.seq, seat.command.mask]);
+    },
+    snapshot() {
+      return [];
+    },
+  }));
+  const sockets = [0, 1].map((id) => {
+    const ws = Object.assign(new EventTarget(), { readyState: 1, send() {} });
+    room.join(ws, String(id), "ascent");
+    return ws;
+  });
+  const send = (seq, mask = 0, ws = sockets[0]) =>
+    ws.dispatchEvent(
+      new MessageEvent("message", {
+        data: encode({
+          seq,
+          mask: 1024 | mask,
+          time: Date.now(),
+          echo: 0,
+          yaw: 0,
+          pitch: 0,
+          events: [],
+        }),
+      }),
+    );
+  function tick() {
+    clearTimeout(room.timer);
+    room.run();
+    clearTimeout(room.timer);
+  }
+  for (const ws of sockets) send(1, 0, ws);
+  tick();
+  send(4, 4);
+  send(2, 2);
+  send(3, 3);
+  send(3, 9);
+  assert.equal(seen.length, 1);
+  tick();
+  tick();
+  tick();
+  send(6, 6);
+  tick();
+  tick();
+  tick();
+  send(2, 1);
+  tick();
+  assert.deepEqual(seen, [
+    [1, 1024],
+    [2, 1026],
+    [3, 1027],
+    [4, 1028],
+    [4, 1028],
+    [6, 1030],
+    [6, 1030],
+    [6, 1030],
+  ]);
+  console.log(
+    "One command per tick, burst ordering, duplicate rejection and missing input hold OK",
+  );
+}
 if (import.meta.main)
   await connect(
     () => ({

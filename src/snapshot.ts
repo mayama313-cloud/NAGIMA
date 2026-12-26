@@ -4,7 +4,7 @@ import * as world from "./world.ts";
 export { g, grenades, world };
 
 const actorFields =
-  "team x y z vx vy vz yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil".split(
+  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil".split(
     " ",
   );
 const matchFields =

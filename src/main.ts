@@ -67,6 +67,7 @@ const primary = el("primary") as HTMLSelectElement,
   side = el("side") as HTMLSelectElement,
   track = el("track") as HTMLSelectElement;
 const hud = el("hud") as HTMLCanvasElement,
+  netStatus = el("netStatus"),
   c = hud.getContext("2d")!;
 const botLevelNames = ["初心者", "初級者", "中級者", "上級者", "最上級者", "超人"];
 // index.htmlを変えずに、レベル6のボタンを追加する
@@ -1287,13 +1288,16 @@ function overlay() {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
   }
+  const feedTop = s.log.length && !netStatus.hidden
+    ? Math.ceil(netStatus.getBoundingClientRect().bottom) + 10
+    : 20;
   for (let j = 0; j < s.log.length; j++) {
-    const entry = s.log[j];
+    const entry = s.log[j], rowTop = feedTop + j * 29;
     c.fillStyle = "#07161de6";
-    c.fillRect(w - 251, 20 + j * 29, 230, 26);
+    c.fillRect(w - 251, rowTop, 230, 26);
     // 右から順に：やられた側、›（HSなら骸骨）、倒した側と武器
     const color = entry.ally ? "#65b8ff" : "#ff7777",
-      ty = 39 + j * 29;
+      ty = rowTop + 19;
     let right = w - 32;
     text(entry.victim, right, ty, color, small, "right");
     right -= c.measureText(entry.victim).width + 7;
@@ -1402,8 +1406,7 @@ function simulate() {
   acc += Math.min(125, now - last);
   last = now;
   while (acc >= dt * 1000) {
-    if (online) online.predict();
-    else tick(now);
+    if (!online) tick(now);
     // スポーンから離れたら、購入画面を閉じてゲームに戻る
     if (shop && !shopPanel.hidden && s.buyTicks > 0 && !inBuyZone(p)) {
       shopPanel.hidden = true;
@@ -1495,7 +1498,7 @@ function frame(now: number) {
       count = steps = 0;
     }
   }
-  draw(!started, live ? acc / 1000 : 0);
+  draw(!started, live ? (online ? online.renderSeconds() : acc / 1000) : 0);
   if (running) latency?.drawn();
   requestAnimationFrame(frame);
 }

@@ -12,6 +12,8 @@ export function createMatch(map) {
   network.active = true;
   g.names[0] = "P1";
   g.names[5] = "P2";
+  // Build the map's expensive sightline cache before the tick clock starts.
+  world.getCtAngles();
   g.start(true, 1);
   state.sound = (id, x, y, z, _self, _ally, actor = -1) =>
     cues.push([id, x, y, z, actor]);
@@ -57,7 +59,9 @@ export function createMatch(map) {
     });
     input.held = !!(mask & 512);
     // Use the packet clock as a reference so wall-clock skew cancels.
-    const age = event ? clamp(c.time - event.time + now - seat.last, 250) : 0;
+    const age = event
+      ? clamp(c.time - event.time + now - (c.received ?? seat.last), 250)
+      : 0;
     lag[p.id] = {
       shot: clamp(seat.rtt + age, 250),
       launch: clamp(seat.rtt / 2 + age, 250),
@@ -114,6 +118,9 @@ export function createMatch(map) {
     grenades,
     step(seats, now) {
       cues.length = 0;
+      // Movement uses one fixed 60 Hz step. Keep weapon, AI and objective
+      // clocks on their original 128 Hz timeline.
+      network.moveThisStep = true;
       fraction += 128;
       while (fraction >= 60) {
         fraction -= 60;
@@ -137,6 +144,7 @@ export function createMatch(map) {
         for (const seat of seats) control(seat, now);
         g.selectSeat(0);
         g.tick(now);
+        network.moveThisStep = false;
       }
     },
     snapshot: (id) => snapshot(id, cues),

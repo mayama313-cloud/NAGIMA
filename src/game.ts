@@ -1,3 +1,4 @@
+import { tickMs } from "./wire.ts";
 import { latency } from "./latency.ts";
 import {
   floorAt,
@@ -24,6 +25,7 @@ import {
 } from "./world.ts";
 import {
   attackPlan,
+  pathLength,
   postPlantSpots,
   preaimTarget,
   ambushSpots,
@@ -248,8 +250,12 @@ class Actor {
   yaw = 0;
   pitch = 0;
   eye = 1.6;
+  bufferedJump = 0;
   hp = 100;
   armor = 50;
+  armorCost = 0;
+  defuseDrop?: DroppedWeapon;
+  detourFinished = false;
   cash = 0;
   dead = 0;
   kills = 0;
@@ -385,6 +391,8 @@ export const actors = Array.from({ length: 10 }, (_, i) => new Actor(i));
 export let p = actors[0];
 export const network = {
   active: false,
+  moveThisStep: true,
+  cameraOffset: { x: 0, y: 0, z: 0 },
   pose: (shooter: Actor, target: Actor) => target,
   launch: (_a: Actor, _n: Nade) => false,
 };
@@ -969,6 +977,7 @@ function purchaseCrackArmor(a: Actor) {
   if (a.armor >= 125 || a.cash < crackArmorPrice) return false;
   a.cash -= crackArmorPrice;
   a.armor = 125;
+  a.armorCost = crackArmorPrice;
   return true;
 }
 export function buyCrackArmor() {
@@ -978,12 +987,14 @@ function purchaseArmor(a: Actor) {
   if (a.armor >= 50 || a.cash < armorPrice) return false;
   a.cash -= armorPrice;
   a.armor = 50;
+  a.armorCost = armorPrice;
   return true;
 }
 function purchaseBruteArmor(a: Actor) {
   if (a.armor >= 100 || a.cash < bruteArmorPrice) return false;
   a.cash -= bruteArmorPrice;
   a.armor = 100;
+  a.armorCost = bruteArmorPrice;
   return true;
 }
 export function buyBruteArmor() {
@@ -1098,6 +1109,7 @@ function spawn(a: Actor) {
       return;
     }
   }
+  a.bufferedJump = 0;
   a.tag = 0;
   a.approach = s.bomb && a.team === 1 && !human(a);
   a.hp = 100;
@@ -1162,6 +1174,9 @@ function spawn(a: Actor) {
   a.blind = a.nadeCooldown = 0;
   a.nadeSeen.clear();
   a.skippedDrops.clear();
+  a.pickupTarget = -1;
+  a.defuseDrop = undefined;
+  a.detourFinished = false;
   a.dodgeId = -1;
   a.ammo.set(cap);
   a.reserve.set(reserveMax);
@@ -1178,12 +1193,16 @@ function spawn(a: Actor) {
 }
 const winRounds = 13,
   swapRound = 13;
+function roundIncome(round: number) {
+  return (round >= swapRound ? round - swapRound + 1 : round) * 1000;
+}
 function swapSides() {
   [s.t, s.ct] = [s.ct, s.t];
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
     a.team = 3 - a.team;
     a.cash = 500;
+    a.armorCost = 0;
     a.armor = 0;
     a.primaryGun = -1;
     a.sideGun = 2;
@@ -1211,7 +1230,7 @@ function round() {
     s.round++;
     s.buyTicks = 15 * 128;
     if (s.round === swapRound) swapSides();
-    const income = (s.round >= swapRound ? s.round - swapRound + 1 : s.round) * 1000;
+    const income = roundIncome(s.round);
     for (let i = 0; i < s.count; i++) {
       actors[i].cash += income;
       actors[i].roundDamage[s.round] = 0;
@@ -1248,6 +1267,7 @@ export function start(bomb: boolean, team: number) {
     a.roundDamage = [];
     a.diedLastRound = false;
     a.cash = bomb ? 500 : 0;
+    a.armorCost = 0;
     a.armor = bomb ? 0 : 50;
     a.primaryGun = bomb ? -1 : s.primary;
     a.sideGun = bomb ? 2 : s.side;
@@ -1387,6 +1407,7 @@ function damageTarget(
       b.knifeEquipped = false;
       b.reload = 0;
     }
+    b.armorCost = 0;
     b.armor = 0;
   }
   if (a !== p && a !== b && a.team === p.team) s.lastAllyKiller = a.id;
@@ -1856,7 +1877,8 @@ function axis(
     dir = +pos - +neg;
   return { v, dir };
 }
-function playerVelocity(yaw: number, ground: boolean, commit: boolean) {
+const physicsDt = dt;
+function playerVelocity(yaw: number, ground: boolean, commit: boolean, dt = physicsDt) {
   const k = input.keys,
     slow = k.has("ShiftLeft") || k.has("ShiftRight"),
     low = k.has("ControlLeft") || k.has("ControlRight"),
@@ -1923,7 +1945,8 @@ export function cameraPosition(seconds: number, yaw: number) {
   const launching = input.jump && p.y === floor && p.vy === 0 &&
     (jumpDeadline === Infinity || performance.now() <= jumpDeadline);
   const grounded = !launching && p.y <= floor + 0.001 && p.vy <= 0;
-  const { vx, vz } = playerVelocity(yaw, grounded, false);
+  const dt = network.active ? tickMs / 2000 : physicsDt;
+  const { vx, vz } = playerVelocity(yaw, grounded, false, dt);
   let x = p.x, z = p.z;
   if (actorCanMoveTo(p, x + vx * dt, z)) x += vx * seconds;
   if (actorCanMoveTo(p, x, z + vz * dt)) z += vz * seconds;
@@ -1932,12 +1955,12 @@ export function cameraPosition(seconds: number, yaw: number) {
   const y = grounded ? p.y : clamp(p.y + (vy - 18 * dt) * seconds, floor, headroom);
   return { x, y, z };
 }
-function move(a: Actor, x = 0, z = 0, v = 0) {
+function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
   const ground = floorAt(a.x, a.z, a.y),
     grounded = a.y <= ground + 0.001 && a.vy <= 0;
   let silent = false;
   if (a === p) {
-    ({ vx: a.vx, vz: a.vz, silent } = playerVelocity(a.yaw, grounded, true));
+    ({ vx: a.vx, vz: a.vz, silent } = playerVelocity(a.yaw, grounded, true, dt));
   } else {
     const scale = (v * (1 - 0.48 * Math.min(1, a.tag / 28))) / (Math.hypot(x, z) || 1);
     a.vx = x * scale;
@@ -2147,7 +2170,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
 
   let targetX = goalX,
     targetZ = goalZ;
-  if (!directBombTarget && s.tick < a.navDetourUntil &&
+  if (s.tick < a.navDetourUntil &&
       Math.hypot(a.navDetourX - a.x, a.navDetourZ - a.z) > 0.25) {
     targetX = a.navDetourX;
     targetZ = a.navDetourZ;
@@ -2285,7 +2308,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
 function planting(a: Actor) {
   return (
     s.bomb && !s.planted && s.carrier === a.id &&
-    usingBomb(a) &&
+    usingBomb(a) && !shouldSave(a) &&
     mapInfo.sites.some(
       (p) => Math.abs(a.x - p.x) < p.half && Math.abs(a.z - p.z) < p.half,
     ) &&
@@ -2306,14 +2329,27 @@ function startReload(a: Actor) {
   sound(a, 6);
 }
 const canShootNow = (a: Actor) => !a.reload || a.gun === 4;
+// Two equal collision steps per command preserve the original small step
+// size. Authoritative play, prediction and replay all enter here.
+function onlineMovement() {
+  if (input.jump) p.bufferedJump = Math.ceil(jumpBufferTicks * dt * 60);
+  for (let i = 0; i < 2; i++) {
+    updateEye(p, input.keys.has("ControlLeft") || input.keys.has("ControlRight"), 0.24);
+    if (p.bufferedJump) {
+      jumpUntil = s.tick;
+      takeOff();
+      if (jumpUntil < 0) p.bufferedJump = 0;
+    }
+    move(p, 0, 0, 0, tickMs / 2000);
+  }
+  if (p.bufferedJump) p.bufferedJump--;
+}
 let predicting = false;
 export function predictMovement() {
   if (!p.hp || s.end || s.matchWinner || p.finisher || p.heldBy >= 0 || planting(p) || defusing(p)) return;
   predicting = true;
   try {
-    updateEye(p, input.keys.has("ControlLeft") || input.keys.has("ControlRight"), 0.24);
-    if (input.jump) { jumpUntil = s.tick; takeOff(); }
-    move(p);
+    onlineMovement();
   } finally { predicting = false; }
 }
 export function look() {
@@ -2343,6 +2379,16 @@ function player(locked: boolean, now?: number) {
   // Quartenは右クリックで2.5倍のスコープ（zoom = 3）
   else if (!p.knifeEquipped && !p.nadeEquipped && input.zoom && p.gun === 6)
     s.zoom = s.zoom ? 0 : 3;
+  if (network.active) {
+    if (network.moveThisStep) onlineMovement();
+  } else localMovement(k, now);
+  if (!locked && !p.knifeEquipped && !p.nadeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && p.reserve[p.gun] && !p.reload) {
+    s.zoom = 0;
+    startReload(p);
+  }
+  playerAttack();
+}
+function localMovement(k: Set<string>, now?: number) {
   const low = k.has("ControlLeft") || k.has("ControlRight");
   updateEye(p, low, 0.24);
   latency?.read(s.tick);
@@ -2357,10 +2403,8 @@ function player(locked: boolean, now?: number) {
   move(p);
   latency?.motion(s.tick, p.yaw, p.vx - oldX, p.vz - oldZ);
   if (jumpUntil >= s.tick) takeOff();
-  if (!locked && !p.knifeEquipped && !p.nadeEquipped && input.reload && p.ammo[p.gun] < cap[p.gun] && p.reserve[p.gun] && !p.reload) {
-    s.zoom = 0;
-    startReload(p);
-  }
+}
+function playerAttack() {
   if (p.nadeEquipped) {
     if (!p.switchTicks && (input.shot || input.zoom)) throwNade(p, !input.shot);
   } else if (p.knifeEquipped) {
@@ -2767,7 +2811,57 @@ function blindFire(a: Actor) {
   a.pitch = Math.atan2(1.2 - eyeY, Math.hypot(plan.x - a.x, plan.z - a.z));
   shoot(a);
 }
+function pursueObjective(a: Actor) {
+  if (!s.bomb || a.team !== (s.planted ? 2 : 1)) return false;
+  if (shouldSave(a)) {
+    // Leave the bomb for teammates who are still trying to plant.
+    if (s.carrier === a.id) {
+      s.carrier = -1;
+      s.bx = a.x;
+      s.bz = a.z;
+    }
+    const home = a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn;
+    moveBotTo(a, home.x, home.z, movementTuning.runSpeed);
+    return true;
+  }
+  if (!s.planted && s.carrier >= 0 && s.carrier !== a.id) return false;
+  if (defusing(a)) {
+    move(a, 0, 0, 0);
+    return true;
+  }
+  const carrying = !s.planted && s.carrier === a.id;
+  const site = mapInfo.sites[s.site];
+  let goal = carrying ? site : { x: s.bx, z: s.bz };
+  const travel = pathLength(a, goal) +
+    (!s.planted && !carrying ? pathLength(goal, site) : 0);
+  const actionTicks = s.planted ? defuseTicks : plantTicks;
+  const urgent = (s.time - actionTicks) * dt <= objectiveBuffer + travel / objectiveSpeed;
+  if (!urgent && seesThreat(a)) return false;
+  if (urgent && carrying) {
+    for (const other of mapInfo.sites) {
+      if (pathLength(a, other) < pathLength(a, goal)) goal = other;
+    }
+  }
+
+  a.crateUntil = a.jumpPeekState = 0;
+  a.crateCooldown = s.tick + 1;
+  const drop = a.defuseDrop;
+  if (s.planted && drop) {
+    const taken = botTake(a, drop);
+    if (!taken && Math.hypot(drop.x - a.x, drop.z - a.z) > 0.8 &&
+        moveBotTo(a, drop.x, drop.z, movementTuning.runSpeed)) return true;
+    a.detourFinished = true;
+    a.defuseDrop = undefined;
+    if (taken) return true;
+  }
+  if (carrying && !urgent) return updateTAttack(a, s.tick, undefined, undefined);
+  const hop = next(a.x, a.z, goal.x, goal.z);
+  aimToward(a, hop >= 0 ? px(hop) : goal.x, hop >= 0 ? pz(hop) : goal.z);
+  moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed);
+  return true;
+}
 export function updateBot(a: Actor) {
+  if (pursueObjective(a)) return;
   if (knifeRush(a)) return;
   if (a.blind) {
     move(a, 0, 0, 0);
@@ -2897,11 +2991,6 @@ function thinkBot(a: Actor) {
 
   const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
   const retrieving = s.bomb && !s.planted && a.team === 1 && s.carrier < 0;
-  const ctDefusingBomb = s.bomb && s.planted && a.team === 2 && defusing(a);
-  if (ctDefusingBomb) {
-    move(a, 0, 0, 0);
-    return;
-  }
   if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
       now >= a.jumpPeekCooldown && !personallyVisible && !a.safe && !retrieving &&
       !(s.bomb && s.planted && a.team === 2)) {
@@ -3059,7 +3148,8 @@ function thinkBot(a: Actor) {
     a.target = -1;
   }
   if (updateBotJumpPeek(a, now, 3.25)) return;
-  if (s.bomb && !retrieving && updateBotPickup(a)) return;
+  if (s.bomb && !retrieving && !(s.planted && a.team === 2) &&
+      s.carrier !== a.id && updateBotPickup(a)) return;
   if (updateTAttack(a, now, clueX, clueZ)) return;
 
   let [x, z] = patrol[a.goal];
@@ -3366,6 +3456,66 @@ function win(team: number) {
   }
   s.buyTicks = 0;
 }
+// Estimate travel below full run speed to allow for turns and collisions.
+const objectiveSpeed = 3.5;
+const objectiveBuffer = 2;
+const defuseTicks = 5 * 128;
+const plantTicks = 3 * 128;
+
+function shouldSave(a: Actor) {
+  // Only abandon an attack or retake when the gear can carry over.
+  if (!s.bomb || human(a) || a.use || a.team !== (s.planted ? 2 : 1) ||
+      s.round + 1 === swapRound || roundIncome(s.round + 1) >= 4000 ||
+      (a.team === 1 ? s.ct : s.t) >= winRounds - 1) return false;
+  const gear = (weaponPrices[a.primaryGun] ?? 0) + (weaponPrices[a.sideGun] ?? 0) +
+    (a.armor > 0 ? a.armorCost : 0) + (nadePrices[a.nade] ?? 0);
+  if (gear < 4000) return false;
+  let deficit = 0;
+  for (let i = 0; i < s.count; i++) {
+    const b = actors[i];
+    if (b.hp > 0) deficit += b.team === a.team ? -1 : 1;
+  }
+  return deficit >= 3;
+}
+
+function seesThreat(a: Actor) {
+  return actors.some((b, i) => i < s.count && b.team !== a.team && b.hp > 0 &&
+    !b.safe && canSee(a, b));
+}
+
+function planDefusePickup(a: Actor) {
+  if (a.use || a.detourFinished) return;
+  if (shouldSave(a)) {
+    a.defuseDrop = undefined;
+    return;
+  }
+  const target = a.defuseDrop;
+  if (!target && !droppedWeapons.length) return;
+  const budget = (s.time - defuseTicks) * dt - objectiveBuffer;
+  let best: DroppedWeapon | undefined, bestValue = 0, shortest = Infinity;
+  if (budget > 0 && !seesThreat(a)) {
+    for (const drop of droppedWeapons) {
+      if ((target && drop !== target) || !botCanPickUp(a, drop) ||
+          (!target && actors.some((b) => b.hp && b.defuseDrop === drop)) ||
+          Math.hypot(drop.x - a.x, drop.z - a.z) > 16) continue;
+      const slot = isPrimary(drop.gun) ? a.primaryGun : a.sideGun;
+      const value = weaponPrices[drop.gun] - (weaponPrices[slot] ?? 0);
+      if (value <= 0 || value < bestValue) continue;
+      const distance = pathLength(a, drop) + pathLength(drop, { x: s.bx, z: s.bz });
+      if (distance > budget * objectiveSpeed || (value === bestValue && distance >= shortest)) continue;
+      best = drop;
+      bestValue = value;
+      shortest = distance;
+    }
+  }
+  if (best && !target) a.pickupDeadline = s.tick + 6 * 128;
+  if (target && (!best || s.tick >= a.pickupDeadline)) {
+    a.detourFinished = true;
+    best = undefined;
+  }
+  a.defuseDrop = best;
+}
+
 function canTakeBomb(a: Actor) {
   const floor = floorAt(s.bx, s.bz);
   return (
@@ -3386,9 +3536,8 @@ export function defusing(a: Actor) {
     trace(a.x, a.y + 0.7, a.z, s.bx - a.x, floor - a.y - 0.5, s.bz - a.z) < 1
   ) return false;
   if (human(a)) return usingBomb(a);
-  return !actors.some(
-    (b) => b.id < s.count && b.team !== a.team && b.hp > 0 && canSee(a, b),
-  );
+  return !shouldSave(a) && !a.defuseDrop &&
+    (a.use > 0 || s.time <= defuseTicks + objectiveBuffer * 128 || !seesThreat(a));
 }
 function objective(planter: number) {
   let t = 0,
@@ -3398,7 +3547,7 @@ function objective(planter: number) {
     if (!a.hp) continue;
     if (a.team === 1) t++;
     else ct++;
-    if (!s.planted && s.carrier < 0 && a.team === 1 && canTakeBomb(a))
+    if (!s.planted && s.carrier < 0 && a.team === 1 && !shouldSave(a) && canTakeBomb(a))
       s.carrier = i;
     const can = s.planted ? defusing(a) : planter === i;
     if (
@@ -3408,7 +3557,7 @@ function objective(planter: number) {
       (s.planted || usingBomb(a))
     ) {
       if (a.use === 0) sound(a, s.planted ? 16 : 17);
-      if (++a.use >= (s.planted ? 640 : 384)) {
+      if (++a.use >= (s.planted ? defuseTicks : plantTicks)) {
         if (s.planted) {
           win(2);
           return;
@@ -3529,6 +3678,7 @@ export function tick(now?: number) {
       }
       continue;
     }
+    if (s.bomb && s.planted && a.team === 2 && !human(a)) planDefusePickup(a);
     const plant = planting(a),
       locked = plant || defusing(a);
     if (plant) planter = i;

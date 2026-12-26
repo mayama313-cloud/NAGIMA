@@ -5,6 +5,7 @@ import {
 } from "./world.ts";
 import {
   cameraPosition,
+  network,
   viewActor,
   finisherTicks,
   finisherCutAt,
@@ -947,7 +948,8 @@ export function draw(title: boolean, seconds: number) {
       ? 0
       : input.sens * 0.002 * (s.zoom === 3 ? input.mult * 0.55 : s.zoom ? input.mult / (s.zoom * 2) : 1);
     const pos = cameraPosition(seconds, p.yaw + input.mx * gain);
-    cam.position.set(pos.x, pos.y + (p.hp ? p.eye : 0.43), pos.z);
+    const offset = network.cameraOffset;
+    cam.position.set(pos.x + offset.x, pos.y + offset.y + (p.hp ? p.eye : 0.43), pos.z + offset.z);
     cam.rotation.set(
       Math.max(-1.53, Math.min(1.53, p.pitch - input.my * gain)),
       -p.yaw - input.mx * gain,

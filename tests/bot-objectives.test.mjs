@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { actors, droppedWeapons, start, state as s, tick } from "../src/game.ts";
+import { mapInfo, floorAt } from "../src/world.ts";
+
+function scenario(team = 2, opponents = 1, site = 0) {
+  start(true, 3 - team);
+  const { x, z } = mapInfo.sites[site];
+  Object.assign(s, {
+    count: opponents + 1, buyTicks: 0, time: 40 * 128,
+    planted: team === 2, site, bx: x, bz: z, carrier: team === 1 ? 1 : -1,
+  });
+  for (const a of actors) {
+    Object.assign(a, { team: 3 - team, safe: 20000, x: -20, z: 20, y: 0 });
+  }
+  return Object.assign(actors[1], {
+    team, safe: 0, x, z, y: floorAt(x, z), vy: 0, gun: 2,
+    primaryGun: -1, sideGun: 2, nade: -1, armor: 0, armorCost: 0,
+  });
+}
+
+function drop(gun, dx) {
+  const x = s.bx + dx;
+  droppedWeapons.push({ id: 900 + gun, gun, ammo: 5, reserve: 1, x, z: s.bz, y: floorAt(x, s.bz) });
+}
+
+function finishDefuse() {
+  for (let i = 0; i < 40 * 128 && !s.winner; i++) tick();
+  assert.equal(s.winner, 2);
+}
+
+test("retake chooses the stronger weapon before locking the defuse", () => {
+  const bot = scenario();
+  drop(5, 0);
+  drop(1, 4);
+  tick();
+  assert.equal(bot.use, 0);
+  finishDefuse();
+  assert.equal(bot.primaryGun, 1);
+});
+
+test("a detour is abandoned when time runs short or another player takes the drop", () => {
+  for (const taken of [true, false]) {
+    const bot = scenario();
+    drop(1, 4);
+    tick();
+    assert.equal(bot.use, 0);
+    if (taken) droppedWeapons.length = 0;
+    else s.time = 641;
+    tick();
+    assert.equal(bot.use, 1);
+    finishDefuse();
+    assert.equal(bot.primaryGun, -1);
+  }
+});
+
+test("an ongoing defuse continues through new drops and visible enemies", () => {
+  const bot = scenario();
+  tick();
+  assert.equal(bot.use, 1);
+  drop(1, 0);
+  Object.assign(actors[0], { safe: 0, x: bot.x, z: bot.z - 1, y: bot.y });
+  bot.yaw = 0;
+  tick();
+  assert.equal(bot.use, 2);
+  assert.equal(bot.primaryGun, -1);
+});
+
+test("save requires a three-player deficit, 4000 in equipment and income below 4000", () => {
+  for (const team of [1, 2]) {
+    for (const [opponents, gun, round, save] of [
+      [4, 1, 2, true], [3, 1, 2, false], [4, 0, 2, false],
+      [4, 1, 3, false], [4, 1, 12, false], [4, 1, 14, true],
+    ]) {
+      const bot = scenario(team, opponents);
+      bot.primaryGun = gun;
+      bot.cash = 9000;
+      s.round = round;
+      tick();
+      assert.equal(bot.use, save ? 0 : 1, JSON.stringify({team, opponents, gun, round}));
+    }
+  }
+});
+
+test("save counts the sidearm, remaining armor and grenade and ends if odds improve", () => {
+  const bot = scenario(2, 4);
+  Object.assign(bot, { primaryGun: 4, sideGun: 3, armor: 10, armorCost: 1000 });
+  tick();
+  assert.equal(bot.use, 0);
+  actors[4].hp = 0;
+  tick();
+  assert.equal(bot.use, 1);
+  const other = scenario(2, 4);
+  Object.assign(other, { primaryGun: 5, sideGun: 3, nade: 0 });
+  tick();
+  assert.equal(other.use, 0);
+});
+
+test("T recovers the dropped bomb and plants on either site despite distractions", () => {
+  for (const site of [0, 1]) {
+    const bot = scenario(1, 1, site);
+    Object.assign(bot, mapInfo.tSpawn, { y: 0, heardUntil: 5000, heardX: 20, heardZ: 20 });
+    Object.assign(s, { bx: 5, bz: 19, carrier: -1, time: 20 * 128 });
+    drop(1, 5);
+    for (let i = 0; i < 20 * 128 && !s.planted && !s.winner; i++) tick();
+    assert.ok(s.planted);
+  }
+});
+
+test("a saving carrier leaves the bomb for a teammate who can still attack", () => {
+  const bot = scenario(1, 5);
+  s.count = 7;
+  bot.primaryGun = 1;
+  const mate = actors[6];
+  Object.assign(mate, { team: 1, x: bot.x + 1, z: bot.z, y: bot.y, armor: 0, primaryGun: -1 });
+  tick();
+  assert.equal(s.carrier, mate.id);
+  tick();
+  assert.equal(mate.use, 1);
+});
+
+test("a last-second retake starts immediately even with a threat and an upgrade nearby", () => {
+  const bot = scenario();
+  s.time = 640;
+  drop(1, 0);
+  Object.assign(actors[0], { safe: 0, x: bot.x, z: bot.z - 1, y: bot.y });
+  bot.yaw = 0;
+  finishDefuse();
+  assert.equal(bot.primaryGun, -1);
+});

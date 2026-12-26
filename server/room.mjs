@@ -1,4 +1,4 @@
-import { Delta, decode } from "../src/wire.ts";
+import { Delta, decode, tickMs } from "../src/wire.ts";
 export class Room {
   seats = [];
   constructor(create) {
@@ -16,8 +16,11 @@ export class Room {
     Object.assign(seat, {
       ws,
       aim: null,
+      pending: [],
+      ready: false,
       delta: new Delta(),
       last: Date.now(),
+      lastTime: 0,
       rtt: 0,
       echo: 0,
       command: { seq: 0, time: 0, mask: 0, events: [], yaw: 0, pitch: 0 },
@@ -31,14 +34,25 @@ export class Room {
       if (seat.ws !== ws) return;
       try {
         const c = decode(data);
-        if (c.seq <= seat.command.seq) return;
+        if (!Number.isSafeInteger(c.seq) || c.seq <= seat.command.seq) return;
         seat.last = Date.now();
+        seat.lastTime = c.time;
         if (c.echo > seat.echo && c.echo <= seat.sent) {
           seat.echo = c.echo;
           const sample = Math.min(250, seat.last - c.echo);
           seat.rtt = seat.rtt ? seat.rtt * 0.85 + sample * 0.15 : sample;
         }
-        seat.command = c;
+        c.received = seat.last;
+        if (!this.playing) {
+          // Lobby heartbeats must never build a movement backlog.
+          seat.command = c;
+        } else {
+          const at = seat.pending.findIndex((item) => item.seq >= c.seq);
+          if (at < 0) seat.pending.push(c);
+          else if (seat.pending[at].seq !== c.seq)
+            seat.pending.splice(at, 0, c);
+          if (seat.pending.length > 120) ws.close(4002, "input overflow");
+        }
         if (c.mask & 1024) seat.ready = true;
       } catch {
         ws.close(4002, "invalid input");
@@ -50,6 +64,7 @@ export class Room {
         seat.until = Date.now() + 30000;
       }
     });
+    if (this.seats.length === 2) this.game ??= this.create(this.map);
     if (!this.timer) {
       this.next = Date.now();
       this.run();
@@ -67,15 +82,44 @@ export class Room {
     const connected = this.seats.length === 2 && this.seats.every((s) => s.ws);
     const playing = connected && this.seats.every((s) => s.ready);
     if (playing) {
-      this.game ??= this.create(this.map);
+      const interval = this.playing ? now - this.previous : 0;
+      this.previous = now;
+      if (!this.playing) {
+        this.next = now;
+        for (const seat of this.seats) seat.expected = seat.command.seq + 1;
+      }
+      this.playing = true;
+      // Exactly one command per seat per tick. When the queue runs dry
+      // retain the held controls and leave the input acknowledgement alone.
+      for (const seat of this.seats) {
+        const head = seat.pending[0];
+        if (head && head.seq <= seat.expected) {
+          seat.command = seat.pending.shift();
+          seat.expected = seat.command.seq + 1;
+        } else {
+          // A gap consumes a real tick too. Do not acknowledge an input
+          // we haven't simulated, even if a newer packet is waiting.
+          seat.expected++;
+        }
+      }
       this.game.step(this.seats, now);
       for (const s of this.seats) {
         if (s.ws.readyState !== 1 || s.ws.bufferedAmount > 65536) continue;
         s.sent = now;
         s.ws.send(
-          s.delta.pack(now, s.command, s.ack, this.game.snapshot(s.id)),
+          s.delta.pack(
+            now,
+            s.command,
+            s.ack,
+            this.game.snapshot(s.id),
+            interval,
+            s.lastTime,
+          ),
         );
       }
+    } else {
+      this.playing = false;
+      for (const seat of this.seats) seat.pending.length = 0;
     }
     for (const s of this.seats)
       if (s.ws) {
@@ -83,7 +127,7 @@ export class Room {
           s.ws.close(4000, "timeout");
           s.ws = null;
           s.until = now + 30000;
-        } else if (!connected || !this.game) {
+        } else if (!playing) {
           if (s.ws.readyState === 1 && (!s.notice || now - s.notice > 500)) {
             s.notice = now;
             s.ws.send(
@@ -97,7 +141,8 @@ export class Room {
       for (const s of this.seats) s.ws?.close(4004, "finished");
       return;
     }
-    this.next = playing ? Math.max(this.next + 1000 / 60, now + 1) : now + 100;
+    this.next = playing ? this.next + tickMs : now + 100;
+    if (this.next <= now) this.next = now + 1;
     this.timer = setTimeout(this.run, Math.max(1, this.next - Date.now()));
   };
 }
