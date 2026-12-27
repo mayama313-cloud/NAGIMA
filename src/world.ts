@@ -36,16 +36,21 @@ export const walls: {
 //   keep : 抜けた弾に残る威力の倍率
 // ============================================================
 // chip: 破片の色, soft: 弾での削れやすさ, blast: フラグで吹き飛ぶ半径(m)
-export type Material = { depth: number; keep: number; chip: number; soft: number; blast: number; fragile?: boolean };
-export const materials = {
+export type Material = { depth: number; keep: number; chip: number; soft: number; blast: number; fragile?: boolean; armored?: boolean };
+const materialList = {
   wood: { depth: 4, keep: 0.9, chip: 0xc99a5b, soft: 0.9, blast: 2.7 }, // もろい：低い箱
   metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb, soft: 0.55, blast: 2.1 }, // 普通：高い遮蔽物
   concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0, soft: 0.35, blast: 1.8 }, // 固い：建物の壁（角だけ抜ける）
   solid: { depth: 0, keep: 0, chip: 0xd8cfc0, soft: 0, blast: 0 }, // 抜けない：外周
+  // 車と給油所：弾は抜けず削れない。爆風で表面が少しだけ欠ける
+  // soft を 0 にすると爆風でも削れなくなるので、実質 0 の値にする
+  armor: { depth: 0, keep: 0, chip: 0xaab7bb, soft: 1e-9, blast: 0.6, armored: true },
 } satisfies Record<string, Material>;
-type MaterialName = keyof typeof materials;
+type MaterialName = keyof typeof materialList;
+// どの素材も Material 型にそろえる（armored などの省略できる項目を読めるようにする）
+export const materials: Record<MaterialName, Material> = materialList;
 
-const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "metal", c: "metal", P: "metal", "|": "metal", T: "wood", Q: "wood",
+const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "armor", c: "armor", P: "armor", "|": "armor", T: "wood", Q: "wood",
   p: "concrete", I: "solid", s: "metal", J: "wood", k: "metal", b: "metal", S: "solid", K: "solid", q: "concrete", "^": "solid" };
 
 // 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
@@ -134,9 +139,9 @@ function stairHeight(x: number, z: number, radius: number) {
   }
   return 0;
 }
-export function groundAt(x: number, z: number) {
-  if (mapId === "okinawa") return stairHeight(x, z, 0);
-  if (mapId === "egypt") return cryptOpen() && inCrypt(x, z) ? cryptHeight(x, z) : 0;
+export function groundAt(x: number, z: number, r = 0) {
+  if (mapId === "okinawa") return stairHeight(x, z, r);
+  if (mapId === "egypt") return cryptOpen() && inCrypt(x, z) ? cryptHeight(x, z, r) : 0;
   if (mapId !== "sapporo") return 0;
   const { from, to, height } = sapporoInfo.slope,
     t = Math.max(0, Math.min(1, (from - z) / (from - to)));
@@ -146,10 +151,12 @@ export function inCrypt(x: number, z: number) {
   const c = egyptCrypt;
   return x >= c.x0 && x < c.x1 && z >= c.z0 && z < c.z1;
 }
-function cryptHeight(x: number, z: number) {
-  const { depth, stairX, stairEnd, z0, cover: [a, b, d, e, h] } = egyptCrypt;
-  if (x < stairX) return -depth * Math.min(1, (z - z0) / (stairEnd - z0));
-  return x >= a && x < b && z >= d && z < e ? h - depth : -depth;
+// 射線は点、移動と着地は足元の幅で調べる。縁に足が残る間は地下に落とさない。
+function cryptHeight(x: number, z: number, r: number) {
+  const { depth, stairX, stairEnd, x0, x1, z0, z1, cover: [a, b, d, e, h] } = egyptCrypt;
+  if (x - r < x0 || x + r > x1 || z - r < z0 || z + r > z1) return 0;
+  if (x - r < stairX) return -depth * Math.min(1, (z - z0) / (stairEnd - z0));
+  return x + r >= a && x - r < b && z + r >= d && z - r < e ? h - depth : -depth;
 }
 // 封印の壊れ具合から決めるので、壁の同期やラウンドの初期化がそのまま反映される
 export function cryptOpen() {
@@ -205,7 +212,7 @@ function buildWalls() {
       // エジプトの石段は石。大壺だけは撃つと割れる
       const stone = mapId === "egypt" && "oMH".includes(ch) ? materials.concrete
         : mapId === "egypt" && ch === "J" ? { ...base, soft: 5, blast: 3.5, fragile: true } : base;
-      const surface = mapId === "sapporo" && ch !== "#"
+      const surface = mapId === "sapporo" && ch !== "#" && !base.armored
         ? { ...base, soft: 5, blast: 3.5, fragile: true }
         : stone;
       walls.push({ x: c - half + w / 2, z: r - half + d / 2, w, d, h: heightsByChar[ch] + rowGround(r), material: surface, kind: ch });
@@ -251,6 +258,17 @@ const ascentInfo = {
 
 export const mapInfo = mapId === "sapporo" ? sapporoInfo : mapId === "okinawa" ? okinawaInfo
   : mapId === "egypt" ? egyptInfo : ascentInfo;
+// 戦術上はA/Bの2サイトのまま、設置判定と地図には開放された地下も加える。
+const egyptSites = [egyptInfo.sites[0], egyptCrypt.surfaceSite];
+const egyptOpenSites = [...egyptSites, egyptCrypt.cryptSite];
+export function plantSites() {
+  if (mapId !== "egypt") return mapInfo.sites;
+  return cryptOpen() ? egyptOpenSites : egyptSites;
+}
+export function inPlantSite(x: number, z: number) {
+  return plantSites().some(site =>
+    Math.abs(x - site.x) < site.half && Math.abs(z - site.z) < site.half);
+}
 export function area(x: number, z: number) {
   const c = Math.floor(x + half),
     r = Math.floor(z + half),
@@ -306,7 +324,7 @@ function wallSurface(x: number, z: number, r: number, limit: number, ceiling: bo
 }
 
 export function topAt(x: number, z: number, r: number, limit = Infinity) {
-  const ground = mapId === "okinawa" ? stairHeight(x, z, r) : groundAt(x, z);
+  const ground = groundAt(x, z, r);
   const surface = wallSurface(x, z, r, limit, false),
     floor = ground < 0 && surface <= 0 ? ground : Math.max(ground, surface);
   // 屋根やベランダの上は、高さを指定して調べた時だけ床になる（経路やピンは下を使う）
@@ -321,7 +339,7 @@ export function ceilingAt(x: number, z: number, r: number, head: number) {
 
 export function floorAt(x: number, z: number, feet?: number) {
   if (feet !== undefined) return topAt(x, z, actorRadius, feet + 1e-7);
-  if (brokenList.length && !blocked(x, z)) return groundAt(x, z);
+  if (brokenList.length && !blocked(x, z)) return groundAt(x, z, actorRadius);
   return topAt(x, z, actorRadius);
 }
 
@@ -404,7 +422,7 @@ export function blocked(
   // 階段と踊り場の横からは登れない
   if (mapId === "okinawa" && stairHeight(x, z, r) > y + 0.3) return true;
   // 地下墓室の壁は地面の高さで表す
-  if (mapId === "egypt" && groundAt(x, z) > y + 0.3) return true;
+  if (mapId === "egypt" && groundAt(x, z, r) > y + 0.3) return true;
   const surface = wallSurface(x, z, r, y + height - 1e-7, false);
   return surface > 0 && surface > y + 1e-7;
 }
@@ -574,7 +592,8 @@ export function blockingPiece(x: number, y: number, z: number,
       for (let i = first(x - r + half); i <= last(x + r + half); i++) {
         if (i < 0 || i >= GRID || k < 0 || k >= GRID || broken[voxelIndex(i, j, k)]) continue;
         const wall = wallAtVoxel(i, j, k);
-        if (!wall) continue;
+        // ボットが削ろうとし続けないように、硬い物は対象から外す
+        if (!wall || wall.material.armored) continue;
         const px = (i + 0.5) * VOXEL - half, py = (j + 0.5) * VOXEL, pz = (k + 0.5) * VOXEL - half,
           d = Math.hypot(px - x, py - (y + 0.9), pz - z);
         if (d < nearest) {
@@ -669,7 +688,7 @@ export function drill(x: number, y: number, z: number, dx: number, dy: number, d
         const at = voxelIndex(i, j, k);
         if (broken[at]) continue;
         const wall = wallAtVoxel(i, j, k);
-        if (wall) breakVoxel(at, wall);
+        if (wall && !wall.material.armored) breakVoxel(at, wall);
       }
   return finishCarve(before);
 }
@@ -874,7 +893,8 @@ const cryptRoutes = mapId === "egypt" ? new Int16Array(L * L).fill(-1) : flatRou
 let routes = flatRoutes;
 const queue = new Int16Array(L);
 const open = new Uint8Array(L);
-const crateCells = new Uint8Array(L);
+export const botMaxRise = 1.15;
+const jumpCells = new Uint8Array(L);
 const lowCrates = mapId === "okinawa" ? walls.filter(b => b.kind === "o") : [];
 
 // マスの中心だけでなく、木箱の角に体が触れる経路も調べる。
@@ -887,8 +907,9 @@ export const px = (i: number) => (i % N) - half + 0.5;
 export const pz = (i: number) => Math.floor(i / N) - half + 0.5;
 
 for (let i = 0; i < L; i++) {
-  crateCells[i] = +(mapId === "okinawa" && layout[Math.floor(i / N)][i % N] === "o");
-  open[i] = +(crateCells[i] || !blocked(px(i), pz(i)));
+  const kind = layout[Math.floor(i / N)][i % N];
+  jumpCells[i] = +(mapId === "egypt" ? "oMH^sJbqS".includes(kind) : mapId === "okinawa" && kind === "o");
+  open[i] = +(jumpCells[i] || !blocked(px(i), pz(i)));
 }
 
 const heights = Array.from(open, (_, i) =>
@@ -917,7 +938,7 @@ for (let goal = 0; goal < L; goal++) {
         b < 0 ||
         b >= L ||
         !passable[b] ||
-        Math.abs(heights[a] - heights[b]) > (crateCells[a] || crateCells[b] ? heightsByChar.o : k < 2 ? 0.81 : 0.21) ||
+        Math.abs(heights[a] - heights[b]) > (jumpCells[a] || jumpCells[b] ? botMaxRise : k < 2 ? 0.81 : 0.21) ||
         routes[base + b] >= 0 ||
         Math.abs(px(a) - px(b)) > 1
       ) {
@@ -985,7 +1006,7 @@ function updateStepCosts() {
     // 階段や手すりのマスは壁ではないので、素材がない
     const material = materials[materialAt(i % N, Math.floor(i / N))];
     // 硬い建物を人が通れるまで削るには何度も斬る必要がある。
-    stepCost[i] = !material?.soft ? 0 : materialAt(i % N, Math.floor(i / N)) === "concrete" ? 36 : 5;
+    stepCost[i] = !material?.soft || material.armored ? 0 : materialAt(i % N, Math.floor(i / N)) === "concrete" ? 36 : 5;
   }
 }
 
@@ -1015,6 +1036,8 @@ function planRecovery(goal: number) {
       for (const offset of offsets) {
         const j = i + offset;
         if (j < 0 || j >= L || Math.abs(px(i) - px(j)) > 1 || total >= costs[j]) continue;
+        // Reverse search: the bot climbs from j to i.
+        if (mapId === "egypt" && jumpCells[i] && heights[i] - heights[j] > botMaxRise) continue;
         costs[j] = total;
         recoveryHop[j] = i;
         (buckets[total] ??= []).push(j);
@@ -1087,7 +1110,7 @@ function* buildCtAngles(): Generator<void, CtAngle[]> {
   ];
 
   for (let i = 0; i < L; i++) {
-    if (!open[i] || crateCells[i]) continue;
+    if (!open[i] || jumpCells[i]) continue;
     yield;
 
     const x = px(i);

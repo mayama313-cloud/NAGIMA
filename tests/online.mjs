@@ -425,3 +425,113 @@ console.log("Three CTs defuse after T elimination and can be spectated OK");
   }
   console.log("Okinawa: crouch-jump over crates for defuse and plant sound on both sites OK");
 }
+
+{
+  const { g, world } = engineFor("egypt");
+  g.setBotDifficulty(4);
+  for (const [x, z, bx, bz] of [
+    [0.5, 8.5, 0.5, -0.5], // Central pyramid
+    [18.5, -19.5, 15.5, -17.5], // Approach the tall face and circle to the narrow steps
+  ]) {
+    g.start(true, 2);
+    const { actors, state } = g;
+    for (const other of actors.slice(2)) other.hp = 0;
+    Object.assign(g.p, { x: 0, y: 0, z: -28, safe: 2000 });
+    Object.assign(state, { count: 2, buyTicks: 0, carrier: -1, bx, bz, time: 12000 });
+    const bot = actors[1];
+    Object.assign(bot, { team: 1, x, y: 0, z, gun: 2, nade: -1 });
+    const landings = new Set();
+    let crouchJump = false;
+    for (let i = 0; i < 800 && state.carrier < 0; i++) {
+      g.tick();
+      assert.equal(bot.knifeSwing, 0);
+      crouchJump ||= bot.apexCrouchUsed && bot.eye < 1.2;
+      if (bot.vy === 0 && bot.y > 0) landings.add(bot.y);
+    }
+    assert.ok(crouchJump);
+    assert.deepEqual([...landings], [1.1, 2.2, 3.3]);
+    assert.equal(state.carrier, bot.id);
+    assert.equal(world.brokenList.length, 0);
+  }
+  console.log("Egypt: bots climb consecutive steps without cutting them during recovery OK");
+
+  // A rally uses normal navigation, including the takeoff search that recovery skips.
+  g.start(true, 1);
+  const { actors, state } = g;
+  for (const other of actors.slice(2)) other.hp = 0;
+  Object.assign(state, { count: 2, buyTicks: 0, carrier: 0 });
+  Object.assign(g.p, { x: 0, y: 0, z: -28, safe: 2000 });
+  const target = { x: 16.5, z: -17.5 };
+  const bot = actors[1];
+  Object.assign(bot, { team: 2, x: 15.5, y: 0, z: -13, gun: 2, nade: -1,
+    crateCooldown: state.tick + 1000,
+    rally: { plan: { go: true, target, until: state.tick + 1000 }, peek: target } });
+  const landings = [];
+  for (let i = 0; i < 320; i++) {
+    const airborne = bot.vy !== 0;
+    g.tick();
+    if (airborne && bot.vy === 0) landings.push(bot.y);
+  }
+  assert.deepEqual(landings, [1.1, 2.2, 3.3]);
+  assert.ok(Math.hypot(bot.x - target.x, bot.z - target.z) < 0.5);
+  console.log("Egypt: rally bot lands on each narrow step on the first attempt OK");
+}
+
+{
+  const { g } = engineFor("egypt");
+  // The normal route heads north here, while the recovery route goes west.
+  // Switching on airborne height sent the bot back to the same takeoff forever.
+  g.start(true, 2);
+  const { actors, state } = g;
+  for (const other of actors.slice(2)) other.hp = 0;
+  Object.assign(g.p, { x: 0, y: 0, z: -28, safe: 5000 });
+  Object.assign(state, { count: 2, buyTicks: 0, carrier: -1, site: 0, bx: 7.5, bz: -15.5 });
+  const bot = actors[1];
+  Object.assign(bot, { team: 1, x: 20.5, y: 0, z: -15.5, gun: 2, nade: -1 });
+  for (let i = 0; i < 900 && state.carrier < 0; i++) g.tick();
+  assert.equal(state.carrier, bot.id);
+  for (let i = 0; i < 2600 && !state.planted; i++) g.tick();
+  assert.ok(state.planted);
+  console.log("Egypt: recovery keeps its route across jumps and reaches the plant OK");
+
+  g.start(true, 2);
+  for (const other of actors.slice(2)) other.hp = 0;
+  Object.assign(g.p, { x: 0, y: 0, z: -28, safe: 5000 });
+  Object.assign(state, { count: 2, buyTicks: 0, carrier: -1, site: 0, bx: -22.5, bz: 13.5 });
+  Object.assign(bot, { team: 1, x: 23.5, y: 0, z: 27.5, gun: 2, nade: -1 });
+  for (let i = 0; i < 2600 && state.carrier < 0; i++) {
+    g.tick();
+    assert.equal(bot.knifeSwing, 0);
+  }
+  assert.equal(state.carrier, bot.id);
+  console.log("Egypt: bot crosses the spawn steps beside a tall wall without cutting OK");
+}
+
+{
+  const { g, world } = engineFor("egypt");
+  const { actors, state, input, p } = g;
+  for (const underground of [true, false]) {
+    g.start(true, 1);
+    for (const other of actors.slice(2)) other.hp = 0;
+    Object.assign(actors[1], { team: 2, x: -20, z: 28 });
+    Object.assign(state, { carrier: 0, count: 2, buyTicks: 0 });
+    Object.assign(p, { x: 23, z: -10, y: 0, safe: 1000 });
+    assert.equal(world.plantSites().length, 2);
+    assert.ok(world.inPlantSite(22, -2));
+    input.keys.add("KeyE");
+    try {
+      for (let i = 0; i < 10; i++) g.tick();
+      assert.equal(p.use, 0);
+      for (const seal of world.walls.filter(w => w.kind === "Q"))
+        world.carve(seal.x, 0.8, seal.z, 0);
+      assert.equal(world.plantSites().length, 3);
+      if (!underground) Object.assign(p, { x: 22, z: -2 });
+      for (let i = 0; i < 500 && !state.planted; i++) g.tick();
+      assert.ok(state.planted);
+      assert.deepEqual([state.bx, state.bz, p.y], underground ? [23, -10, -2.4] : [22, -2, 0]);
+    } finally {
+      input.keys.clear();
+    }
+  }
+  console.log("Egypt: both B locations accept plants after opening and reset between rounds OK");
+}

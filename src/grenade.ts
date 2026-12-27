@@ -13,8 +13,8 @@ export const nadeTuning = {
   lobSpeed: 8,
   smokeRadius: 3,
   smokeTicks: 18 * 128,
-  fireRadius: 2.6,
-  fireTicks: 7 * 128,
+  fireRadius: 3.0,
+  fireTicks: 8 * 128,
 };
 export type Nade = {
   id: number; type: number; owner: number; team: number;

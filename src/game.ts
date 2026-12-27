@@ -3,7 +3,7 @@ import { latency } from "./latency.ts";
 import {
   floorAt,
   groundAt,
-  mapId, touchesLowCrate,
+  mapId, touchesLowCrate, botMaxRise, inPlantSite, cryptOpen,
   ceilingAt,
   standingHeight,
   blocked,
@@ -153,7 +153,7 @@ export const movementTuning = {
 };
 export const knifeStats = {
   slashDamage: 50,
-  wallRadius: 0.3,
+  wallRadius: 0.7,
   wallPower: 3,
   backstabDamage: 150,
   range: 2.2,
@@ -164,12 +164,12 @@ export const knifeStats = {
 };
 export const visionTuning = { playerRange: 32, playerFov: 85 };
 export const botDifficultyProfiles = [
-  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 24, viewFov: 70, aimRate: 1.6, initialError: 0.14, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.08, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
-  { reactionSeconds: 0.28, scanTicks: 9,  viewRange: 25, viewFov: 73, aimRate: 2.1, initialError: 0.11, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.16, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
-  { reactionSeconds: 0.22, scanTicks: 6,  viewRange: 26, viewFov: 75, aimRate: 2.7, initialError: 0.08, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.26, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
-  { reactionSeconds: 0.17, scanTicks: 4,  viewRange: 28, viewFov: 80, aimRate: 3.3, initialError: 0.055, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.38, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
-  { reactionSeconds: 0.13, scanTicks: 2,  viewRange: 30, viewFov: 85, aimRate: 4.0, initialError: 0.035, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.52, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
-  { reactionSeconds: 0.09, scanTicks: 1,  viewRange: 32, viewFov: 85, aimRate: 4.8, initialError: 0.020, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.68, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
+  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 30, viewFov: 70, aimRate: 1.6, initialError: 0.14, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.08, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
+  { reactionSeconds: 0.28, scanTicks: 9,  viewRange: 35, viewFov: 73, aimRate: 2.1, initialError: 0.11, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.16, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
+  { reactionSeconds: 0.22, scanTicks: 6,  viewRange: 40, viewFov: 75, aimRate: 2.7, initialError: 0.08, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.26, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
+  { reactionSeconds: 0.17, scanTicks: 4,  viewRange: 45, viewFov: 80, aimRate: 3.3, initialError: 0.055, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.38, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
+  { reactionSeconds: 0.13, scanTicks: 2,  viewRange: 50, viewFov: 85, aimRate: 4.0, initialError: 0.035, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.52, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
+  { reactionSeconds: 0.09, scanTicks: 1,  viewRange: 60, viewFov: 85, aimRate: 4.8, initialError: 0.020, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.68, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
 ];
 export let botDifficulty = 3;
 export function setBotDifficulty(level: number) {
@@ -179,7 +179,7 @@ export function botProfile(level = botDifficulty) {
   return botDifficultyProfiles[Math.max(1, Math.min(6, level)) - 1];
 }
 export const botJumpTuning = {
-  maxRise: 1.15,
+  maxRise: botMaxRise,
   takeoffRadius: 1.55,
   turnTicks: 48,
   probeTicks: 112,
@@ -322,6 +322,8 @@ class Actor {
   heardUntil = 0;
   heardTick = -Infinity;
   heardTarget = -1;
+  hitBearing = 0;
+  hitBearingUntil = 0;
   heardError = 0;
   // 照準の予測と、発見直後のブレ
   seenX = 0;
@@ -1175,7 +1177,7 @@ function spawn(a: Actor) {
   a.sniperScopeTarget = -1;
   a.sniperScopeUntil = 0;
   a.lastNoiseSerial = noiseSerial;
-  a.heardUntil = 0;
+  a.heardUntil = a.hitBearingUntil = 0;
   a.heardTick = a.seenTick = -Infinity;
   a.preAim = undefined;
   a.preAimUntil = a.errorYaw = a.errorPitch = 0;
@@ -1340,8 +1342,22 @@ export function viewZoom(now = s.tick) {
   return isBotScoped(va, now) ? 1 : 0;
 }
 
+// 移動射撃のばらつき。速いほど急に大きくなり、わずかな動きではほとんど増えない
+export const moveErrorTuning = {
+  stillSpeed: 0.3, // この速さ(m/s)以下は止まっている扱い（止まりきる直前の滑り）
+  curve: 1.8, // 1なら速さに比例。大きいほど低速の時が正確
+  runError: 0.254, // 走り(movementTuning.runSpeed)の時に増える基準の角度（ラジアン）
+  // 武器ごとの倍率。0で移動しても増えない、2で2倍
+  // 順番：AK, AWP, Pistol, Deagle, BirdStone, M4A1, Quarten, ボークトル
+  scale: [0.88, 1, 0.93, 1, 1, 0.83, 1.1, 1],
+};
+export function moveError(gun: number, speed: number) {
+  const { stillSpeed, curve, runError, scale } = moveErrorTuning,
+    t = clamp((speed - stillSpeed) / (movementTuning.runSpeed - stillSpeed), 0, 1);
+  return runError * t ** curve * (scale[gun] ?? 1);
+}
+
 export function spread(a: Actor) {
-  const v = Math.hypot(a.vx, a.vz);
   if (a.knifeEquipped) return 0;
   const scoped = a === p
     ? !!s.zoom
@@ -1349,7 +1365,7 @@ export function spread(a: Actor) {
   return (
     (baseSpread[a.gun] ?? 0.001) +
     (a.gun === 1 && !scoped ? 0.14 : 0) +
-    v * (a.gun === 2 ? 0.055 : a.gun === 0 ? 0.052 : a.gun === 5 ? 0.049 : a.gun === 6 ? 0.065 : 0.059) +
+    moveError(a.gun, Math.hypot(a.vx, a.vz)) +
     a.bloom +
     (a.y > floorAt(a.x, a.z, a.y) + 0.01 ? 0.085 : 0)
   );
@@ -1394,6 +1410,12 @@ function damageTarget(
   b.armor -= absorb;
   b.hp = Math.max(0, b.hp - (raw - absorb));
   b.tag = 48;
+  // 回収中の被弾は方向だけ記憶する。射手が移動しても視認するまで追尾しない。
+  if (isRecoveringBomb(b) && !human(b) && !explosive) {
+    b.hitBearing = Math.atan2(a.x - b.x, -(a.z - b.z));
+    b.hitBearingUntil = s.tick + Math.ceil(Math.PI / (botProfile().aimRate * dt));
+    b.preAimUntil = 0;
+  }
   a.stanceUntil = b.stanceUntil = 0;
   if (network.active && human(b) && b !== p) {
     const ui = screens[b.id / 5];
@@ -2324,18 +2346,20 @@ function moveBotJump(a: Actor, speed: number) {
   }
   return true;
 }
-// 経路上の低い木箱は、目的地が箱の先でも通常のジャンプしゃがみで越える。
-function crossLowCrate(a: Actor, dx: number, dz: number, speed: number) {
-  if (mapId !== "okinawa") return false;
+// 経路上の石段や低い木箱は、目的地が箱の先でも通常のジャンプしゃがみで越える。
+function crossJumpStep(a: Actor, dx: number, dz: number, speed: number) {
+  if (mapId !== "okinawa" && mapId !== "egypt") return false;
   const distance = Math.hypot(dx, dz);
   if (!distance) return false;
   const step = Math.min(0.5 / distance, 1);
   const x = a.x + dx * step, z = a.z + dz * step;
-  if (!touchesLowCrate(x, z) && !touchesLowCrate(a.x, a.z)) return false;
+  if (mapId === "okinawa" && !touchesLowCrate(x, z) && !touchesLowCrate(a.x, a.z)) return false;
   const top = topAt(x, z, actorRadius);
   const rise = top - a.y;
-  if (top - floorAt(a.x, a.z, a.y) > botJumpTuning.maxRise || !canMoveTo(x, z, top, crouchEye + 0.15)) return false;
-  if (rise > 0.22 && a.vy === 0 && a.y === floorAt(a.x, a.z, a.y)) {
+  if (mapId === "egypt" && !a.apexCrouch && !a.apexCrouchUsed && (rise <= 0.22 || a.vy !== 0)) return false;
+  const floor = floorAt(a.x, a.z, a.y);
+  if (top - floor > botJumpTuning.maxRise || !canMoveTo(x, z, top, crouchEye + 0.15)) return false;
+  if (rise > 0.22 && a.vy === 0 && a.y === floor) {
     a.vy = jumpSpeed;
     a.apexCrouch = true;
     a.apexCrouchUsed = false;
@@ -2356,14 +2380,14 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
     const dx = stair.x - a.x,
       dz = stair.z - a.z;
     if (Math.hypot(dx, dz) < 0.12) move(a, 0, 0, 0);
-    else move(a, dx, dz, speed);
+    else if (mapId !== "egypt" || !crossJumpStep(a, dx, dz, speed)) move(a, dx, dz, speed);
     return true;
   }
   if (stair) {
     goalX = stair.x;
     goalZ = stair.z;
   }
-  const retrievingBomb = s.bomb && !s.planted && a.team === 1 && s.carrier < 0 &&
+  const retrievingBomb = isRecoveringBomb(a) &&
     Math.hypot(goalX - s.bx, goalZ - s.bz) < 0.6;
   const approachingPlantedBomb = s.bomb && s.planted && a.team === 2 &&
     Math.hypot(goalX - s.bx, goalZ - s.bz) < 0.6;
@@ -2431,8 +2455,10 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
     a.navDetourUntil = 0;
   }
 
+  // 空中の足の高さで次の段の踏み切りを探すと、着地前に前進が止まる。
+  const climbing = mapId === "egypt" && (a.apexCrouch || a.apexCrouchUsed) && a.botJumpUntil <= s.tick;
   const rise = floorAt(goalX, goalZ) - a.y,
-    needsJump = !directBombTarget && !touchesLowCrate(goalX, goalZ) && (a.botJumpUntil > s.tick ||
+    needsJump = !climbing && !directBombTarget && !touchesLowCrate(goalX, goalZ) && (a.botJumpUntil > s.tick ||
       (rise > 0.22 && rise <= botJumpTuning.maxRise && remaining < 3.5 &&
         blocked(goalX, goalZ, a.y + 0.22)));
   let route = needsJump ? -2 : next(a.x, a.z, targetX, targetZ);
@@ -2505,7 +2531,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
       targetZ = lane;
     }
   }
-  if (crossLowCrate(a, targetX - a.x, targetZ - a.z, speed)) return true;
+  if (crossJumpStep(a, targetX - a.x, targetZ - a.z, speed)) return true;
 
   // ② 壁から離れた位置を通るようにウェイポイントを補正（スパイク回収・解除接近中・木箱登り中は補正しない）
   if (!objectiveRoute && !needsJump && s.tick >= a.crateUntil && remaining > 1.8) {
@@ -2606,9 +2632,7 @@ function planting(a: Actor) {
     (human(a) || !engaged(a)) &&
     s.bomb && !s.planted && s.carrier === a.id &&
     usingBomb(a) && !shouldSave(a) &&
-    mapInfo.sites.some(
-      (p) => Math.abs(a.x - p.x) < p.half && Math.abs(a.z - p.z) < p.half,
-    ) &&
+    inPlantSite(a.x, a.z) &&
     a.y === floorAt(a.x, a.z, a.y) && a.vy === 0
   );
 }
@@ -3054,7 +3078,13 @@ function steerAim(a: Actor, yaw: number, pitch: number) {
     a.seenX = enemy.x;
     a.seenZ = enemy.z;
     a.seenTick = now;
-    a.preAimUntil = 0;
+    a.hitBearingUntil = a.preAimUntil = 0;
+    return;
+  }
+  if (now < a.hitBearingUntil) {
+    a.yaw = a.aimYaw = approachAngle(yaw, a.hitBearing, botProfile().aimRate * dt);
+    a.pitch = a.aimPitch = 0;
+    if (Math.abs(angleDelta(a.yaw, a.hitBearing)) < 0.05) a.hitBearingUntil = 0;
     return;
   }
   if (now >= a.preAimUntil) {
@@ -3062,7 +3092,7 @@ function steerAim(a: Actor, yaw: number, pitch: number) {
     a.preAimUntil = now + 40;
   }
   let wantYaw = a.yaw,
-    wantPitch = a.pitch;
+    wantPitch = isRecoveringBomb(a) ? 0 : a.pitch;
   const point = a.preAim;
   if (point) {
     const height = floorAt(point.x, point.z) + (botDifficulty >= 4 ? 1.52 : 1.3);
@@ -3153,21 +3183,24 @@ function yieldRecoveryLane(a: Actor) {
 }
 // Check the whole body, not just the eye ray: a narrow bullet hole or a
 // remaining sill can still block a bot. Only cut obstacles within knife reach.
-function followRecoveryRoute(a: Actor, goal: Pt) {
+function followRecoveryRoute(a: Actor, goal: Pt, faceRoute = true) {
   const hop = recoveryStep(a.x, a.z, goal.x, goal.z);
   const x = hop < 0 ? goal.x : px(hop), z = hop < 0 ? goal.z : pz(hop);
   const dx = x - a.x, dz = z - a.z, distance = Math.hypot(dx, dz);
   if (!distance) return;
   const ux = dx / distance, uz = dz / distance;
-  if (crossLowCrate(a, dx, dz, movementTuning.runSpeed)) return;
+  if (crossJumpStep(a, dx, dz, movementTuning.runSpeed)) return;
   const step = Math.min(distance, 0.12);
-  if (canMoveTo(a.x + ux * step, a.z + uz * step, a.y)) {
-    aimToward(a, x, z);
+  if ((mapId === "egypt" && a.vy < 0) || canMoveTo(a.x + ux * step, a.z + uz * step, a.y)) {
+    if (faceRoute) aimToward(a, x, z);
     move(a, dx, dz, movementTuning.runSpeed);
     return;
   }
   // Prefer realigning with the lane to cutting the inside of a corner.
-  if (canMoveTo(x, z, a.y)) {
+  // 隣の高い壁がジャンプを遮る角では、段の中央に寄ってから踏み切る。
+  const landing = mapId === "egypt" ? floorAt(x, z) : a.y;
+  if (canMoveTo(x, z, a.y) || (landing > a.y && landing - a.y <= botJumpTuning.maxRise &&
+      canMoveTo(x, z, landing, crouchEye + 0.15))) {
     const sideX = Math.abs(dx) < Math.abs(dz) ? dx : 0;
     const sideZ = sideX ? 0 : dz;
     if (Math.hypot(sideX, sideZ) > 0.08 &&
@@ -3197,6 +3230,28 @@ function knifeObstacle(a: Actor, piece: Pt & { y: number }) {
   cutWall(a, piece.x, piece.y, piece.z);
 }
 
+function isRecoveringBomb(a: Actor) {
+  return s.bomb && !s.planted && s.carrier < 0 && a.team === 1;
+}
+
+function useRecoveryRoute(a: Actor, goal: Pt) {
+  // 石段で浮くたびに経路を切り替えると、踏み切り地点へ引き返してしまう。
+  // 地下が開いた後は階段と床の穴を考慮する通常経路を優先する。
+  if (mapId === "egypt") return !cryptOpen() || next(a.x, a.z, goal.x, goal.z) === -2;
+  return a.y - groundAt(a.x, a.z) < 0.22;
+}
+
+// 回収は移動先だけを決める。索敵・照準・射撃は通常の戦闘処理に任せる。
+function moveToDroppedBomb(a: Actor) {
+  a.crateUntil = a.jumpPeekState = 0;
+  a.crateCooldown = s.tick + 1;
+  if (yieldRecoveryLane(a)) return;
+  const goal = { x: s.bx, z: s.bz };
+  if (useRecoveryRoute(a, goal))
+    followRecoveryRoute(a, goal, false);
+  else moveBotTo(a, s.bx, s.bz, movementTuning.runSpeed);
+}
+
 function pursueObjective(a: Actor) {
   if (!s.bomb || a.team !== (s.planted ? 2 : 1)) return false;
   if (shouldSave(a)) {
@@ -3210,6 +3265,7 @@ function pursueObjective(a: Actor) {
     moveBotTo(a, home.x, home.z, movementTuning.runSpeed);
     return true;
   }
+  if (isRecoveringBomb(a)) return false;
   // 時間が迫っていても、接敵したら通常の戦闘処理に任せる
   if (engaged(a)) return false;
   if (!s.planted && s.carrier >= 0 && s.carrier !== a.id)
@@ -3221,12 +3277,11 @@ function pursueObjective(a: Actor) {
   const carrying = !s.planted && s.carrier === a.id;
   const site = mapInfo.sites[s.site];
   let goal = carrying ? site : { x: s.bx, z: s.bz };
-  const travel = pathLength(a, goal) +
-    (!s.planted && !carrying ? pathLength(goal, site) : 0);
+  const travel = pathLength(a, goal);
   const actionTicks = s.planted ? defuseTicks : plantTicks;
   const urgent = (s.time - actionTicks) * dt <= objectiveBuffer + travel / objectiveSpeed;
   // 解除に向かう時も雪の切れ目で横並びにならないよう、先頭に道を譲る。
-  const singleFile = !s.planted || mapId === "sapporo" || (mapId === "okinawa" && attackersEliminated());
+  const singleFile = mapId === "sapporo" || (mapId === "okinawa" && attackersEliminated());
   if (!carrying && singleFile && yieldRecoveryLane(a)) return true;
   if (urgent && carrying) {
     for (const other of mapInfo.sites) {
@@ -3245,17 +3300,18 @@ function pursueObjective(a: Actor) {
     a.defuseDrop = undefined;
     if (taken) return true;
   }
-  if (a.y - groundAt(a.x, a.z) < 0.22 && (s.planted ? mapId === "sapporo" :
-      !carrying || a.recoveredBomb || next(a.x, a.z, goal.x, goal.z) === -2)) {
+  if ((s.planted ? mapId === "sapporo" :
+      a.recoveredBomb || next(a.x, a.z, goal.x, goal.z) === -2) && useRecoveryRoute(a, goal)) {
     followRecoveryRoute(a, goal);
     return true;
   }
-  if (carrying && !urgent) return updateTAttack(a, s.tick, undefined, undefined);
+  if (carrying && !urgent && !(mapId === "egypt" && a.recoveredBomb))
+    return updateTAttack(a, s.tick, undefined, undefined);
   // 海の家の南側で高い箱に設置された時は、隣の低い箱を踏み台にする。
   if (s.planted && mapId === "okinawa" && goal.z > -14 &&
       floorAt(goal.x, goal.z) === 2.2 && Math.abs(goal.x) > 20) {
     if (a.y >= 1.1 && touchesLowCrate(a.x, a.z) && Math.hypot(a.x - goal.x, a.z - goal.z) < 2.5) {
-      if (crossLowCrate(a, goal.x - a.x, goal.z - a.z, movementTuning.runSpeed)) return true;
+      if (crossJumpStep(a, goal.x - a.x, goal.z - a.z, movementTuning.runSpeed)) return true;
     } else goal = { x: Math.sign(goal.x) * 22, z: -14.5 };
   }
   const hop = next(a.x, a.z, goal.x, goal.z);
@@ -3285,7 +3341,7 @@ export function updateBot(a: Actor) {
   } else {
     thinkBot(a);
     if (a.chargeTicks) return;
-    steerAim(a, yaw, pitch);
+    if (!a.knifeSwing || a.target >= 0 || a.hitBearingUntil > s.tick) steerAim(a, yaw, pitch);
   }
   const rate = botProfile().aimRate * dt;
   a.yaw = a.aimYaw = approachAngle(yaw, a.yaw, rate);
@@ -3304,7 +3360,8 @@ function thinkBot(a: Actor) {
     now = s.tick;
   let nearest = Infinity,
     enemy = -1;
-  if ((now + a.id) % profile.scanTicks === 0) {
+  const retrieving = isRecoveringBomb(a);
+  if (retrieving || (now + a.id) % profile.scanTicks === 0) {
     for (let j = 0; j < s.count; j++) {
       const b = actors[j];
       if (b.team === a.team || b.hp <= 0 || b.safe) continue;
@@ -3365,6 +3422,7 @@ function thinkBot(a: Actor) {
         radius = suppressedRange(noise.id) ||
           (noise.id < 4 || noise.id >= 16 ? 100 : 24 * Math.max(1, profile.hearing));
       if (distance > radius) continue;
+      if (retrieving && isGunshot(noise.id)) a.preAimUntil = 0;
       a.heardTarget = noise.actor;
       a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
       a.heardX = noise.x + (Math.random() * 2 - 1) * a.heardError;
@@ -3376,6 +3434,12 @@ function thinkBot(a: Actor) {
     a.lastNoiseSerial = noiseSerial;
   }
   if (!personallyVisible) {
+    if (retrieving) {
+      // 視界外から撃たれた時は、振り向くまで足を止めて銃を構える。
+      if (now < a.hitBearingUntil) move(a);
+      else moveToDroppedBomb(a);
+      return;
+    }
     if (a.rally?.plan.defuser !== undefined && updateRally(a, now)) return;
     botThrow(a);
     if (a.chargeTicks) return;
@@ -3402,9 +3466,8 @@ function thinkBot(a: Actor) {
   const sniperScoped = isBotScoped(a, now);
 
   const enemyConfidence = botEnemyConfidence(a, personallyVisible, shared, now);
-  const retrieving = s.bomb && !s.planted && a.team === 1 && s.carrier < 0;
   if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
-      now >= a.jumpPeekCooldown && !personallyVisible && !a.safe && !retrieving &&
+      now >= a.jumpPeekCooldown && !personallyVisible && !a.safe &&
       !(s.bomb && s.planted && a.team === 2)) {
     a.jumpPeekDecisionTick = now + 32;
     const hasLocationClue = shared !== undefined ||
@@ -3442,7 +3505,6 @@ function thinkBot(a: Actor) {
     bombObjective = s.bomb && !s.planted,
     investigating = investigateX !== undefined && investigateZ !== undefined &&
       !(bombObjective && !personallyVisible && !shared) &&
-      !(retrieving && !personallyVisible) &&
       !(s.bomb && a.team === 1 && !personallyVisible);
   if (investigating) {
     const part = personallyVisible && b
@@ -3562,21 +3624,21 @@ function thinkBot(a: Actor) {
   const hasClue = clueX !== undefined && clueZ !== undefined;
   if (updateRally(a, now)) return;
   if (updateChallenge(a)) return;
-  if (!retrieving && elite() && eliteMove(a, known, now)) return;
-  if (!retrieving && elite() && !hasClue && updateAmbush(a, now)) return;
+  if (elite() && eliteMove(a, known, now)) return;
+  if (elite() && !hasClue && updateAmbush(a, now)) return;
   if (updateCtHold(a, now, hasClue, clueX, clueZ)) return;
   if (a.aimTarget !== -1) {
     a.aimTarget = -1;
     a.target = -1;
   }
   if (updateBotJumpPeek(a, now, 3.25)) return;
-  if (s.bomb && !retrieving && !(s.planted && a.team === 2) &&
+  if (s.bomb && !(s.planted && a.team === 2) &&
       s.carrier !== a.id && updateBotPickup(a)) return;
   if (updateTAttack(a, now, clueX, clueZ)) return;
 
   let [x, z] = patrol[a.goal];
   if (s.bomb) {
-    if (s.planted || retrieving) {
+    if (s.planted) {
       x = s.bx;
       z = s.bz;
     } else {
@@ -3593,7 +3655,7 @@ function thinkBot(a: Actor) {
   const distToGoal = Math.hypot(x - a.x, z - a.z);
   if (!b) {
     // 目標地点に極端に近づいたときの反転・ぐるぐる回転を防ぐ
-    if ((!retrieving && !(s.bomb && s.planted && a.team === 2)) || distToGoal > 0.65) {
+    if (!(s.bomb && s.planted && a.team === 2) || distToGoal > 0.65) {
       const hop = next(a.x, a.z, x, z);
       const lookX = hop >= 0 ? px(hop) : x;
       const lookZ = hop >= 0 ? pz(hop) : z;
@@ -3607,14 +3669,14 @@ function thinkBot(a: Actor) {
     Math.hypot(a.heardX - a.x, a.heardZ - a.z) < 12,
     patrolSpeed = botCrouching(a)
       ? movementTuning.crouchSpeed
-      : !retrieving && !(s.bomb && a.team === 1) && (heardNearby || shared !== undefined)
+      : !(s.bomb && a.team === 1) && (heardNearby || shared !== undefined)
         ? movementTuning.walkSpeed
         : s.bomb && s.planted && a.team === 2
           ? movementTuning.runSpeed
           : 3.5;
 
-  if ((retrieving || (s.bomb && s.planted && a.team === 2)) && distToGoal < 1.35) {
-    // スパイク回収・解除圏内に入ったら、余計な回り込みを止めてまっすぐ近づく
+  if (s.bomb && s.planted && a.team === 2 && distToGoal < 1.35) {
+    // 解除圏内に入ったら、余計な回り込みを止めてまっすぐ近づく
     const dx = s.bx - a.x,
       dz = s.bz - a.z;
     if (Math.hypot(dx, dz) > 0.2) {

@@ -118,6 +118,7 @@ function sign(
   width: number,
   color: string,
   angle = 0,
+  parent: T.Object3D = world,
 ) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -140,7 +141,7 @@ function sign(
   );
   m.position.set(x, y, z);
   m.rotation.y = angle;
-  world.add(m);
+  parent.add(m);
 }
 const snowy = mapId === "sapporo";
 // エジプトの B：抜ける床（lid）と、その下の地下墓室
@@ -262,16 +263,25 @@ const wallMesh = new T.Mesh(mergeGeometries(wallParts.flatMap(p => p.original)),
 wallMesh.castShadow = wallMesh.receiveShadow = true;
 world.add(wallMesh);
 // サイトの範囲を床に描き、上にサイト名の看板を出す
-mapInfo.sites.forEach((site, i) => {
+const cryptMarker = new T.Group();
+function siteMarker(site: { x: number; z: number; half: number }, i: number,
+  parent: T.Object3D, floor = 0) {
   const col = i === 0 ? red : blue,
-    label = i === 0 ? "A" : "B",
+    label = i === 0 ? "A" : !egypt ? "B" : floor < 0 ? "B 地下" : "B 地上",
     size = site.half * 2;
   for (const j of [-site.half, site.half]) {
-    box(world, site.x + j, 0.012, site.z, 0.14, 0.02, size, col);
-    box(world, site.x, 0.012, site.z + j, size, 0.02, 0.14, col);
+    box(parent, site.x + j, floor + 0.012, site.z, 0.14, 0.02, size, col);
+    box(parent, site.x, floor + 0.012, site.z + j, size, 0.02, 0.14, col);
   }
   for (const angle of [0, Math.PI])
-    sign(label, site.x, 5.4, site.z, 2.6, i === 0 ? "#b52e15" : "#065a69", angle);
+    sign(label, site.x, floor + 5.4, site.z, label.length > 1 ? 4 : 2.6, i === 0 ? "#b52e15" : "#065a69", angle, parent);
+}
+mapInfo.sites.forEach((site, i) => {
+  if (egypt && i === 1) {
+    siteMarker(egyptCrypt.surfaceSite, i, world);
+    siteMarker(egyptCrypt.cryptSite, i, cryptMarker, -egyptCrypt.depth);
+    world.add(cryptMarker);
+  } else siteMarker(site, i, world);
 });
 // 背景はマップの外にだけ置く
 if (egypt) paintEgyptScenery((...args) => box(world, ...args), mapSize);
@@ -1259,6 +1269,7 @@ export function draw(title: boolean, seconds: number) {
   syncImpacts(title);
   syncWalls();
   lid.visible = egypt && !cryptOpen();
+  cryptMarker.visible = egypt && !lid.visible;
   syncBlood(title);
   syncNades(title);
   const viewer = viewActor();
@@ -1282,7 +1293,12 @@ export function draw(title: boolean, seconds: number) {
       : input.sens * 0.002 * (s.zoom === 3 ? input.mult * 0.55 : s.zoom ? input.mult / (s.zoom * 2) : 1);
     const pos = cameraPosition(seconds, p.yaw + input.mx * gain);
     const offset = network.cameraOffset;
-    cam.position.set(pos.x + offset.x, pos.y + offset.y + (p.hp ? p.eye : 0.43), pos.z + offset.z);
+    const eye = p.hp ? p.eye : 0.43;
+    cam.position.set(pos.x + offset.x, pos.y + offset.y + eye, pos.z + offset.z);
+    // 通信補正の補間で地下の壁に近クリップ面が入る時は、補正前の視点を使う。
+    if (egypt && cryptOpen() && cam.position.y < 0.15 &&
+        groundAt(cam.position.x, cam.position.z, 0.15) > cam.position.y - 0.15)
+      cam.position.set(pos.x, pos.y + eye, pos.z);
     cam.rotation.set(
       Math.max(-1.53, Math.min(1.53, p.pitch - input.my * gain)),
       -p.yaw - input.mx * gain,

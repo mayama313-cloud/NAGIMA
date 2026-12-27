@@ -85,10 +85,11 @@ export function paintEgyptWall(box: Box, b: Wall) {
       box(x, 1.55, z + d / 2 + 0.02, 0.2, 0.3, 0.03, gold); // 胸飾り
       break;
     case "b": case "q": // 前足
-      body(box, b, kind === "b" ? black : sand);
+      // 本体の上面を帯の下端に合わせ、膝の上に重なる面を作らない。
+      box(x, (h - 0.1) / 2, z, w, h - 0.1, d, kind === "b" ? black : sand);
       for (let i = 1; i < 4; i++)
         box(x - w / 2 + (w * i) / 4, 0.22, z + d / 2 + 0.01, 0.04, 0.4, 0.02, kind === "b" ? gold : dark);
-      band(box, b, h - 0.08, 0.1, kind === "b" ? gold : light);
+      band(box, b, h - 0.05, 0.1, kind === "b" ? gold : light);
       break;
     case "S": // スフィンクスの胴
       body(box, b, sand);

@@ -54,7 +54,7 @@ import {
   toxicEnabled,
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
-import { walls, area, trace, floorAt, mapInfo, mapSize, mapId, mapNames, mapStorageKey } from "./world.ts";
+import { walls, area, trace, floorAt, mapInfo, mapSize, mapId, mapNames, mapStorageKey, plantSites, cryptOpen } from "./world.ts";
 import { prepareTactics } from "./tactics.ts";
 import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
@@ -506,7 +506,7 @@ function drawBigMap() {
     cx = left + size / 2,
     cy = top + size / 2,
     now = s.tick * dt;
-  c.drawImage(map, left, top, size, size);
+  drawMap(left, top, size);
 
   // 味方（自分以外の生存メンバー）
   for (let i = 0; i < s.count; i++) {
@@ -1052,16 +1052,25 @@ for (const b of walls) {
     b.d * mk,
   );
 }
-plan.font = "bold 15px Arial";
-plan.textAlign = "center";
-mapInfo.sites.forEach((site, i) => {
-  plan.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
-  plan.fillText(i === 0 ? "A" : "B", 72 + site.x * mk, 77 + site.z * mk);
-});
+function drawMap(left: number, top: number, size: number) {
+  c.drawImage(map, left, top, size, size);
+  c.save();
+  c.translate(left + size / 2, top + size / 2);
+  c.scale(size / 144, size / 144);
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  plantSites().forEach((site, i) => {
+    const egyptB = mapId === "egypt" && i > 0;
+    c.font = egyptB ? "bold 10px sans-serif" : "bold 15px Arial";
+    c.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
+    c.fillText(i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk);
+  });
+  c.restore();
+}
 function radar() {
   const x = 91 + p.x * mk,
     y = 118 + p.z * mk;
-  c.drawImage(map, 19, 46);
+  drawMap(19, 46, 144);
   // The normal-sound hearing radius is half the minimap's 48-unit width.
   // Clip the translucent circle to the minimap viewport.
   c.save();
@@ -1310,7 +1319,7 @@ function overlay() {
     );
     if (s.carrier === p.id)
       text(
-        "A / B 内で " + keyName("KeyE") + " 長押し",
+        (cryptOpen() ? "A / B（地上・地下）で " : "A / B 内で ") + keyName("KeyE") + " 長押し",
         x,
         105,
         white,

@@ -1,9 +1,61 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  actors, botDifficulty, dt, isBotScoped, p, setBotDifficulty, start,
+  actors, botDifficulty, dt, input, isBotScoped, p, setBotDifficulty, start,
   state as s, tick, updateBot, viewActor,
 } from "../src/game.ts";
+
+function recovery(t) {
+  const level = botDifficulty;
+  t.after(() => setBotDifficulty(level));
+  setBotDifficulty(3);
+  start(true, 2);
+  t.mock.method(Math, "random", () => 0.65);
+  for (const a of actors.slice(2)) a.hp = 0;
+  Object.assign(s, { count: 2, buyTicks: 0, site: 1, carrier: -1, bx: 9, bz: 19 });
+  Object.assign(p, { x: 0, z: -19, y: 0, safe: 0, hp: 500, gun: 2 });
+  return Object.assign(actors[1], {
+    x: 0, z: 19, y: 0, yaw: 0, pitch: 0, team: 1, gun: 0, primaryGun: 0,
+    hp: 100, armor: 0, nade: -1, switchTicks: 0,
+  });
+}
+
+test("recovery moves right toward the spike while covering a sound to the left", t => {
+  const bot = recovery(t);
+  Object.assign(bot, { heardUntil: 500, heardX: -6, heardZ: 19 });
+  for (let i = 0; i < 50; i++) tick();
+  assert.ok(bot.x > 1 && bot.yaw < -0.8);
+  assert.ok(Math.abs(bot.pitch) < 0.15);
+  for (let i = 0; i < 300 && s.carrier < 0; i++) tick();
+  assert.equal(s.carrier, bot.id);
+});
+
+test("recovery detects a visible enemy between scans, fires, then resumes picking up", t => {
+  const bot = recovery(t);
+  p.z = 16.5;
+  tick();
+  assert.equal(bot.target, p.id);
+  for (let i = 0; i < 100 && p.hp === 500; i++) tick();
+  assert.ok(p.hp < 500 && bot.ammo[0] < 30);
+  assert.equal(s.carrier, -1);
+  p.z = -19;
+  for (let i = 0; i < 300 && s.carrier < 0; i++) tick();
+  assert.equal(s.carrier, bot.id);
+});
+
+test("a shot from behind interrupts recovery and the bot turns to return fire", t => {
+  const bot = recovery(t);
+  bot.z = 16.5;
+  Object.assign(p, { z: 19, yaw: 0, pitch: -0.1 });
+  input.shot = true;
+  tick();
+  assert.ok(bot.hp < 100);
+  assert.equal(bot.target, -1);
+  for (let i = 0; i < 200 && p.hp === 500; i++) tick();
+  assert.ok(p.hp < 500);
+  assert.equal(bot.target, p.id);
+  assert.equal(s.carrier, -1);
+});
 
 function encounter(t, gun, roll, spectate = false) {
   const level = botDifficulty;
