@@ -219,18 +219,22 @@ for (const [x, dx, dz] of [[10.5, 0.345, 0], [-12.5, 0, 0.345]]) {
   assert.ok(state.planted);
 }
 
-// A single slash cuts at eye level but leaves a sill and the far wall intact.
+// Aim at the center of the concrete voxel and let knife damage accumulate across swings.
 other.g.start(true, 1);
 for (const bot of actors) if (bot.id % 5) bot.hp = 0;
 const player = actors[0];
-Object.assign(player, { x: 10.5, y: 0, z: 25.5, yaw: 0, pitch: 0, knifeEquipped: true });
-other.g.input.shot = true;
-other.g.tick();
+Object.assign(player, { x: 10.25, y: 0, z: 25.5, yaw: 0, pitch: Math.atan2(0.15, 1.5), knifeEquipped: true });
+for (let hit = 0; hit < 2 && !other.world.brokenList.length; hit++) {
+  while (player.knifeCooldown) other.g.tick();
+  other.g.input.shot = true;
+  other.g.tick();
+}
+
 assert.ok(other.world.brokenList.length > 0);
-const cutDepth = other.world.trace(10.5, 1.6, 25.5, 0, 0, -1);
+const cutDepth = other.world.trace(10.25, 1.6, 25.5, 0, 0, -1);
 assert.ok(cutDepth > 1.5);
-assert.equal(other.world.blocked(10.5, 23.5), true);
-assert.equal(other.world.blocked(10.5, 21.5), true);
+assert.equal(other.world.blocked(10.25, 23.5), true);
+assert.equal(other.world.blocked(10.25, 21.5), true);
 const count = other.world.brokenList.length;
 other.g.input.shot = true;
 other.g.tick();
@@ -238,10 +242,114 @@ assert.equal(other.world.brokenList.length, count);
 
 const client = engineFor("sapporo");
 client.snapshot(0, [], other.snapshot(0));
-assert.equal(client.world.trace(10.5, 1.6, 25.5, 0, 0, -1), cutDepth);
-assert.equal(client.world.blocked(10.5, 23.5), true);
-assert.equal(client.world.blocked(10.5, 21.5), true);
+assert.equal(client.world.trace(10.25, 1.6, 25.5, 0, 0, -1), cutDepth);
+assert.equal(client.world.blocked(10.25, 23.5), true);
+assert.equal(client.world.blocked(10.25, 21.5), true);
 console.log("Knife carving, wall sync, bot breach, short detour and planting OK");
+
+// Three surviving defenders must clear bottlenecks and finish a real five-second defuse.
+for (const [map, x, z, bx, bz] of [
+  ["sapporo", -25.5, 14.5, -21.9, -7.41],
+  ["okinawa", -0.5, -17.5, 21.3, -13.12],
+  ["okinawa", -16.5, 24.5, 19.73, -18.84],
+  ["egypt", 1.5, -25.5, 20.26, -10.51],
+]) {
+  const { g, world } = engineFor(map);
+  g.start(true, 1);
+  const { actors, state } = g;
+  for (const a of actors) a.hp = 0;
+  Object.assign(state, { planted: true, carrier: -1, site: +(bx > 0), bx, bz,
+    time: 40 * 128, buyTicks: 0 });
+  const defenders = actors.slice(6, 9);
+  defenders.forEach((a, i) => {
+    const sx = x + i - 1;
+    Object.assign(a, { hp: 100, x: sx, z, y: world.floorAt(sx, z), nade: -1 });
+  });
+  actors[1].hp = 100;
+  assert.equal(g.viewActor(), actors[1]);
+  actors[1].hp = 0;
+  assert.equal(g.viewActor(), defenders[0]);
+  g.input.shot = true;
+  g.tick();
+  assert.equal(g.viewActor(), defenders[1]);
+  while (!state.winner && state.time > 0) g.tick();
+  assert.equal(state.winner, 2, map + " retake");
+  assert.ok(defenders.some(a => a.use === 640));
+}
+console.log("Three CTs defuse after T elimination and can be spectated OK");
+
+// Send G from the second seat and inspect what the first player receives.
+{
+  const match = createMatch("sapporo");
+  const viewer = engineFor("sapporo");
+  const a = match.g.actors[5];
+  a.nade = match.grenades.REMOTE;
+  match.g.droppedWeapons.length = 0;
+  const events = [6, 14, 6].map((kind, i) => ({ id: i + 1, kind, time: 0, yaw: 0, pitch: 0 }));
+  const seat = { id: 5, ack: 0, last: 0, rtt: 0,
+    command: { seq: 1, yaw: 0, pitch: 0, time: 0, mask: 0, events } };
+  match.step([seat], 0);
+  match.step([seat], 16);
+  viewer.snapshot(0, [], match.snapshot(0));
+  const seen = viewer.g.actors[5];
+  assert.ok(seen.knifeEquipped && !seen.nadeEquipped);
+  assert.equal(seen.sideGun, -1);
+  assert.equal(seen.nade, -1);
+  assert.deepEqual(viewer.g.droppedWeapons.map(d => [d.gun, d.nade]),
+    [[2, -1], [-1, match.grenades.REMOTE]]);
+  assert.equal(viewer.grenades.nades.length, 0);
+  console.log("Pistol and inert remote drops synchronized between seats OK");
+}
+
+// T bots must get past a stationary carrier on either side of spawn.
+{
+  const { g } = engineFor("sapporo");
+  g.setBotDifficulty(4);
+  for (const [site, x, z] of [[0, -7, 25], [1, 7, 25], [0, -7, 29], [1, 7, 27.5]]) {
+    g.start(true, 1);
+    const { actors, state, p } = g;
+    for (const a of actors) {
+      if (a.team === 2 && a.id !== 5) a.hp = 0;
+      a.nade = -1;
+    }
+    Object.assign(p, { x, z });
+    Object.assign(state, { site, carrier: p.id });
+    for (let i = 0; i < 1500; i++) g.tick();
+    for (const bot of actors.slice(1, 5)) {
+      assert.ok(bot.z < 24, "T bot " + bot.id + " stuck at spawn on site " + site);
+    }
+  }
+  console.log("Sapporo: T bots leave spawn around stationary teammates on both routes OK");
+}
+
+// Two CTs follow the one-metre lane between spawn snow and the building toward A.
+{
+  const { g, world } = engineFor("sapporo");
+  g.setBotDifficulty(4);
+  g.start(true, 1);
+  const { actors, state } = g;
+  Object.assign(state, { buyTicks: 0, carrier: 0, time: 10000 });
+  for (const a of actors) if (![0, 5, 6].includes(a.id)) a.hp = 0;
+  const angles = world.getCtAngles();
+  const defenders = actors.slice(5, 7);
+  const goals = [[-23.5, -16.5], [-25.5, -21.5]];
+  defenders.forEach((a, i) => {
+    const [x, z] = goals[i];
+    const ctAngleIdx = angles.findIndex(q => q.x === x && q.z === z);
+    assert.ok(ctAngleIdx >= 0);
+    Object.assign(a, { x: -5 + i, nade: -1, ctAngleIdx, ctHoldUntil: 10000 });
+  });
+  for (let tick = 0; tick < 1300; tick++) {
+    g.tick();
+    if (tick === 480) assert.ok(defenders.every(a => a.x < -12 && Math.abs(a.z + 25.5) < 0.17));
+  }
+  defenders.forEach((a, i) => {
+    const [x, z] = goals[i];
+    assert.ok(Math.hypot(a.x - x, a.z - z) < 0.55);
+  });
+  assert.equal(world.brokenList.length, 0);
+  console.log("Sapporo: both CTs pass the spawn crates and reach A-side positions OK");
+}
 
 // Four attackers south of A must breach the snow before the five-second defuse.
 {

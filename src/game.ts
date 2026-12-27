@@ -21,7 +21,7 @@ import {
   carve, drill,
   blockingPiece,
   resetWalls,
-  isBroken,
+  impactWall,
   type Surface,
   getCtAngles,
   verandaSpots,
@@ -52,7 +52,7 @@ import {
 
 export const SMG = 7; // ボークトル
 export const dt = 1 / 128,
-  guns = ["AK", "AWP", "Pistol", "Deagle", "BirdStone", "M4A1", "Quarten", "ボークトル"],
+  guns = ["AK", "AWP", "Pistol", "Deagle", "BirdStone", "M4A1", "Quarten", "Bowctre"],
   weaponPrices = [3500, 4000, 0, 1000, 2000, 2800, 4500, 1700],
   armorPrice = 1000,
   bruteArmorPrice = 4000,
@@ -89,7 +89,7 @@ const carveRadius = [0.38, 0.55, 0.32, 0.5, 0.32, 0.56, 0.44, 0.32];
 // 壊れた部分に残っている弾痕を消す
 function removeFloatingMarks() {
   for (const m of impacts)
-    if (m.serial && isBroken(m.x - m.nx * 0.05, m.y - m.ny * 0.05, m.z - m.nz * 0.05)) m.serial = 0;
+    if (m.serial && !impactWall(m)) m.serial = 0;
 }
 function clearImpacts() {
   resetWalls();
@@ -153,8 +153,8 @@ export const movementTuning = {
 };
 export const knifeStats = {
   slashDamage: 50,
-  wallRadius: 0.4,
-  wallPower: 5,
+  wallRadius: 0.3,
+  wallPower: 3,
   backstabDamage: 150,
   range: 2.2,
   attackCos: Math.cos((65 * Math.PI) / 180),
@@ -778,8 +778,9 @@ function dropWeapon(
   vx = 0,
   vy = 0,
   vz = 0,
+  nade = -1,
 ) {
-  droppedWeapons.push({ id: nextDropId++, gun, nade: -1, ammo, reserve, x, y, z, vx, vy, vz });
+  droppedWeapons.push({ id: nextDropId++, gun, nade, ammo, reserve, x, y, z, vx, vy, vz });
 }
 function dropNade(a: Actor) {
   let { x, y, z } = a;
@@ -801,38 +802,42 @@ function dropHeldWeapon(a: Actor, gun: number) {
     speed = dropPhysicsTuning.throwSpeed;
   dropWeapon(
     gun,
-    a.ammo[gun],
-    a.reserve[gun],
+    gun < 0 ? 0 : a.ammo[gun],
+    gun < 0 ? 0 : a.reserve[gun],
     a.x + dx * dropPhysicsTuning.handForward,
     a.y + dropPhysicsTuning.handHeight,
     a.z + dz * dropPhysicsTuning.handForward,
     dx * speed,
     dy * speed,
     dz * speed,
+    gun < 0 ? a.nade : -1,
   );
 }
+function putAwayNade(a: Actor) {
+  a.nade = -1;
+  a.nadeEquipped = false;
+  a.knifeEquipped = a.gun < 0;
+  a.switchTicks = a.knifeEquipped ? 0 : equipTicks[a.gun];
+}
 export function dropCurrentWeapon(a: Actor = p) {
-  if (!a.hp) return false;
-  const gun = a.gun,
-    primary = isPrimary(gun) && a.primaryGun === gun,
-    side = !isPrimary(gun) && a.sideGun === gun,
-    fallback = primary ? a.sideGun : side ? a.primaryGun : -1;
-  if ((!primary && !side) || fallback < 0) return false;
-  dropHeldWeapon(a, gun);
-  if (primary) a.primaryGun = -1;
-  else a.sideGun = gun === 2 ? -1 : 2;
-  a.gun = fallback;
-  a.knifeEquipped = a.nadeEquipped = false;
-  a.cool = 0;
-  a.switchTicks = equipTicks[fallback];
-  a.reload = a.bloom = a.burst = 0;
-  if (a === p) {
-    if (primary) s.primary = -1;
-    else s.side = a.sideGun;
-    s.zoom = 0;
+  if (!a.hp || a.knifeEquipped || a.chargeTicks) return false;
+  if (a.nadeEquipped) {
+    if (a.nade < 0) return false;
+    dropHeldWeapon(a, -1);
+    putAwayNade(a);
+    return true;
   }
+  const gun = a.gun;
+  if (gun < 0 || (gun !== a.primaryGun && gun !== a.sideGun)) return false;
+  dropHeldWeapon(a, gun);
+  if (gun === a.primaryGun) a.primaryGun = -1;
+  else a.sideGun = -1;
+  a.gun = a.primaryGun >= 0 ? a.primaryGun : a.sideGun;
+  a.knifeEquipped = a.gun < 0;
+  a.switchTicks = a.knifeEquipped ? 0 : equipTicks[a.gun];
+  a.cool = a.bloom = a.burst = a.flash = 0;
   cancelReload(a);
-  a.bloom = a.burst = 0;
+  if (a === p) s.zoom = 0;
   return true;
 }
 function updateDroppedWeapons() {
@@ -1196,6 +1201,7 @@ function spawn(a: Actor) {
   a.navStuckTicks = a.navDetourUntil = 0;
   a.goal = Math.floor(Math.random() * patrol.length);
   a.safe = s.bomb ? 0 : 128;
+  if (a.sideGun < 0) a.sideGun = 2;
   a.gun = s.bomb
     ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun
     : a === p ? a.primaryGun >= 0 ? a.primaryGun : a.sideGun : a.id % guns.length;
@@ -1442,7 +1448,7 @@ function damageTarget(
     if (lostDeagle) b.sideGun = 2;
     if (lostPrimary || lostDeagle) {
       b.gun = b.sideGun;
-      b.knifeEquipped = false;
+      b.knifeEquipped = b.gun < 0;
       b.reload = 0;
     }
     b.armorCost = 0;
@@ -1530,7 +1536,8 @@ function addImpacts(a: Actor, dx: number, dy: number, dz: number, surfaces: Surf
       x = a.x + dx * dist,
       y = a.y + a.eye + dy * dist,
       z = a.z + dz * dist;
-    Object.assign(impacts[serial % impacts.length], surface, { serial, tick: s.tick, x, y, z });
+    const mark = Object.assign(impacts[serial % impacts.length], surface, { serial, tick: s.tick, x, y, z });
+    if (!impactWall(mark)) mark.serial = 0;
     // 面の少し内側を削る。貫通力の高い銃ほど速く削れる
     const inward = surface.kind === 2 ? -0.08 : 0.08;
     if (carve(x + dx * inward, y + dy * inward, z + dz * inward,
@@ -1696,9 +1703,7 @@ function throwNade(a: Actor, lob: boolean, yaw = a.yaw, pitch = a.pitch) {
   finishThrow(a);
 }
 function finishThrow(a: Actor) {
-  a.nade = -1;
-  a.nadeEquipped = false;
-  a.switchTicks = equipTicks[a.gun];
+  putAwayNade(a);
   a.safe = 0;
 }
 function flashActor(b: Actor, n: Nade) {
@@ -2329,7 +2334,7 @@ function crossLowCrate(a: Actor, dx: number, dz: number, speed: number) {
   if (!touchesLowCrate(x, z) && !touchesLowCrate(a.x, a.z)) return false;
   const top = topAt(x, z, actorRadius);
   const rise = top - a.y;
-  if (top > botJumpTuning.maxRise || !canMoveTo(x, z, top, crouchEye + 0.15)) return false;
+  if (top - floorAt(a.x, a.z, a.y) > botJumpTuning.maxRise || !canMoveTo(x, z, top, crouchEye + 0.15)) return false;
   if (rise > 0.22 && a.vy === 0 && a.y === floorAt(a.x, a.z, a.y)) {
     a.vy = jumpSpeed;
     a.apexCrouch = true;
@@ -2343,7 +2348,8 @@ function crossLowCrate(a: Actor, dx: number, dz: number, speed: number) {
   move(a, dx, dz, speed);
   return true;
 }
-function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
+function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
+  deployment?: "ctHold" | "tSpawn") {
   const stair = verandaStep(a.x, a.z, a.y, goalX, goalZ);
   if (stair?.direct) {
     a.botJumpUntil = a.navStuckTicks = a.navDetourUntil = 0;
@@ -2362,7 +2368,8 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
   const approachingPlantedBomb = s.bomb && s.planted && a.team === 2 &&
     Math.hypot(goalX - s.bx, goalZ - s.bz) < 0.6;
   const directBombTarget = retrievingBomb || approachingPlantedBomb;
-  const objectiveRoute = directBombTarget || (mapId === "okinawa" && !!a.rally);
+  const objectiveRoute = !!deployment || directBombTarget ||
+    (mapId === "okinawa" && (!!a.rally || (a.team === 2 && attackersEliminated())));
   const distToBomb = s.bomb ? Math.hypot(s.bx - a.x, s.bz - a.z) : Infinity;
 
   if (!Number.isFinite(a.navGoalX) ||
@@ -2481,6 +2488,23 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
     targetZ = pz(route);
   }
 
+  // T出発地点の左右へ向かう隊列を分け、中央の雪山と建物沿いの狭い通路を避ける。
+  if (deployment === "tSpawn" && route >= 0 && !a.navDetourUntil &&
+      a.z >= mapInfo.tSpawn.z - 1 + actorRadius && Math.abs(a.x) < 20) {
+    const direction = goalX < 0 ? -1 : 1;
+    let lane = mapInfo.tSpawn.z + (direction < 0 ? 1 : -0.5);
+    for (const mate of actors) {
+      const ahead = (mate.x - a.x) * direction;
+      if (mate === a || mate.id >= s.count || !mate.hp || mate.team !== a.team ||
+          ahead < -1 || ahead > 3 || Math.abs(mate.z - lane) > 0.8 ||
+          mate.vx * direction > 0.5) continue;
+      lane = mate.z + (mate.z >= mapInfo.tSpawn.z + 1 ? -1 : 1);
+    }
+    if (canMoveTo(a.x, lane, a.y)) {
+      targetX = a.x + direction;
+      targetZ = lane;
+    }
+  }
   if (crossLowCrate(a, targetX - a.x, targetZ - a.z, speed)) return true;
 
   // ② 壁から離れた位置を通るようにウェイポイントを補正（スパイク回収・解除接近中・木箱登り中は補正しない）
@@ -2568,7 +2592,11 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number) {
 // 見失ってもすぐには作業に戻らず、0.75秒は警戒を続ける
 const contactHold = 96,
   contactUntil: number[] = [];
+function attackersEliminated() {
+  return s.bomb && s.planted && !actors.some((a, i) => i < s.count && a.team === 1 && a.hp > 0);
+}
 function engaged(a: Actor) {
+  if (a.team === 2 && attackersEliminated()) return false;
   if (a.tag > 0 || seesThreat(a)) contactUntil[a.id] = s.tick + contactHold;
   const left = (contactUntil[a.id] ?? 0) - s.tick;
   return left > 0 && left <= contactHold;
@@ -2675,6 +2703,7 @@ function localMovement(k: Set<string>, now?: number) {
 }
 function playerAttack() {
   if (p.chargeTicks) return advanceCharge(p);
+  if (input.drop && dropCurrentWeapon(p)) return;
   if (p.nadeEquipped) {
     if (!p.switchTicks && (input.shot || input.zoom)) throwNade(p, !input.shot);
   } else if (p.knifeEquipped) {
@@ -2687,7 +2716,6 @@ function playerAttack() {
   )
     shoot(p);
   if (input.pickup && !p.chargeTicks) tryPickup(p);
-  if (input.drop && !p.nadeEquipped) dropCurrentWeapon(p);
 }
 function botEnemyConfidence(
   a: Actor,
@@ -3197,7 +3225,9 @@ function pursueObjective(a: Actor) {
     (!s.planted && !carrying ? pathLength(goal, site) : 0);
   const actionTicks = s.planted ? defuseTicks : plantTicks;
   const urgent = (s.time - actionTicks) * dt <= objectiveBuffer + travel / objectiveSpeed;
-  if (!s.planted && !carrying && yieldRecoveryLane(a)) return true;
+  // 解除に向かう時も雪の切れ目で横並びにならないよう、先頭に道を譲る。
+  const singleFile = !s.planted || mapId === "sapporo" || (mapId === "okinawa" && attackersEliminated());
+  if (!carrying && singleFile && yieldRecoveryLane(a)) return true;
   if (urgent && carrying) {
     for (const other of mapInfo.sites) {
       if (pathLength(a, other) < pathLength(a, goal)) goal = other;
@@ -3221,6 +3251,13 @@ function pursueObjective(a: Actor) {
     return true;
   }
   if (carrying && !urgent) return updateTAttack(a, s.tick, undefined, undefined);
+  // 海の家の南側で高い箱に設置された時は、隣の低い箱を踏み台にする。
+  if (s.planted && mapId === "okinawa" && goal.z > -14 &&
+      floorAt(goal.x, goal.z) === 2.2 && Math.abs(goal.x) > 20) {
+    if (a.y >= 1.1 && touchesLowCrate(a.x, a.z) && Math.hypot(a.x - goal.x, a.z - goal.z) < 2.5) {
+      if (crossLowCrate(a, goal.x - a.x, goal.z - a.z, movementTuning.runSpeed)) return true;
+    } else goal = { x: Math.sign(goal.x) * 22, z: -14.5 };
+  }
   const hop = next(a.x, a.z, goal.x, goal.z);
   aimToward(a, hop >= 0 ? px(hop) : goal.x, hop >= 0 ? pz(hop) : goal.z);
   moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed);
@@ -3694,7 +3731,12 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   a.pitch = a.aimPitch;
 
   if (arrived) move(a, 0, 0, 0);
-  else if (!moveBotTo(a, goal.x, goal.z, 3.5)) moveBotTo(a, plan.site.x, plan.site.z, 3.5);
+  else {
+    // サッポロのT側は建物の南端（z=24）までが出発エリア。
+    const deployment = mapId === "sapporo" && !s.planted && a.z >= 24 && goal.z < 24 ? "tSpawn" : undefined;
+    if (!moveBotTo(a, goal.x, goal.z, 3.5, deployment))
+      moveBotTo(a, plan.site.x, plan.site.z, 3.5, deployment);
+  }
   return true;
 }
 
@@ -3811,7 +3853,8 @@ function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, c
 
   const walkWhenClose = distToSpot < 3.5 && botProfile().walk > 0.3;
   const speed = walkWhenClose ? movementTuning.walkSpeed : 3.5;
-  if (!moveBotTo(a, current.x, current.z, speed)) {
+  // サッポロのCTは、低い箱と建物の間の幅1mの通路で壁避けや寄り道をしない。
+  if (!moveBotTo(a, current.x, current.z, speed, s.bomb && mapId === "sapporo" ? "ctHold" : undefined)) {
     a.ctHoldUntil = 0;
   }
   return true;
@@ -3929,7 +3972,7 @@ function seesThreat(a: Actor) {
 
 function planDefusePickup(a: Actor) {
   if (a.use || a.detourFinished) return;
-  if (shouldSave(a)) {
+  if (attackersEliminated() || shouldSave(a)) {
     a.defuseDrop = undefined;
     return;
   }
@@ -4026,8 +4069,9 @@ function objective(planter: number) {
   else if (!s.planted && (!t || s.time <= 0)) win(2);
 }
 function spectateTargets() {
+  const team = p.team === 1 && attackersEliminated() ? 2 : p.team;
   return actors.filter(
-    (a) => a !== p && a.id < s.count && a.team === p.team && a.hp > 0,
+    (a) => a !== p && a.id < s.count && a.team === team && a.hp > 0,
   );
 }
 export function viewActor() {

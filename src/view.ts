@@ -1,8 +1,9 @@
 ﻿import { paintEgyptWall, paintEgyptScenery } from "./egyptview.ts";
+import { egyptCrypt } from "./egypt.ts";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
-  walls, floorAt, groundAt, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, VOXEL,
+  walls, floorAt, groundAt, cryptOpen, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, impactWall, impactSize, VOXEL,
 } from "./world.ts";
 import {
   cameraPosition,
@@ -142,6 +143,38 @@ function sign(
   world.add(m);
 }
 const snowy = mapId === "sapporo";
+// エジプトの B：抜ける床（lid）と、その下の地下墓室
+const lid = new T.Group();
+if (egypt) {
+  const c = egyptCrypt, e = mapSize / 2 + 2, cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2,
+    w = c.x1 - c.x0, d = c.z1 - c.z0, sand = 0xdcc08a, stone = 0x8c7350;
+  const ground = (x0: number, x1: number, z0: number, z1: number) =>
+    box(world, (x0 + x1) / 2, -0.25, (z0 + z1) / 2, x1 - x0, 0.5, z1 - z0, sand);
+  ground(-e, e, -e, c.z0);
+  ground(-e, e, c.z1, e);
+  ground(-e, c.x0, c.z0, c.z1);
+  ground(c.x1, e, c.z0, c.z1);
+  box(world, cx, -c.depth - 0.25, cz, w, 0.5, d, stone);
+  for (const s of [-1, 1]) {
+    box(world, cx + s * (w / 2 + 0.05), -c.depth / 2 - 0.25, cz, 0.1, c.depth - 0.5, d, 0xb08d57);
+    box(world, cx, -c.depth / 2 - 0.25, cz + s * (d / 2 + 0.05), w, c.depth - 0.5, 0.1, 0xb08d57);
+  }
+  const n = 24, step = (c.stairEnd - c.z0) / n;
+  for (let i = 0; i < n; i++) {
+    const tall = c.depth * (1 - (i + 0.5) / n);
+    box(world, (c.x0 + c.stairX) / 2, -c.depth + tall / 2, c.z0 + step * (i + 0.5),
+      c.stairX - c.x0, tall, step, i % 2 ? 0xc9a96a : 0xb08d57);
+  }
+  const [a, b, f, g, h] = c.cover;
+  box(world, (a + b) / 2, -c.depth + h / 2, (f + g) / 2, b - a, h, g - f, 0xe8b53a);
+  box(lid, cx, -0.06, cz, w, 0.12, d, sand);
+  // ひび割れ風の線で、抜ける床だと分かるようにする
+  for (let i = 1; i < 4; i++) {
+    box(lid, cx, 0.004, c.z0 + i * 2, w - 0.6, 0.008, 0.07, stone);
+    box(lid, c.x0 + i * 2, 0.005, cz, 0.07, 0.008, d - 1.2, stone);
+  }
+  world.add(lid);
+} else
 box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xa59c89);
 for (let i = 4 - mapSize / 2; !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
@@ -870,42 +903,47 @@ function syncImpacts(title: boolean) {
   let moved = false;
   impacts.forEach((hit, i) => {
     const mesh = impactMeshes[i];
-    mesh.visible = !title && hit.serial > 0;
-    const fresh = mesh.userData.serial !== hit.serial,
-      age = s.tick - hit.tick,
-      flying = hit.serial > 0 && hit.kind > 0 && age <= 48;
-    if (!fresh && !flying && !mesh.userData.flying) return;
+    // 同期で壁だけが更新された場合も、弾痕の支持面と飾り縁の厚さを再確認する。
+    const fresh = mesh.userData.serial !== hit.serial ||
+      (hit.serial > 0 && mesh.userData.wallVersion !== wallDamage.version);
+    if (fresh) {
+      mesh.userData.wallVersion = wallDamage.version;
+      mesh.userData.wall = hit.serial > 0 ? impactWall(hit) : undefined;
+    }
+    const wall = mesh.userData.wall;
+    mesh.visible = !title && !!wall;
+    const age = s.tick - hit.tick,
+      flying = !!wall && hit.kind > 0 && age >= 0 && age < 48;
+    if (!fresh && !flying && !mesh.userData.hadChips) return;
     mesh.userData.serial = hit.serial;
-    mesh.userData.flying = flying;
     normal.set(hit.nx, hit.ny, hit.nz);
     // 壁の飾り縁に埋まらないように、その分だけ手前に出す
     const { y, wallHeight: h } = hit,
-      lip = h >= 4 ? (y > h - 0.15 ? 0.085 : y < 0.5 ? 0.035 : 0)
+      lip = wall?.carved || wall?.low || egypt ? 0 : h >= 4 ? (y > h - 0.15 ? 0.085 : y < 0.5 ? 0.035 : 0)
         : h >= 3 ? (y < 0.16 || y > h - 0.16 ? 0.035 : 0)
           : y < 0.12 || y > h - 0.12 ? 0.025 : 0,
-      out = 0.004 + (hit.serial % 8) * 0.0003 + (hit.ny ? 0 : lip);
+      out = 0.0005 + (hit.serial % 8) * 0.0001 + (hit.ny ? 0 : lip);
     if (fresh) {
       mesh.material = impactMaterials[hit.kind ? 1 : 0];
       mesh.position.set(hit.x, hit.y, hit.z).addScaledVector(normal, out);
       mesh.quaternion.setFromUnitVectors(faceAxis, normal);
-      if (hit.ny) mesh.rotateZ(hit.serial);
-      mesh.scale.setScalar(hit.kind === 2 ? 0.34 : hit.kind === 1 ? 0.24 : 0.12);
+      mesh.scale.setScalar(impactSize(hit.kind));
     }
-    // 破片：飛び散った後、数個が穴の縁に残る
+    // 飛び散った破片は消す。前フレームのインスタンスも一度だけ消去する。
+    if (!flying && !mesh.userData.hadChips) return;
+    mesh.userData.hadChips = flying;
     for (let k = 0; k < chipCount; k++) {
       const a = hit.serial * 2.4 + k * 1.05,
-        t = Math.min(age, 48) / 128,
-        stuck = !flying && k < 4,
-        radius = stuck ? 0.07 : 0.04 + t * (0.8 + (k % 3) * 0.3),
-        forward = stuck ? out + 0.012 : out + t * (1.2 + (k % 2) * 0.8);
+        t = age / 128,
+        radius = 0.04 + t * (0.8 + (k % 3) * 0.3),
+        forward = out + t * (1.2 + (k % 2) * 0.8);
       chip.position.set(
         hit.x + hit.nx * forward + Math.cos(a) * radius * (hit.nx ? 0 : 1),
-        hit.y + hit.ny * forward + Math.sin(a) * radius * (hit.ny ? 0 : 1) - (stuck ? 0 : 6 * t * t),
+        hit.y + hit.ny * forward + Math.sin(a) * radius * (hit.ny ? 0 : 1) - 6 * t * t,
         hit.z + hit.nz * forward + (hit.nz ? 0 : hit.nx ? Math.cos(a) * radius : Math.sin(a) * radius),
       );
       chip.rotation.set(a, a * 2 + t * 9, a * 3);
-      const show = hit.serial > 0 && hit.kind > 0 && (flying || stuck);
-      chip.scale.setScalar(show ? 0.018 + (k % 3) * 0.009 : 0);
+      chip.scale.setScalar(flying ? (0.018 + (k % 3) * 0.009) * Math.min(1, (48 - age) / 12) : 0);
       chip.updateMatrix();
       chips.setMatrixAt(i * chipCount + k, chip.matrix);
       chips.setColorAt(i * chipCount + k, chipColor.setHex(hit.chip));
@@ -1220,6 +1258,7 @@ export function draw(title: boolean, seconds: number) {
   syncChargeWarnings(title);
   syncImpacts(title);
   syncWalls();
+  lid.visible = egypt && !cryptOpen();
   syncBlood(title);
   syncNades(title);
   const viewer = viewActor();
@@ -1269,7 +1308,7 @@ export function draw(title: boolean, seconds: number) {
     const drop = Math.max(0, Math.min(0.53, 1.6 - a.eye));
     b.upper.position.y = -drop;
     b.flash.visible = !!a.flash && a.gun !== SMG;
-    b.flash.position.z = -0.48 + muzzleZ[a.gun] * 1.15;
+    b.flash.position.z = -0.48 + (muzzleZ[a.gun] ?? 0) * 1.15;
     const charge = chargeModels[a.id];
     charge.model.visible = a.chargeTicks > 0 && a.hp > 0;
     charge.model.rotation.x = a.pitch;

@@ -1,6 +1,6 @@
 import { sapporoLayout, sapporoInfo } from "./sapporo.ts";
 import { okinawaLayout, okinawaInfo } from "./okinawa.ts";
-import { egyptLayout, egyptInfo, egyptHeights } from "./egypt.ts";
+import { egyptLayout, egyptInfo, egyptHeights, egyptCrypt } from "./egypt.ts";
 
 // タイトルで選んだマップ。切り替えるとページを読み込み直す
 export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド", okinawa: "沖縄・万座ビーチ", egypt: "古代エジプト・全盛期" };
@@ -38,14 +38,14 @@ export const walls: {
 // chip: 破片の色, soft: 弾での削れやすさ, blast: フラグで吹き飛ぶ半径(m)
 export type Material = { depth: number; keep: number; chip: number; soft: number; blast: number; fragile?: boolean };
 export const materials = {
-  wood: { depth: 4, keep: 0.9, chip: 0xc99a5b, soft: 1.1, blast: 2.7 }, // もろい：低い箱
-  metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb, soft: 0.75, blast: 2.1 }, // 普通：高い遮蔽物
-  concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0, soft: 0.55, blast: 1.8 }, // 固い：建物の壁（角だけ抜ける）
+  wood: { depth: 4, keep: 0.9, chip: 0xc99a5b, soft: 0.9, blast: 2.7 }, // もろい：低い箱
+  metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb, soft: 0.55, blast: 2.1 }, // 普通：高い遮蔽物
+  concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0, soft: 0.35, blast: 1.8 }, // 固い：建物の壁（角だけ抜ける）
   solid: { depth: 0, keep: 0, chip: 0xd8cfc0, soft: 0, blast: 0 }, // 抜けない：外周
 } satisfies Record<string, Material>;
 type MaterialName = keyof typeof materials;
 
-const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "metal", c: "metal", P: "metal", "|": "metal", T: "wood",
+const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "metal", c: "metal", P: "metal", "|": "metal", T: "wood", Q: "wood",
   p: "concrete", I: "solid", s: "metal", J: "wood", k: "metal", b: "metal", S: "solid", K: "solid", q: "concrete", "^": "solid" };
 
 // 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
@@ -119,6 +119,9 @@ export const layout = mapId === "sapporo" ? sapporoLayout : mapId === "okinawa" 
 export const mapSize = layout.length;
 const half = mapSize / 2;
 const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1, C: 1.6, c: 1, P: 1.9, "|": 4.6, T: 2.4, ...egyptHeights };
+let cryptState = false,
+  cryptVersion = -1,
+  cryptReady = false;
 
 // 地面の高さ。サッポロだけ北（CT側）が高い
 // 階段の幅と踊り場の端には体の半径を含め、坂の高さは足元の中心で測る。
@@ -133,10 +136,43 @@ function stairHeight(x: number, z: number, radius: number) {
 }
 export function groundAt(x: number, z: number) {
   if (mapId === "okinawa") return stairHeight(x, z, 0);
+  if (mapId === "egypt") return cryptOpen() && inCrypt(x, z) ? cryptHeight(x, z) : 0;
   if (mapId !== "sapporo") return 0;
   const { from, to, height } = sapporoInfo.slope,
     t = Math.max(0, Math.min(1, (from - z) / (from - to)));
   return height * t * t * (3 - 2 * t);
+}
+export function inCrypt(x: number, z: number) {
+  const c = egyptCrypt;
+  return x >= c.x0 && x < c.x1 && z >= c.z0 && z < c.z1;
+}
+function cryptHeight(x: number, z: number) {
+  const { depth, stairX, stairEnd, z0, cover: [a, b, d, e, h] } = egyptCrypt;
+  if (x < stairX) return -depth * Math.min(1, (z - z0) / (stairEnd - z0));
+  return x >= a && x < b && z >= d && z < e ? h - depth : -depth;
+}
+// 封印の壊れ具合から決めるので、壁の同期やラウンドの初期化がそのまま反映される
+export function cryptOpen() {
+  if (!cryptReady || cryptVersion === wallDamage.version) return cryptState;
+  cryptVersion = wallDamage.version;
+  const state = cryptSeals.every((b) => brokenShare(b) >= egyptCrypt.open);
+  if (state !== cryptState) {
+    cryptState = state;
+    Object.assign(egyptInfo.sites[1], state ? egyptCrypt.cryptSite : egyptCrypt.surfaceSite);
+    routes = state ? cryptRoutes : flatRoutes;
+    raised.length = 0;
+    if (state) raised.push([-Infinity, Infinity, -Infinity, Infinity, 0]);
+  }
+  return cryptState;
+}
+function brokenShare(b: (typeof walls)[number]) {
+  let gone = 0,
+    total = 0;
+  for (let x = b.x - b.w / 2 + VOXEL / 2; x < b.x + b.w / 2; x += VOXEL)
+    for (let y = VOXEL / 2; y < b.h; y += VOXEL)
+      for (let z = b.z - b.d / 2 + VOXEL / 2; z < b.z + b.d / 2; z += VOXEL, total++)
+        if (isBroken(x, y, z)) gone++;
+  return gone / total;
 }
 const rowGround = (r: number) => (mapId === "sapporo" ? groundAt(0, r - half + 0.5) : 0);
 // 段差は o・M・H の順に1.1mずつ（頂点しゃがみで登れる高さは約1.19m、なしだと約1.05m）。
@@ -271,7 +307,8 @@ function wallSurface(x: number, z: number, r: number, limit: number, ceiling: bo
 
 export function topAt(x: number, z: number, r: number, limit = Infinity) {
   const ground = mapId === "okinawa" ? stairHeight(x, z, r) : groundAt(x, z);
-  const floor = Math.max(ground, wallSurface(x, z, r, limit, false));
+  const surface = wallSurface(x, z, r, limit, false),
+    floor = ground < 0 && surface <= 0 ? ground : Math.max(ground, surface);
   // 屋根やベランダの上は、高さを指定して調べた時だけ床になる（経路やピンは下を使う）
   if (!Number.isFinite(limit)) return floor;
   return solidsAt(x, z, r).reduce((top, s) => (limit >= s[5] - 1e-6 ? Math.max(top, s[5]) : top), floor);
@@ -366,7 +403,10 @@ export function blocked(
   if (solidsAt(x, z, r).some((s) => y < s[5] - 1e-7 && y + height > s[4] + 1e-7)) return true;
   // 階段と踊り場の横からは登れない
   if (mapId === "okinawa" && stairHeight(x, z, r) > y + 0.3) return true;
-  return wallSurface(x, z, r, y + height - 1e-7, false) > y + 1e-7;
+  // 地下墓室の壁は地面の高さで表す
+  if (mapId === "egypt" && groundAt(x, z) > y + 0.3) return true;
+  const surface = wallSurface(x, z, r, y + height - 1e-7, false);
+  return surface > 0 && surface > y + 1e-7;
 }
 
 export function canMoveTo(x: number, z: number, y: number, height = standingHeight) {
@@ -485,11 +525,42 @@ export function isBroken(x: number, y: number, z: number) {
   return i >= 0 && i < GRID && j >= 0 && j < LEVELS && k >= 0 && k < GRID &&
     broken[voxelIndex(i, j, k)] > 0;
 }
-// その立方体に重なる壊せる壁（外周は壊れない）
+// 壁は地面から立つ直方体なので、水平方向の各列に対応する壁は一つ。
+type Wall = (typeof walls)[number];
+const columns = new Array<Wall | undefined>(GRID * GRID);
+for (const b of walls) {
+  if (!b.material.soft) continue;
+  const i0 = (b.x - b.w / 2 + half) / VOXEL, k0 = (b.z - b.d / 2 + half) / VOXEL;
+  for (let k = k0; k < k0 + b.d / VOXEL; k++)
+    for (let i = i0; i < i0 + b.w / VOXEL; i++) columns[i + k * GRID] = b;
+}
 export function wallAtVoxel(i: number, j: number, k: number) {
-  const x = (i + 0.5) * VOXEL - half, z = (k + 0.5) * VOXEL - half, bottom = j * VOXEL;
-  return walls.find((b) => b.material.soft > 0 && bottom < b.h &&
-    Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2);
+  if (i < 0 || i >= GRID || k < 0 || k >= GRID || j < 0) return;
+  const b = columns[i + k * GRID];
+  return b && j * VOXEL < b.h ? b : undefined;
+}
+
+type WallHit = Pick<Surface, "nx" | "ny" | "nz"> & { x: number; y: number; z: number; kind: number };
+export const impactSize = (kind: number) => kind === 2 ? 0.34 : kind === 1 ? 0.24 : 0.12;
+
+// 弾痕は1ボクセルより小さい。四隅の裏がすべて同じ壁に接しているかを調べる。
+export function impactWall(hit: WallHit) {
+  const { nx, ny, nz } = hit, eps = 0.0001;
+  const x = hit.x - nx * eps, y = hit.y - ny * eps, z = hit.z - nz * eps;
+  const i = Math.floor((x + half) / VOXEL), k = Math.floor((z + half) / VOXEL);
+  const b = i >= 0 && i < GRID && k >= 0 && k < GRID ? columns[i + k * GRID] :
+    walls.find(w => !w.material.soft && overlaps(w, x, z, 0));
+  if (!b) return;
+  const radius = impactSize(hit.kind) / 2;
+  if (Math.abs(x - b.x) + (nx ? 0 : radius) > b.w / 2 ||
+      Math.abs(z - b.z) + (nz ? 0 : radius) > b.d / 2 ||
+      y < (ny ? 0 : radius) || y + (ny ? 0 : radius) > (b.low ?? b.h)) return;
+  if (b.carved) {
+    for (const u of [-radius, radius]) for (const v of [-radius, radius]) {
+      if (isBroken(x + (nx ? 0 : u), y + (ny ? 0 : v), z + (nz ? 0 : nx ? u : v))) return;
+    }
+  }
+  return b;
 }
 // 体を (x, y, z) に置く時に引っかかる、壊せる壁の破片のうち体の中心に一番近いもの
 export function blockingPiece(x: number, y: number, z: number,
@@ -526,6 +597,55 @@ function breakVoxel(at: number, wall: (typeof walls)[number]) {
   wall.version = wallDamage.version + 1;
 }
 
+// 今回削った面の隣だけを起点に、地面までつながらなくなった塊を除く。
+// 既に接地を確認した塊に届いたら、それ以上は探索しない。
+const supportSeen = new Uint32Array(broken.length);
+const component = new Int32Array(broken.length);
+function finishCarve(before: number) {
+  const end = brokenList.length;
+  if (before === end) return false;
+  const stamp = wallDamage.version + 1;
+  const row = GRID * LEVELS;
+  function neighbors(at: number, visit: (index: number) => void) {
+    const i = at % GRID, j = Math.floor(at / GRID) % LEVELS;
+    if (j > 0) visit(at - GRID);
+    if (j + 1 < LEVELS) visit(at + GRID);
+    if (i > 0) visit(at - 1);
+    if (i + 1 < GRID) visit(at + 1);
+    if (at >= row) visit(at - row);
+    if (at + row < broken.length) visit(at + row);
+  }
+  let count = 0, grounded = false;
+  function visit(at: number) {
+    if (broken[at] || grounded) return;
+    if (supportSeen[at] === stamp) {
+      grounded = true;
+      return;
+    }
+    if (supportSeen[at] === stamp + 1) return;
+    const i = at % GRID, j = Math.floor(at / GRID) % LEVELS, k = Math.floor(at / row);
+    if (!wallAtVoxel(i, j, k)) return;
+    supportSeen[at] = stamp + 1;
+    component[count++] = at;
+    grounded = j === 0 || j * VOXEL <= groundAt((i + 0.5) * VOXEL - half, (k + 0.5) * VOXEL - half);
+  }
+  function check(at: number) {
+    if (broken[at] || supportSeen[at] === stamp) return;
+    count = 0;
+    grounded = false;
+    visit(at);
+    for (let n = 0; n < count && !grounded; n++) neighbors(component[n], visit);
+    for (let n = 0; n < count; n++) {
+      const index = component[n];
+      supportSeen[index] = stamp;
+      if (!grounded) breakVoxel(index, columns[index % GRID + Math.floor(index / row) * GRID]!);
+    }
+  }
+  for (let n = before; n < end; n++) neighbors(brokenList[n], check);
+  wallDamage.version++;
+  return true;
+}
+
 // 単位方向ベクトルに沿って、材質によらず射線の周囲だけをくり抜く。
 export function drill(x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number) {
   // ボクセルの半対角を取ると、斜めの射線がかすめる角も残らない。
@@ -551,9 +671,7 @@ export function drill(x: number, y: number, z: number, dx: number, dy: number, d
         const wall = wallAtVoxel(i, j, k);
         if (wall) breakVoxel(at, wall);
       }
-  if (brokenList.length === before) return false;
-  wallDamage.version++;
-  return true;
+  return finishCarve(before);
 }
 
 // 球の範囲を削る。bullet は弾の威力(銃の貫通力)、省略すると爆発で一気に吹き飛ばす
@@ -567,7 +685,7 @@ export function carve(x: number, y: number, z: number, radius: number, bullet?: 
     range = (v: number, max: number) =>
       [Math.max(0, Math.floor((v - reach) / VOXEL)), Math.min(max - 1, Math.floor((v + reach) / VOXEL))],
     [i0, i1] = range(x + half, GRID), [j0, j1] = range(y, LEVELS), [k0, k1] = range(z + half, GRID);
-  let changed = false;
+  const before = brokenList.length;
   for (let k = k0; k <= k1; k++)
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
@@ -587,10 +705,8 @@ export function carve(x: number, y: number, z: number, radius: number, bullet?: 
           if (hurt[at] < 100) continue;
         }
         breakVoxel(at, wall);
-        changed = true;
       }
-  if (changed) wallDamage.version++;
-  return changed;
+  return finishCarve(before);
 }
 // 線の区間 [from, to] のうち、壊れていない部分。first なら最初の1つだけ返す
 function solidPieces(from: number, to: number, x: number, y: number, z: number,
@@ -688,11 +804,13 @@ function penetrateWalls(
     const inside = !top && Math.abs(Math.abs(ox) - 1) * wall.w > 0.01 &&
       Math.abs(Math.abs(oz) - 1) * wall.d > 0.01;
     if (inside) {
-      const max = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)),
-        sign = kind === 2 ? 1 : -1;
-      nx = Math.abs(dx) === max ? sign * Math.sign(dx) : 0;
-      ny = Math.abs(dy) === max ? sign * Math.sign(dy) : 0;
-      nz = Math.abs(dz) === max ? sign * Math.sign(dz) : 0;
+      // 穴の内側では、弾の主方向と実際に横切った面が異なることがある。
+      const sign = kind === 2 ? 1 : -1;
+      const crosses = (v: number, d: number) => d !== 0 && Math.abs(v - Math.round(v)) < 1e-6;
+      nx = ny = nz = 0;
+      if (crosses((x + dx * dist + half) / VOXEL, dx)) nx = sign * Math.sign(dx);
+      else if (crosses(py / VOXEL, dy)) ny = sign * Math.sign(dy);
+      else nz = sign * Math.sign(dz);
     }
     surfaces.push({
       dist,
@@ -751,7 +869,9 @@ export function penetrate(
 const N = mapSize;
 const L = N * N;
 
-const routes = new Int16Array(L * L).fill(-1);
+const flatRoutes = new Int16Array(L * L).fill(-1);
+const cryptRoutes = mapId === "egypt" ? new Int16Array(L * L).fill(-1) : flatRoutes;
+let routes = flatRoutes;
 const queue = new Int16Array(L);
 const open = new Uint8Array(L);
 const crateCells = new Uint8Array(L);
@@ -777,8 +897,9 @@ const heights = Array.from(open, (_, i) =>
 
 const offsets = [1, -1, N, -N];
 
+function buildRoutes(routes: Int16Array, passable: Uint8Array) {
 for (let goal = 0; goal < L; goal++) {
-  if (!open[goal]) continue;
+  if (!passable[goal]) continue;
 
   const base = L * goal;
 
@@ -795,7 +916,7 @@ for (let goal = 0; goal < L; goal++) {
       if (
         b < 0 ||
         b >= L ||
-        !open[b] ||
+        !passable[b] ||
         Math.abs(heights[a] - heights[b]) > (crateCells[a] || crateCells[b] ? heightsByChar.o : k < 2 ? 0.81 : 0.21) ||
         routes[base + b] >= 0 ||
         Math.abs(px(a) - px(b)) > 1
@@ -807,6 +928,13 @@ for (let goal = 0; goal < L; goal++) {
       queue[end++] = b;
     }
   }
+}
+}
+buildRoutes(flatRoutes, open);
+const cryptSeals = walls.filter((w) => w.kind === "Q");
+if (mapId === "egypt") {
+  buildRoutes(cryptRoutes, open.map((v, i) => (inCrypt(px(i), pz(i)) ? 0 : v)));
+  cryptReady = true;
 }
 
 function cell(x: number, z: number) {
@@ -919,6 +1047,8 @@ export function next(
   const a = cell(x, z);
   const b = cell(tx, tz);
 
+  // 地下の出入りは verandaStep が中継するので、経路探索は使わない
+  if (cryptOpen() && (inCrypt(x, z) || inCrypt(tx, tz))) return -1;
   if (a < 0 || b < 0) return -2;
   if (a === b) return -1;
 
@@ -1155,14 +1285,29 @@ export const verandaSpots =
 // 経路探索は1階分しか扱えないので、階段の上り下りは中継点をたどる。
 // direct は経路探索を使わず直進する。null なら通常の移動でよい
 export function verandaStep(x: number, z: number, y: number, goalX: number, goalZ: number) {
-  if (!verandaSpots.length) return null;
   const to = (px: number, pz: number, direct = true) => ({ x: px, z: pz, direct });
-  const up = verandaSpots.find((p) => Math.hypot(p.x - goalX, p.z - goalZ) < 0.05);
+  if (cryptOpen()) {
+    const c = egyptCrypt,
+      lane = x < c.stairX,
+      down = y < -0.05 || inCrypt(x, z),
+      wanted = inCrypt(goalX, goalZ),
+      mid = c.x0 + 1;
+    if (down && wanted) return lane && z < c.stairEnd ? to(mid, c.stairEnd + 1) : to(goalX, goalZ);
+    if (down) return lane ? to(mid, c.z0 - 0.7) : to(mid, c.stairEnd + 1);
+    if (!wanted) return null;
+    return Math.abs(x - mid) < 0.8 && z > c.z0 - 1.3 && z <= c.z0
+      ? to(mid, c.stairEnd + 1) : to(mid, c.z0 - 0.7, false);
+  }
+  if (!verandaSpots.length) return null;
+  const landing = stairHeight(goalX, goalZ, actorRadius) >= 2.6;
+  const up = landing ? { x: goalX, z: goalZ } :
+    verandaSpots.find((p) => Math.hypot(p.x - goalX, p.z - goalZ) < 0.05);
   const k = x < 0 ? -1 : 1, // 今いる側の階段
     onDeck = y > 2.6 && Math.abs(x) > 17.9 && z >= -19 && z < -14.8,
     onStairs = y > 0.02 && groundAt(x, z) > 0.02;
   if (onDeck || onStairs) {
     const stay = up && Math.sign(up.x) === k;
+    if (stay && landing && onStairs) return to(k * 19, -20);
     if (onDeck) {
       if (stay) return to(up.x, up.z);
       // 手すりに沿って階段の南側まで戻ってから、踊り場へ

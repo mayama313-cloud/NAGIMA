@@ -108,6 +108,11 @@ export function paintEgyptWall(box: Box, b: Wall) {
       box(x, 1.75, z + d / 2 + 0.08, 0.36, 0.55, 0.1, blue); // あごひげ
       box(x, h + 0.15, z + d / 2 - 0.2, 0.25, 0.4, 0.25, gold); // 蛇の飾り
       break;
+    case "Q": // 砂の封印：撃つと崩れる
+      body(box, b, 0xe0b35c);
+      band(box, b, 0.5, 0.12, teal);
+      band(box, b, 1.15, 0.12, red);
+      break;
     default: // 神殿の壁と外周
       body(box, b, sand);
       band(box, b, 0.3, 0.6, dark, 0.06);
@@ -145,7 +150,8 @@ export function paintEgyptScenery(box: Box, size: number) {
   }
   // 参道の敷石と、中央北の蓮の池（歩ける）
   for (let z = -18; z <= 18; z += 2.4)
-    for (const x of [-23.5, 23.5, 0]) if (x || z > 9 || z < -9) box(x, 0.008, z, 2.6, 0.012, 2, dark);
+    for (const x of [-23.5, 23.5, 0])
+      if ((x || z > 9 || z < -9) && !(x === 23.5 && z > -14.5 && z < -3.5)) box(x, 0.008, z, 2.6, 0.012, 2, dark);
   box(0, 0.01, -14, 7, 0.014, 6, teal);
   box(0, 0.016, -14, 6.2, 0.014, 5.2, 0x2f9fc4);
   for (const [x, z] of [[-2, -15], [1.5, -13], [0, -16], [2.2, -15.5], [-1.4, -12.4]]) {

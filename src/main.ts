@@ -120,6 +120,7 @@ function size() {
 size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
+  releaseShortcutLock();
   if (online && !show) {
     home.hidden = settings.hidden = shopPanel.hidden = true;
     el("lobby").hidden = false;
@@ -756,6 +757,28 @@ function pause(buy: boolean) {
   resetInput();
   document.exitPointerLock();
 }
+// Ctrl+W は keydown が届く前に処理されることがある。全画面のプレイ中だけ W を要求する。
+type KeyboardLock = { lock(keys: string[]): Promise<void>; unlock(): void };
+let shortcutLock: (() => void) | undefined;
+function releaseShortcutLock() {
+  shortcutLock?.();
+  shortcutLock = undefined;
+}
+function syncShortcutLock() {
+  if (!document.fullscreenElement || (!running && !shopOpen())) {
+    releaseShortcutLock();
+    return;
+  }
+  const keyboard = (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
+  if (shortcutLock || !keyboard?.lock || !action("KeyW")) return;
+  const unlock = () => keyboard.unlock();
+  shortcutLock = unlock;
+  keyboard.lock(["KeyW"]).catch(() => {
+    // 未対応・許可拒否時にも C でしゃがめる。
+    if (shortcutLock === unlock) shortcutLock = undefined;
+  });
+}
+document.addEventListener("fullscreenchange", syncShortcutLock);
 document.addEventListener("pointerlockchange", () => {
   running = document.pointerLockElement === document.body;
   resetInput();
@@ -807,6 +830,7 @@ document.addEventListener("pointerlockchange", () => {
       shop = false;
     }
   }
+  syncShortcutLock();
 });
 window.addEventListener("blur", () => {
   if (running) pause(false);
@@ -1153,7 +1177,7 @@ function teamStatus(center: number) {
       c.fillRect(left, 16 + size, size, 5);
       c.fillStyle = a.hp > 30 ? "#7dff9b" : "#ff6b5e";
       c.fillRect(left, 16 + size, (size * a.hp) / 100, 5);
-      text(guns[a.gun].slice(0, 6), mid, 34 + size, white, small, "center");
+      text((guns[a.gun] ?? "KNIFE").slice(0, 6), mid, 34 + size, white, small, "center");
       if (s.carrier === i) text("C4", mid, 48 + size, gold, small, "center");
     }
   }
@@ -1293,15 +1317,15 @@ function overlay() {
         small,
         "center",
       );
-    if (p.use && !s.winner) {
+    if (v.use && !s.winner) {
       c.fillStyle = gold;
-      c.fillRect(x - 80, y + 56, (160 * p.use) / (s.planted ? 640 : 384), 5);
+      c.fillRect(x - 80, y + 56, (160 * v.use) / (s.planted ? 640 : 384), 5);
     }
   } else {
     text("DEATHMATCH", x, 40, gold, small, "center");
     text(scores[p.kills], x, 66, white, large, "center");
   }
-  const pickup = p.hp && !s.winner && s.buyTicks <= 0 && aimedDroppedWeapon(p);
+  const pickup = p.hp && !s.winner && aimedDroppedWeapon(p);
   if (pickup) {
     const label = pickup.gun === -1 ? nadeNames[pickup.nade]
       : guns[pickup.gun] + "（" + pickup.ammo + "/" + cap[pickup.gun] + "・予備" + pickup.reserve + (pickup.gun === 4 ? "発" : "本") + "）";

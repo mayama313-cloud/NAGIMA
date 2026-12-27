@@ -11,7 +11,7 @@ const labels: Record<string, string> = {
   ShiftLeft: "歩き",
   KeyR: "リロード",
   KeyF: "武器を拾う",
-  KeyG: "武器をドロップ",
+  KeyG: "銃・投げものを落とす",
   Mouse0: "射撃",
   Mouse2: "AWP ズーム",
   WheelUp: "前の武器",
@@ -34,7 +34,7 @@ const dead: Record<string, string> = {
   Digit5: "復帰時 BirdStone",
   Digit6: "復帰時 M4A1",
   Digit7: "復帰時 Quarten",
-  Digit8: "復帰時 ボークトル",
+  Digit8: "復帰時 Bowctre",
 };
 const defaults = {
   sens: 1,
@@ -217,7 +217,7 @@ function render() {
       b.textContent =
         waiting?.group === group && waiting.key === key
           ? "入力待ち…"
-          : display(bindings[group][key]);
+          : keyName(key, group);
       b.onclick = () => {
         waiting = { group, key };
         render();
@@ -244,7 +244,7 @@ function render() {
       "Digit3",
       "Digit4",
     ]
-      .map((k) => display(bindings[0][k]) + " " + labels[k])
+      .map((k) => keyName(k) + " " + labels[k])
       .join("　") + "　Esc 設定";
 }
 export function cancelCapture() {
@@ -257,7 +257,7 @@ export function action(code: string, isDead = false) {
     Object.keys(map).find((k) => map[k] === code) ??
     (code === "ShiftRight" && map.ShiftLeft === "ShiftLeft"
       ? "ShiftLeft"
-      : code === "ControlRight" && map.ControlLeft === "ControlLeft"
+      : (code === "ControlRight" || code === "KeyC") && map.ControlLeft === "ControlLeft"
         ? "ControlLeft"
         : "")
   );
@@ -404,5 +404,9 @@ export function initSettings() {
   };
   if (!localAudio) el("generation").hidden = true;
 }
-export const keyName = (key: string, group = 0) =>
-  display(bindings[group][key]);
+export function keyName(key: string, group = 0) {
+  const code = bindings[group][key];
+  if (!group && key === "ControlLeft" && code === "ControlLeft")
+    return action("KeyC") === key ? "C / Ctrl" : "Ctrl";
+  return display(code);
+}

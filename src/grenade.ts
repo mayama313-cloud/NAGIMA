@@ -3,7 +3,7 @@ import { topAt, blocked, ceilingAt, mapSize } from "./world.ts";
 const limit = mapSize / 2 - 0.2;
 
 export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ", "リモコン爆弾", "ホールチャージ"],
-  nadePrices = [200, 300, 300, 400, 500, 500];
+  nadePrices = [200, 300, 300, 400, 500, 1000];
 export const FLASH = 0, FRAG = 1, SMOKE = 2, MOLOTOV = 3, REMOTE = 4, HOLE_CHARGE = 5;
 export const nadeTuning = {
   chargeRange: 10,
