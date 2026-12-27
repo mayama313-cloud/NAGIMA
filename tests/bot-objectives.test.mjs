@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actors, droppedWeapons, start, state as s, tick } from "../src/game.ts";
+import { actors, droppedWeapons, dt, movementTuning, start, state as s, tick, updateBot } from "../src/game.ts";
 import { mapInfo, floorAt } from "../src/world.ts";
 
 function scenario(team = 2, opponents = 1, site = 0) {
@@ -18,6 +18,23 @@ function scenario(team = 2, opponents = 1, site = 0) {
     primaryGun: -1, sideGun: 2, nade: -1, armor: 0, armorCost: 0,
   });
 }
+
+test("a crouched defender slows down and stands back up while approaching the bomb", () => {
+  const bot = scenario();
+  Object.assign(s, { bx: 0, bz: 15, time: 1600 });
+  Object.assign(bot, { x: 0, y: 0, z: 19, eye: 1.07, crouchUntil: s.tick + 12 });
+  function stepSpeed() {
+    const { x, z } = bot;
+    s.tick++;
+    updateBot(bot);
+    return Math.hypot(bot.x - x, bot.z - z) / dt;
+  }
+  for (let i = 0; i < 11; i++)
+    assert.ok(Math.abs(stepSpeed() - movementTuning.crouchSpeed) < 1e-6);
+  for (let i = 0; i < 12; i++) stepSpeed();
+  assert.ok(bot.eye > 1.55);
+  assert.ok(Math.abs(stepSpeed() - movementTuning.runSpeed) < 1e-6);
+});
 
 function drop(gun, dx) {
   const x = s.bx + dx;

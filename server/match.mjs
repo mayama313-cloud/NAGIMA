@@ -41,7 +41,7 @@ export function createMatch(map) {
     let seconds = age / 1000;
     while (seconds > 0) {
       const dt = Math.min(g.dt, seconds);
-      if (grenades.stepNade(n, dt)) return true;
+      if (g.stepProjectile(n, dt)) return true;
       seconds -= dt;
     }
     return false;
@@ -104,8 +104,8 @@ export function createMatch(map) {
     if (k === 5) input.pickup = true;
     if (k === 6) input.drop = true;
     if (k >= 11 && k <= 14) input.slot = k - 10;
-    if (k >= 20 && k <= 26) g.buyWeapon(k - 20);
-    if (k >= 30 && k <= 33) g.buyNade(k - 30);
+    if (k >= 20 && k < 20 + g.guns.length) g.buyWeapon(k - 20);
+    if (k >= 30 && k < 30 + grenades.nadeNames.length) g.buyNade(k - 30);
     if (k === 40) g.buyArmor();
     if (k === 41) g.buyBruteArmor();
     if (k === 42) g.buyCrackArmor();

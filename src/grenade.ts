@@ -2,10 +2,12 @@
 import { topAt, blocked, ceilingAt, mapSize } from "./world.ts";
 const limit = mapSize / 2 - 0.2;
 
-export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ"],
-  nadePrices = [200, 300, 300, 400];
-export const FLASH = 0, FRAG = 1, SMOKE = 2, MOLOTOV = 3;
+export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ", "リモコン爆弾", "ホールチャージ"],
+  nadePrices = [200, 300, 300, 400, 500, 500];
+export const FLASH = 0, FRAG = 1, SMOKE = 2, MOLOTOV = 3, REMOTE = 4, HOLE_CHARGE = 5;
 export const nadeTuning = {
+  chargeRange: 10,
+  chargeBeatTicks: 26, // 3回の電子音の間隔（128tick/秒）
   gravity: 14,
   throwSpeed: 17,
   lobSpeed: 8,
@@ -20,6 +22,9 @@ export type Nade = {
   vx: number; vy: number; vz: number;
   age: number;
   dud?: boolean;
+  stuck?: boolean;
+  fuse?: number;
+  carrier?: { id: number; dx: number; height: number; dz: number };
   land?: { x: number; y: number; z: number; ticks: number };
   landTick?: number;
 };
@@ -47,6 +52,7 @@ export function addBlast(n: Nade, tick: number) {
 }
 export function makeNade(type: number, owner: number, team: number, x: number, y: number, z: number,
   yaw: number, pitch: number, speed: number, vx = 0, vz = 0): Nade {
+  if (type === REMOTE) speed *= 0.6;
   return {
     id: ++nextId, type, owner, team, x, y, z, age: 0,
     vx: Math.sin(yaw) * Math.cos(pitch) * speed + vx,
@@ -60,22 +66,34 @@ export function stepNade(n: Nade, dt: number) {
   const size = 0.08;
   let floorHit = false;
   n.age++;
+  if (n.stuck) return false;
+  const stick = () => {
+    n.stuck = true;
+    n.vx = n.vy = n.vz = 0;
+    return false;
+  };
   const nx = Math.max(-limit, Math.min(limit, n.x + n.vx * dt));
-  if (blocked(nx, n.z, n.y - size, size, size * 2)) n.vx *= -0.45;
-  else n.x = nx;
+  if (blocked(nx, n.z, n.y - size, size, size * 2)) {
+    if (n.type === REMOTE) return stick();
+    n.vx *= -0.45;
+  } else n.x = nx;
   const nz = Math.max(-limit, Math.min(limit, n.z + n.vz * dt));
-  if (blocked(n.x, nz, n.y - size, size, size * 2)) n.vz *= -0.45;
-  else n.z = nz;
+  if (blocked(n.x, nz, n.y - size, size, size * 2)) {
+    if (n.type === REMOTE) return stick();
+    n.vz *= -0.45;
+  } else n.z = nz;
   n.vy -= nadeTuning.gravity * dt;
   const floor = topAt(n.x, n.z, size, n.y) + size;
   const ceiling = n.vy > 0 ? ceilingAt(n.x, n.z, size, n.y + size) : Infinity;
   n.y += n.vy * dt;
   if (n.y + size > ceiling) {
     n.y = ceiling - size;
+    if (n.type === REMOTE) return stick();
     n.vy *= -0.4;
   }
   if (n.y <= floor) {
     n.y = floor;
+    if (n.type === REMOTE) return stick();
     floorHit = true;
     if (n.vy < -1.5) {
       n.vy *= -0.4;
@@ -87,6 +105,7 @@ export function stepNade(n: Nade, dt: number) {
       n.vz *= 0.985;
     }
   }
+  if (n.type === REMOTE) return false;
   if (n.type === MOLOTOV) return floorHit || n.age >= 320; // 床に当たると割れる
   if (n.type === SMOKE) // 止まってから開く
     return (n.age >= 192 && Math.hypot(n.vx, n.vy, n.vz) < 0.6) || n.age >= 768;
@@ -96,7 +115,7 @@ export function stepNade(n: Nade, dt: number) {
 export function predictNade(n: Nade, dt: number) {
   const copy = { ...n };
   let ticks = 1;
-  while (!stepNade(copy, dt) && ticks < 800) ticks++;
+  while (!stepNade(copy, dt) && !copy.stuck && ticks < 800) ticks++;
   return { x: copy.x, y: copy.y, z: copy.z, ticks };
 }
 // 2点の間を煙が遮っているか

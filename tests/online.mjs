@@ -126,6 +126,7 @@ assert.equal(receiver.unpack(first), undefined);
 const { actors, state } = other.g;
 for (const bot of actors) if (bot.id % 5) bot.hp = 0;
 actors[5].z = actors[0].z - 1;
+actors[5].y = other.world.floorAt(actors[5].x, actors[5].z, 0);
 const seats = [0, 5].map((id) => ({
   id,
   ack: 0,
@@ -184,7 +185,8 @@ function recover(x, shouldCut, site) {
   Object.assign(bot, { x, y: 0, z: 25.5, hp: 100, vy: 0, vx: 0, vz: 0 });
   Object.assign(state, { carrier: -1, bx: x, bz: 19.5, buyTicks: 0, site });
   let swings = 0;
-  for (let i = 0; i < 384 && state.carrier < 0; i++) {
+  const budget = shouldCut ? 20 * 128 : 384;
+  for (let i = 0; i < budget && state.carrier < 0; i++) {
     other.g.tick();
     if (bot.knifeSwing === other.g.knifeStats.swingTicks) {
       assert.ok(bot.knifeEquipped);
@@ -197,18 +199,37 @@ function recover(x, shouldCut, site) {
   for (let i = 0; i < 4000 && !state.planted; i++) other.g.tick();
   assert.ok(state.planted);
 }
-recover(10.5, true, 0);
+recover(5.5, true, 0);
 recover(19.5, false, 1);
 
-// A player slash opens a standing-height passage without damaging distant walls.
+// A side-by-side pair must take the gap instead of jamming in a breach.
+// The second pair also has to give the carrier space on the return trip.
+for (const [x, dx, dz] of [[10.5, 0.345, 0], [-12.5, 0, 0.345]]) {
+  other.g.start(true, 1);
+  for (const a of actors) a.hp = 0;
+  Object.assign(actors[5], { hp: 100, safe: 10000 });
+  for (const [id, sign] of [[1, -1], [2, 1]]) {
+    Object.assign(actors[id], { x: x + sign * dx, z: 25.5 + sign * dz, y: 0, hp: 100, nade: -1 });
+  }
+  Object.assign(state, { carrier: -1, bx: x, bz: 19.5, buyTicks: 0, site: 0, time: 60 * 128 });
+  for (let i = 0; i < 8 * 128 && state.carrier < 0; i++) other.g.tick();
+  assert.ok([1, 2].includes(state.carrier));
+  assert.equal(other.world.brokenList.length, 0);
+  for (let i = 0; i < 35 * 128 && !state.planted && !state.winner; i++) other.g.tick();
+  assert.ok(state.planted);
+}
+
+// A single slash cuts at eye level but leaves a sill and the far wall intact.
 other.g.start(true, 1);
 for (const bot of actors) if (bot.id % 5) bot.hp = 0;
 const player = actors[0];
 Object.assign(player, { x: 10.5, y: 0, z: 25.5, yaw: 0, pitch: 0, knifeEquipped: true });
 other.g.input.shot = true;
 other.g.tick();
-assert.ok(other.world.brokenList.length > 100);
-assert.equal(other.world.blocked(10.5, 23.5), false);
+assert.ok(other.world.brokenList.length > 0);
+const cutDepth = other.world.trace(10.5, 1.6, 25.5, 0, 0, -1);
+assert.ok(cutDepth > 1.5);
+assert.equal(other.world.blocked(10.5, 23.5), true);
 assert.equal(other.world.blocked(10.5, 21.5), true);
 const count = other.world.brokenList.length;
 other.g.input.shot = true;
@@ -217,6 +238,82 @@ assert.equal(other.world.brokenList.length, count);
 
 const client = engineFor("sapporo");
 client.snapshot(0, [], other.snapshot(0));
-assert.equal(client.world.blocked(10.5, 23.5), false);
+assert.equal(client.world.trace(10.5, 1.6, 25.5, 0, 0, -1), cutDepth);
+assert.equal(client.world.blocked(10.5, 23.5), true);
 assert.equal(client.world.blocked(10.5, 21.5), true);
 console.log("Knife carving, wall sync, bot breach, short detour and planting OK");
+
+// Four attackers south of A must breach the snow before the five-second defuse.
+{
+  const { g, world } = engineFor("sapporo");
+  const random = Math.random;
+  let seed = 42;
+  Math.random = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 2 ** 32;
+  try {
+    g.setBotDifficulty(6);
+    g.start(true, 2);
+    const { actors, state, input } = g;
+    for (const a of actors) a.hp = 0;
+    Object.assign(state, { count: 6, planted: true, carrier: -1, bx: -23.5, bz: -8.5,
+      time: 4000, buyTicks: 0, site: 0 });
+    const positions = [[-23.5, -8.5], [24, -9], [-23.5, -1.5], [-22.5, -1.5],
+      [-24.5, -1.5], [-23.5, -0.5]];
+    for (const [id, [x, z]] of positions.entries()) {
+      const a = actors[id];
+      Object.assign(a, { team: id < 2 ? 2 : 1, x, z, y: 0, safe: 0, hp: 100, armor: 0,
+        nade: -1, gun: 0, primaryGun: 0, yaw: 0 });
+      a.ammo[0] = 30;
+    }
+    input.keys.add("KeyE");
+    const attackers = actors.slice(2, 6);
+    let cut = false;
+    for (let i = 0; i < 640 && g.p.hp && !state.winner; i++) {
+      g.tick();
+      if (i === 2) assert.ok(g.p.use && attackers.every(a => a.rally?.plan.go));
+      cut ||= attackers.some(a => a.knifeSwing && a.knifeEquipped);
+    }
+    assert.ok(cut && world.brokenList.length > 0);
+    assert.ok(attackers.filter(a => a.z < -2).length >= 2);
+    assert.equal(g.p.hp, 0);
+  } finally {
+    Math.random = random;
+  }
+  console.log("Sapporo: 4v2 snow breach and defuse interruption OK");
+}
+
+// Exercise the actual Okinawa geometry and bot decisions with a single defender.
+{
+  const { g, world } = engineFor("okinawa");
+  g.setBotDifficulty(4);
+  for (const x of [-22.5, 22.5]) {
+    for (const planted of [true, false]) {
+      g.start(true, 1);
+      const { actors, state, input } = g;
+      for (const other of actors.slice(2)) other.hp = 0;
+      Object.assign(state, { planted, carrier: planted ? -1 : 0, count: 2, buyTicks: 0,
+        bx: x, bz: -18, time: 5000 });
+      const bot = actors[1];
+      Object.assign(bot, { x, y: 0, z: planted ? -13.5 : -15.5, team: 2, safe: 0,
+        gun: 2, nade: -1, armor: 0 });
+      Object.assign(g.p, { x: planted ? 0 : x, y: 0, z: planted ? 24 : -17, safe: 2000 });
+      if (!planted) input.keys.add("KeyE");
+      let crouchJump = false, landed = false, heard = false;
+      for (let i = 0; i < (planted ? 1100 : 250) && !state.winner; i++) {
+        g.tick();
+        if (!planted && i === 1) {
+          input.keys.clear();
+          Object.assign(g.p, { x: 0, z: 24 });
+        }
+        heard ||= !!bot.rally;
+        crouchJump ||= bot.apexCrouchUsed && bot.eye < 1.2;
+        landed ||= bot.y === 1.1 && bot.vy === 0;
+        assert.ok(!world.blocked(bot.x, bot.z, bot.y, world.actorRadius, bot.eye + 0.15));
+      }
+      assert.ok(crouchJump && landed);
+      if (planted) assert.equal(state.winner, 2);
+      else assert.ok(heard && bot.z > -14.1);
+      assert.equal(world.brokenList.length, 0);
+    }
+  }
+  console.log("Okinawa: crouch-jump over crates for defuse and plant sound on both sites OK");
+}

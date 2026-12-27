@@ -4,9 +4,10 @@ import * as world from "./world.ts";
 export { g, grenades, world };
 
 const actorFields =
-  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil".split(
+  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil".split(
     " ",
   );
+const chargeFields = "x y z dx dy dz".split(" ");
 const matchFields =
   "tick time round buyTicks t ct carrier bx bz planted site end winner matchWinner".split(
     " ",
@@ -47,6 +48,7 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
   fields(source || !id ? s : g.screens[1], uiFields);
   for (const a of g.actors) {
     fields(a, actorFields);
+    fields(a.chargeRay, chargeFields);
     for (const block of [a.ammo, a.reserve])
       for (let i = 0; i < block.length; i++) {
         const v = num(block[i]);
@@ -88,7 +90,7 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
     }
   }
   list(g.droppedWeapons, "id gun nade x y z ammo reserve".split(" "));
-  list(grenades.nades, "id type owner team x y z vx vy vz age dud".split(" "));
+  list(grenades.nades, "id type owner team x y z vx vy vz age dud stuck fuse".split(" "));
   list(grenades.zones, "type owner x y z age life r clearedUntil".split(" "));
   const logs = num(s.log.length);
   if (source) s.log.length = 0;

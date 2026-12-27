@@ -1,6 +1,6 @@
 // Tの戦術用の地形計算。壁の形と mapInfo だけから求めるので、マップが変わっても使える。
 import {
-  mapInfo, mapSize, next, px, pz, floorAt, blocked, trace, getCtAngles,
+  mapInfo, mapSize, next, px, pz, floorAt, blocked, clearSight, getCtAngles, prepareCtAngles,
   type CtAngle,
 } from "./world.ts";
 
@@ -34,7 +34,7 @@ export function pathLength(from: Pt, to: Pt) {
 }
 export function sees(a: Pt, b: Pt) {
   const y = floorAt(a.x, a.z) + 1.6;
-  return trace(a.x, y, a.z, b.x - a.x, floorAt(b.x, b.z) + 1.5 - y, b.z - a.z) >= 1;
+  return clearSight(a.x, y, a.z, b.x - a.x, floorAt(b.x, b.z) + 1.5 - y, b.z - a.z);
 }
 // すぐ隠れられる方向の割合
 function cover(p: Pt) {
@@ -61,28 +61,29 @@ function pickSpread(spots: Spot[], count: number, gap: number, picked: Spot[] = 
   }
   return picked;
 }
-function buildPlan(site: Pt): AttackPlan {
-  const enemy = defenders(site);
-  const spots = (min: number, max: number, attackerSide: boolean): Spot[] =>
-    cells
-      .filter((c) => {
-        const d = dist(c, site);
-        if (d < min || d > max) return false;
-        const fromT = pathLength(mapInfo.tSpawn, c);
-        return Number.isFinite(fromT) &&
-          (!attackerSide || fromT < pathLength(mapInfo.ctSpawn, c));
-      })
-      .map((c) => {
-        const seen = enemy.flatMap((e, i) => (sees(c, e) ? [i] : []));
-        // 敵の位置を覗けるほど高く、一度に多くから見られる場所は低くする
-        const value = Math.min(seen.length, 5) - Math.max(0, seen.length - 8) * 0.6 +
-          cover(c) * 4;
-        return { ...c, sees: seen, value };
-      })
-      .sort((a, b) => b.value - a.value);
+function* buildPlan(site: Pt): Generator<void, AttackPlan> {
+  const enemy = defenders(site).map(e => ({ ...e, eye: floorAt(e.x, e.z) + 1.5 }));
+  function* spots(min: number, max: number, attackerSide: boolean) {
+    const result: Spot[] = [];
+    for (const c of cells) {
+      const d = dist(c, site);
+      if (d < min || d > max) continue;
+      yield;
+      const fromT = pathLength(mapInfo.tSpawn, c);
+      if (!Number.isFinite(fromT) || (attackerSide && fromT >= pathLength(mapInfo.ctSpawn, c))) continue;
+      const y = floorAt(c.x, c.z) + 1.6, seen: number[] = [];
+      for (let i = 0; i < enemy.length; i++) {
+        const e = enemy[i];
+        if (clearSight(c.x, y, c.z, e.x - c.x, e.eye - y, e.z - c.z)) seen.push(i);
+      }
+      const value = Math.min(seen.length, 5) - Math.max(0, seen.length - 8) * 0.6 + cover(c) * 4;
+      result.push({ ...c, sees: seen, value });
+    }
+    return result.sort((a, b) => b.value - a.value);
+  }
 
-  let outside = spots(6, 15, true);
-  if (outside.length < 6) outside = spots(5, 20, false);
+  let outside = yield* spots(6, 15, true);
+  if (outside.length < 6) outside = yield* spots(5, 20, false);
   // 十字：サイトへの角度が45度以上違う2点。同じ敵を両側から見られる組を優先
   const bearing = (p: Pt) => Math.atan2(p.x - site.x, p.z - site.z);
   let pair: Spot[] = outside.slice(0, 2),
@@ -104,14 +105,44 @@ function buildPlan(site: Pt): AttackPlan {
   return {
     site,
     entries: pickSpread(outside, 4, 4, [...pair]),
-    posts: pickSpread(spots(1, 8, false), 5, 3.5),
+    posts: pickSpread(yield* spots(1, 8, false), 5, 3.5),
   };
 }
 const plans = new Map<number, AttackPlan>();
+const pendingPlans = new Map<number, ReturnType<typeof buildPlan>>();
+function preparePlan(index: number, deadline: number) {
+  if (plans.has(index)) return true;
+  let work = pendingPlans.get(index);
+  if (!work) pendingPlans.set(index, (work = buildPlan(mapInfo.sites[index])));
+  do {
+    const step = work.next();
+    if (step.done) {
+      plans.set(index, step.value);
+      pendingPlans.delete(index);
+      return true;
+    }
+  } while (deadline === Infinity || performance.now() < deadline);
+  return false;
+}
 export function attackPlan(index: number) {
-  let plan = plans.get(index);
-  if (!plan) plans.set(index, (plan = buildPlan(mapInfo.sites[index])));
-  return plan;
+  preparePlan(index, Infinity);
+  return plans.get(index)!;
+}
+
+// 初回の索敵やサイト突入でフレームが止まらないよう、メニュー表示中に分割して準備する。
+let patrolIndex = 0;
+export function prepareTactics(budgetMs: number) {
+  const deadline = performance.now() + budgetMs;
+  if (!prepareCtAngles(budgetMs)) return;
+  for (let i = 0; i < mapInfo.sites.length; i++) {
+    if (!preparePlan(i, deadline)) return;
+  }
+  const patrol = mapInfo.patrol;
+  if (patrolIndex < patrol.length && performance.now() < deadline) {
+    const [x, z] = patrol[patrolIndex], [fx, fz] = patrol[(patrolIndex + 3) % patrol.length];
+    ambushSpots({ x, z }, { x: fx, z: fz });
+    patrolIndex++;
+  }
 }
 // 設置後の守り位置：爆弾が見え、隠れやすく、互いに離れた場所
 export function postPlantSpots(bomb: Pt) {
@@ -137,13 +168,13 @@ export function preaimTarget(from: Pt, heading: number, cleared: (i: number) => 
       turn = Math.abs(Math.atan2(Math.sin(off), Math.cos(off)));
     if (turn > 1.55) continue; // 横〜後ろ寄りの無理な角は除外
     const targetY = floorAt(c.x, c.z) + 1.5;
-    const clearToSpot = trace(from.x, eyeY, from.z, c.x - from.x, targetY - eyeY, c.z - from.z) >= 1;
+    const clearToSpot = clearSight(from.x, eyeY, from.z, c.x - from.x, targetY - eyeY, c.z - from.z);
     if (!clearToSpot) continue;
     // 角のすぐ手前（0.6m手前）にも視線が通るか確認し、壁の縁に吸われにくくする
     const midX = c.x - ((c.x - from.x) / Math.max(0.001, d)) * 0.6;
     const midZ = c.z - ((c.z - from.z) / Math.max(0.001, d)) * 0.6;
     const midY = floorAt(midX, midZ) + 1.5;
-    const clearBeforeCorner = trace(from.x, eyeY, from.z, midX - from.x, midY - eyeY, midZ - from.z) >= 1;
+    const clearBeforeCorner = clearSight(from.x, eyeY, from.z, midX - from.x, midY - eyeY, midZ - from.z);
     if (!clearBeforeCorner) continue;
     const value = c.score - d * 0.08 - turn * 1.2;
     if (value > bestValue) {

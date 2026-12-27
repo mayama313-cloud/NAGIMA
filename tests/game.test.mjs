@@ -548,7 +548,8 @@ test("higher bot level corrects an identical aim error faster", () => {
   };
   assert.ok(remainingError(5) < remainingError(1));
 });
-test("visible enemies trigger stationary shots alternating with lateral steps", () => {
+test("step shooting alternates stationary shots with lateral steps", (t) => {
+  t.mock.method(Math, "random", () => 0.5);
   try {
     for (const [level, gun] of [[1, 0], [3, 2], [6, 0], [6, 1]]) {
       start(true, 1);

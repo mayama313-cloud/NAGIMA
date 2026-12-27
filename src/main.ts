@@ -18,7 +18,7 @@ import {
   mouse,
   tick,
   spread,
-  guns,
+  guns, SMG,
   cap,
   names,
   buyWeapon,
@@ -40,7 +40,7 @@ import {
   adr,
   type MapPingKind,
 } from "./game.ts";
-import { nadeNames, nadePrices, zones, SMOKE, isSmokeCleared } from "./grenade.ts";
+import { nadeNames, nadePrices, nadeTuning, nades, REMOTE, HOLE_CHARGE, zones, SMOKE, isSmokeCleared } from "./grenade.ts";
 import { draw, resize } from "./view.ts";
 import {
   cross,
@@ -55,6 +55,7 @@ import {
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
 import { walls, area, trace, floorAt, mapInfo, mapSize, mapId, mapNames, mapStorageKey } from "./world.ts";
+import { prepareTactics } from "./tactics.ts";
 import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
 const el = (id: string) => document.getElementById(id)!;
@@ -243,7 +244,8 @@ shopButton("buy-armor", "buy-brute", "ブルートアーマー");
 primary.add(new Option("BirdStone"));
 primary.add(new Option("M4A1"));
 primary.add(new Option("Quarten"));
-const primaryGuns = [0, 1, 4, 5, 6]; // 選択欄の順番と武器番号の対応
+primary.add(new Option(guns[SMG]));
+const primaryGuns = [0, 1, 4, 5, 6, SMG]; // 選択欄の順番と武器番号の対応
 const shopWeapons = [
   { gun: 2, id: "buy-pistol" },
   { gun: 3, id: "buy-deagle" },
@@ -252,14 +254,16 @@ const shopWeapons = [
   { gun: 4, id: "buy-birdstone" },
   { gun: 5, id: "buy-m4" },
   { gun: 6, id: "buy-quarten" },
+  { gun: SMG, id: "buy-smg" },
 ];
+shopButton("buy-deagle", "buy-smg", guns[SMG]);
 shopButton("buy-ak", "buy-m4", "M4A1");
 shopButton("buy-ak", "buy-quarten", "Quarten");
 nadeNames.forEach((name, type) => shopButton("buy-brute", "buy-nade" + type, name));
 shopButton("buy-brute", "buy-crack", "クラックアーマー");
 // 購入画面を「武器」「アーマー」「投げもの」に分けて並べ直す
 const shopGroups: [string, string[]][] = [
-  ["武器", ["buy-pistol", "buy-deagle", "buy-birdstone", "buy-m4", "buy-ak", "buy-quarten", "buy-awp"]],
+  ["武器", ["buy-pistol", "buy-deagle", "buy-smg", "buy-birdstone", "buy-m4", "buy-ak", "buy-quarten", "buy-awp"]],
   ["アーマー", ["buy-armor", "buy-brute", "buy-crack"]],
   ["投げもの（1ラウンドに1つ購入）", nadeNames.map((_, type) => "buy-nade" + type)],
 ];
@@ -1182,10 +1186,14 @@ function overlay() {
     text((p.team === 1 ? "T" : "CT") + " " + dollars(p.cash), 22, h - 96, gold);
   text(v.nadeEquipped ? nadeNames[v.nade] : v.knifeEquipped ? "KNIFE" : guns[v.gun],
     w - 220, h - 46, gold);
-  if (v.nade >= 0 && !v.nadeEquipped)
+  const remote = nades.find(n => n.type === REMOTE && n.owner === v.id && !n.dud);
+  if (remote)
+    text(remote.fuse ? "リモコン爆弾 起爆中" : keyName("Digit4") + ": リモコン爆弾を起爆", w - 220, h - 94, gold);
+  else if (v.nade >= 0 && !v.nadeEquipped)
     text(keyName("Digit4") + ": " + nadeNames[v.nade], w - 220, h - 94, white);
   if (v.nadeEquipped)
-    text("左:遠投 右:近く", w - 126, h - 46);
+    text(v.chargeTicks ? "充填中" : v.nade === HOLE_CHARGE ? "発射  " + nadeTuning.chargeRange + "m" : "左:遠投 右:近く", w - 126,
+      v.nade === REMOTE || v.nade === HOLE_CHARGE ? h - 72 : h - 46);
   else if (v.knifeEquipped)
     text("MELEE", w - 126, h - 45, white, large);
   else {
@@ -1397,6 +1405,17 @@ function overlay() {
       c.moveTo(x, y + gap);       c.lineTo(x, y + gap + len);
       c.stroke();
 
+      if (v.chargeTicks) {
+        const beats = Math.ceil(v.chargeTicks / nadeTuning.chargeBeatTicks);
+        c.lineWidth = 3;
+        for (let i = 0; i < 3; i++) {
+          c.strokeStyle = i <= 3 - beats ? (beats === 1 ? "#ffbe49" : "#71fff2") : "#0009";
+          c.beginPath();
+          const angle = -Math.PI / 2 + i * Math.PI * 2 / 3;
+          c.arc(x, y, 24, angle + 0.09, angle + Math.PI * 2 / 3 - 0.09);
+          c.stroke();
+        }
+      }
       // 中心ドット
       c.fillStyle = white;
       c.beginPath();
@@ -1474,6 +1493,7 @@ function dmrScope() {
   c.restore();
 }
 function frame(now: number) {
+  if (!started && !online && mapId === "okinawa") prepareTactics(4);
   const live = running || shopOpen();
   if (live) {
     online?.sample();

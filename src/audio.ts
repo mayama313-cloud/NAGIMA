@@ -1,5 +1,5 @@
 import audioFiles, { local } from "virtual:audio-files";
-import { state as s, p, viewActor } from "./game.ts";
+import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound } from "./game.ts";
 import { trace } from "./world.ts";
 import { smokeBlocks } from "./grenade.ts";
 
@@ -266,11 +266,12 @@ s.sound = (
   }
 
   const ear = viewActor();
-  const gun = id < 4 || id === 22;
+  const suppressed = suppressedRange(id);
+  const gun = id < 4 || suppressed > 0;
   const step = id === 4 || id === 15;
   // 銃声と、設置・解除の開始音はマップ全体に届く
-  const far = id < 4 || (id >= 16 && id !== 22);
-  const range = id === 22 ? 18 : 24; // M4A1は18mまで
+  const far = id < 4 || (id >= 16 && !suppressed);
+  const range = suppressed || 24;
 
   const listenerX = ear.x;
   const listenerY = ear.y + ear.eye;
@@ -351,7 +352,7 @@ s.sound = (
     }
   };
 
-  src.buffer = bank[id];
+  src.buffer = bank[id === smgSound ? m4Sound : id];
 
   // 距離による音量減衰。
   const distanceGain = far
@@ -365,12 +366,14 @@ s.sound = (
       : 0;
 
   src.playbackRate.value =
-    (1 + pitch) * (ally && step && !self ? 1.12 : 1);
+    (1 + pitch) * (id === smgSound ? 1.28 : ally && step && !self ? 1.12 : 1);
 
   // 命中音は銃声に埋もれないように大きめ
   const baseGain = id === 5
     ? 1.3
-    : id === 22
+    : id === smgSound
+    ? (self ? 0.15 : 0.2)
+    : id === m4Sound
     ? self
       ? 0.26
       : 0.34

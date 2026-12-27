@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { input, p, start, state, tick, dt } from "../src/game.ts";
-import { blocked, carve, ceilingAt, floorAt, resetWalls, topAt } from "../src/world.ts";
+import { blocked, carve, ceilingAt, floorAt, resetWalls, topAt, trace } from "../src/world.ts";
 import { FRAG, FLASH, SMOKE, MOLOTOV, makeNade, stepNade } from "../src/grenade.ts";
 
 // A one-metre thick concrete wall with open ground on both sides.
@@ -17,6 +17,19 @@ function setup(t) {
     resetWalls();
   });
 }
+test("knife cuts the wall at the crosshair for level, raised and lowered aim", t => {
+  setup(t);
+  for (const pitch of [0, 0.5, -0.5]) {
+    resetWalls();
+    Object.assign(p, { pitch, knifeEquipped: true, knifeCooldown: 0 });
+    const ray = height => trace(p.x, height, p.z, 0, Math.sin(pitch), -Math.cos(pitch));
+    const before = ray(p.eye), below = ray(p.eye - 0.65);
+    input.shot = true;
+    tick();
+    assert.ok(ray(p.eye) > before);
+    assert.equal(ray(p.eye - 0.65), below);
+  }
+});
 test("players walk under the intact lintel, jump against it and cannot walk through intact sides", t => {
   setup(t);
   assert.ok(blocked(x, z));
@@ -74,4 +87,37 @@ test("all grenade types pass through a window with a solid sill and ceiling", t 
   const n = makeNade(FRAG, 0, 1, x, 1.5, z, 0, Math.PI / 2, 17);
   for (let i = 0; i < 6; i++) stepNade(n, dt);
   assert.ok(n.vy < 0 && n.y < 2);
+});
+
+test("Sapporo cover breaks easily and only fragile material takes extra damage beyond the radius", async () => {
+  const location = globalThis.location;
+  let world;
+  try {
+    globalThis.location = { search: "?arena=sapporo" };
+    world = await import("../src/world.ts?sapporo-destruction");
+  } finally {
+    if (location === undefined) delete globalThis.location;
+    else globalThis.location = location;
+  }
+  const { carve, isBroken, resetWalls } = world;
+  // H, M, o
+  for (const [x, z] of [[0, -19], [-24.5, -18.5], [-11, -27]]) {
+    resetWalls();
+    assert.ok(carve(x, 0.625, z, 0.38, 0.75));
+    assert.ok(isBroken(x, 0.625, z));
+    assert.ok(!isBroken(x + 0.75, 0.625, z));
+    resetWalls();
+    carve(x, 0.625, z, 0.55, 1.5);
+    assert.ok(isBroken(x + 0.75, 0.625, z));
+  }
+  resetWalls();
+  // The boundary between # and M is at x = -26.
+  assert.equal(carve(-26.625, 0.625, -18.5, 0.38, 0.75), false);
+  carve(-25.875, 0.625, -18.5, 0.4, 5);
+  assert.ok(isBroken(-25.125, 0.625, -18.5));
+  assert.ok(!isBroken(-26.625, 0.625, -18.5));
+  resetWalls();
+  carve(0, 0.625, -19, 0);
+  assert.ok(isBroken(3, 0.625, -19));
+  assert.ok(!isBroken(4, 0.625, -19));
 });
