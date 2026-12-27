@@ -42,6 +42,15 @@ export const zones: Zone[] = [];
 export const blasts = Array.from({ length: 16 }, () => ({ serial: 0, tick: 0, type: 0, x: 0, y: 0, z: 0 }));
 let nextId = 0,
   blastSerial = 0;
+export function grenadeSnapshot() {
+  return { nades, zones, nextId };
+}
+export function restoreGrenades(saved: ReturnType<typeof grenadeSnapshot>) {
+  clearNades();
+  nades.push(...saved.nades);
+  zones.push(...saved.zones);
+  nextId = saved.nextId;
+}
 export function clearNades() {
   nades.length = zones.length = 0;
   for (const blast of blasts) blast.serial = 0;

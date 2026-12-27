@@ -1,3 +1,5 @@
+import { RankedMatch, readRank } from "./ranked.ts";
+import { setupTitle, inArena, showReady, showResult } from "./rankUI.ts";
 import { Online } from "./online.ts";
 let online: Online | undefined;
 import { latency } from "./latency.ts";
@@ -105,6 +107,8 @@ for (let level = 1; level <= 6; level++)
       localStorage.setItem("nagima.botDifficulty", String(botDifficulty));
     } catch {}
   };
+const ranked = window.parent !== window && new URLSearchParams(location.search).has("ranked");
+let match: RankedMatch | undefined;
 let running = false,
   started = false,
   bomb = false,
@@ -131,7 +135,8 @@ function options(show: boolean) {
   input.keys.clear();
   input.taps.clear();
   shopPanel.hidden = true;
-  home.hidden = show;
+  home.hidden = show || ranked;
+  el("rankPanel").hidden = show || !ranked;
   settings.hidden = !show;
   el(show ? "creditSlot" : "footSlot").append(credits);
   el("preferences").textContent = show ? "閉じる" : "⚙ 設定";
@@ -179,7 +184,7 @@ for (const mode of ["auto", "free", "synth", "generate", "redo"]) {
 }
 document.addEventListener("pointerdown", unlock);
 async function lockGame() {
-  if (locking) return;
+  if (locking || match?.finished) return;
   locking = true;
   el("hint").textContent = "";
   try {
@@ -192,7 +197,7 @@ async function lockGame() {
       await document.body.requestPointerLock();
     }
   } catch {
-    el(online ? "roomMessage" : "hint").textContent =
+    el(ranked ? "rankError" : online ? "roomMessage" : "hint").textContent =
       "マウスのロックが拒否されました。少し待って再度クリックしてください。";
   } finally {
     locking = false;
@@ -202,7 +207,7 @@ el("play").onclick = lockGame;
 function lobby() {
   home.hidden = settings.hidden = true;
   el("lobby").hidden = false;
-  el("online").hidden = el("preferences").hidden = true;
+  el("ranked").hidden = el("online").hidden = el("preferences").hidden = true;
   document.querySelector(".tech")!.textContent = "ONLINE　 /　60 HZ";
 }
 function enter(code: string, create = false) {
@@ -784,6 +789,10 @@ document.addEventListener("pointerlockchange", () => {
   resetInput();
   menu.hidden = running;
   music(!running);
+  if (ranked && (!match || match.finished)) {
+    if (running) document.exitPointerLock();
+    return;
+  }
   if (running) {
     backgroundSimulation = false;
     shopPanel.hidden = true;
@@ -819,14 +828,20 @@ document.addEventListener("pointerlockchange", () => {
     scope.style.display = "none";
     c.clearRect(0, 0, hud.width, hud.height);
     if (shop && s.bomb) {
-      home.hidden = true;
+      home.hidden = el("rankPanel").hidden = true;
       settings.hidden = true;
       shopPanel.hidden = false;
       refreshShop();
     } else {
       shopPanel.hidden = true;
-      choose(s.bomb, p.team);
-      options(!online);
+      if (ranked) {
+        checkpoint();
+        showReady(true);
+        options(false);
+      } else {
+        choose(s.bomb, p.team);
+        options(!online);
+      }
       shop = false;
     }
   }
@@ -1470,10 +1485,28 @@ function simulate() {
   last = now;
   while (acc >= dt * 1000) {
     if (!online) tick(now);
+    if (match && s.matchWinner) {
+      running = shop = backgroundSimulation = false;
+      resetInput();
+      chat.reset();
+      scope.style.display = "none";
+      c.clearRect(0, 0, hud.width, hud.height);
+      if (document.pointerLockElement) document.exitPointerLock();
+      menu.hidden = false;
+      options(false);
+      try {
+        showResult(match.finish());
+      } catch {
+        saveError();
+      }
+      return;
+    }
+    if (match && s.tick % 256 === 0) checkpoint();
     // スポーンから離れたら、購入画面を閉じてゲームに戻る
     if (shop && !shopPanel.hidden && s.buyTicks > 0 && !inBuyZone(p)) {
       shopPanel.hidden = true;
-      home.hidden = false; // マウスを再ロックできなかった時はメニューを出す
+      home.hidden = ranked;
+      el("rankPanel").hidden = !ranked; // マウスを再ロックできなかった時はメニューを出す
       lockGame();
     }
     if (shop && s.buyTicks === 0) {
@@ -1526,6 +1559,10 @@ function dmrScope() {
   c.restore();
 }
 function frame(now: number) {
+  if (inArena()) {
+    requestAnimationFrame(frame);
+    return;
+  }
   if (!started && !online && mapId === "okinawa") prepareTactics(4);
   const live = running || shopOpen();
   if (live) {
@@ -1567,3 +1604,46 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+
+function saveError() {
+  el("rankError").textContent = "保存できませんでした。ブラウザの空き容量や別タブでのプレイを確認してください。";
+  if (!match || s.matchWinner) el("rankPlay").hidden = true;
+}
+function checkpoint() {
+  if (!match || match.finished || s.matchWinner) return;
+  try {
+    match.save();
+    el("rankError").textContent = "";
+  } catch {
+    saveError();
+  }
+}
+if (ranked) {
+  home.hidden = el("ranked").hidden = el("online").hidden = true;
+  el("rankPanel").hidden = false;
+  el("rankPlay").onclick = lockGame;
+  el("rankBack").onclick = () => {
+    backgroundSimulation = false;
+    checkpoint();
+    window.parent.postMessage("rankExit", location.origin);
+  };
+  window.addEventListener("pagehide", checkpoint);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) checkpoint();
+  });
+  try {
+    const data = readRank();
+    const session = new RankedMatch(data);
+    const result = session.begin(data);
+    match = session;
+    if (result) showResult(result);
+    else {
+      started = true;
+      chat.reset();
+      showReady(!!data.active);
+    }
+  } catch {
+    saveError();
+  }
+} else if (!room) setupTitle(music);

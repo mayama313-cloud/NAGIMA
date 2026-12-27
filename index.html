@@ -20,9 +20,23 @@
             /></svg
           >凪 間</span
         ><span class="tech">LOCAL　 /　128 TICK　 <i></i></span
-        ><button id="online">オンライン対戦</button>
+        ><button id="ranked">ランクマッチ<small id="rating"></small></button>
+        <button id="online">オンライン対戦</button>
         <button id="preferences">⚙　設定</button>
       </header>
+      <section id="rankPanel" hidden>
+        <div class="over">RANKED　 /　 5 VS 5　 ·　 爆破</div>
+        <h2 id="rankTitle"></h2>
+        <p id="rankDetail"></p>
+        <div id="rankGauge" hidden>
+          <strong id="rankScore"></strong>
+          <div class="rankTrack"><div id="rankFill"></div></div>
+          <div id="rankNext"></div>
+        </div>
+        <button class="yellow" id="rankPlay">出撃する</button>
+        <button id="rankBack">タイトルに戻る</button>
+        <p role="alert" id="rankError"></p>
+      </section>
       <section id="lobby" hidden>
         <div class="over">ONLINE　 /　 5 VS 5　 ·　 60 HZ</div>
         <h2>オンライン爆破モード</h2>

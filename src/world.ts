@@ -50,7 +50,7 @@ type MaterialName = keyof typeof materialList;
 // どの素材も Material 型にそろえる（armored などの省略できる項目を読めるようにする）
 export const materials: Record<MaterialName, Material> = materialList;
 
-const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "armor", c: "armor", P: "armor", "|": "armor", T: "wood", Q: "wood",
+const materialByChar: Record<string, MaterialName> = { "#": "solid", H: "metal", M: "wood", o: "wood", C: "armor", c: "armor", P: "armor", "|": "armor", T: "wood", Q: "wood",
   p: "concrete", I: "solid", s: "metal", J: "wood", k: "metal", b: "metal", S: "solid", K: "solid", q: "concrete", "^": "solid" };
 
 // 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
@@ -530,7 +530,25 @@ export const broken = new Uint8Array(GRID * LEVELS * GRID);
 export const brokenList: number[] = [];
 const hurt = new Float32Array(broken.length);
 export const wallDamage = { version: 0 };
+const damaged = new Set<number>();
+export function wallSnapshot() {
+  return { holes: brokenList, damage: Array.from(damaged, i => [i, hurt[i]]) };
+}
+export function restoreWalls({ holes, damage }: ReturnType<typeof wallSnapshot>) {
+  resetWalls();
+  for (const at of holes) {
+    const wall = wallAtVoxel(at % GRID, Math.floor(at / GRID) % LEVELS, Math.floor(at / (GRID * LEVELS)));
+    if (!wall || broken[at]) throw Error("Invalid wall");
+    breakVoxel(at, wall);
+  }
+  if (holes.length) wallDamage.version++;
+  for (const [i, value] of damage) {
+    damaged.add(i);
+    hurt[i] = value;
+  }
+}
 export function resetWalls() {
+  damaged.clear();
   broken.fill(0);
   hurt.fill(0);
   brokenList.length = 0;
@@ -610,6 +628,7 @@ export function blockingPiece(x: number, y: number, z: number,
   return best;
 }
 function breakVoxel(at: number, wall: (typeof walls)[number]) {
+  damaged.delete(at);
   broken[at] = 255;
   brokenList.push(at);
   wall.carved = true;
@@ -720,6 +739,7 @@ export function carve(x: number, y: number, z: number, radius: number, bullet?: 
           // 当たった中心ほど大きく削れる
           const damageRadius = wall.material.fragile ? reach : radius;
           if (d > damageRadius) continue;
+          damaged.add(at);
           hurt[at] += 100 * wall.material.soft * bullet * Math.max(0, 1 - (d / damageRadius) * 0.6);
           if (hurt[at] < 100) continue;
         }
