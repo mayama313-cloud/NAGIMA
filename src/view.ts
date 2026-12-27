@@ -1,4 +1,5 @@
-﻿import * as T from "three";
+﻿import { paintEgyptWall, paintEgyptScenery } from "./egyptview.ts";
+import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
   walls, floorAt, groundAt, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, VOXEL,
@@ -36,7 +37,8 @@ const world = new T.Scene(),
 cam.rotation.order = "YXZ";
 world.add(cam);
 const beach = mapId === "okinawa"; // 沖縄・万座ビーチ
-world.fog = new T.FogExp2(beach ? 0xc4ebf2 : 0xf8cfad, beach ? 0.007 : 0.016);
+const egypt = mapId === "egypt";
+world.fog = new T.FogExp2(beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xf8cfad, beach ? 0.007 : egypt ? 0.006 : 0.016);
 const sky = new T.Mesh(
   new T.SphereGeometry(145, 40, 24),
   new T.ShaderMaterial({
@@ -46,7 +48,7 @@ const sky = new T.Mesh(
       "varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
     fragmentShader: `varying vec3 v;void main(){
  vec3 n=normalize(v);float sun=distance(n,normalize(vec3(.31,.22,-1.)));
- vec3 c=mix(${beach ? "vec3(.77,.92,.95),vec3(.04,.39,.84)" : "vec3(1.,.79,.57),vec3(.12,.47,.63)"},smoothstep(-.05,.57,n.y));
+ vec3 c=mix(${beach ? "vec3(.77,.92,.95),vec3(.04,.39,.84)" : egypt ? "vec3(.98,.86,.62),vec3(.1,.45,.82)" : "vec3(1.,.79,.57),vec3(.12,.47,.63)"},smoothstep(-.05,.57,n.y));
  c+=${beach ? "vec3(.2,.18,.12)" : "vec3(.6,.32,.12)"}*exp(-sun*6.)+vec3(.4,.6,.8)*(1.-smoothstep(.072,.075,sun));
  gl_FragColor=vec4(c,1.);}`,
   }),
@@ -140,8 +142,8 @@ function sign(
   world.add(m);
 }
 const snowy = mapId === "sapporo";
-box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : 0xa59c89);
-for (let i = 4 - mapSize / 2; !beach && !snowy && i <= mapSize / 2 - 4; i += 4) {
+box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xa59c89);
+for (let i = 4 - mapSize / 2; !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
   box(world, 0, 0.002, i, mapSize, 0.004, 0.018, snowy ? 0xb4c0c8 : 0x756e61);
 }
@@ -181,7 +183,9 @@ const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true });
 const wallParts = walls.map((b) => {
   const start = parts.length;
   const { x, z, w, d, h } = b;
-  if (b.low) {
+  if (egypt) {
+    paintEgyptWall((...args) => box(world, ...args), b);
+  } else if (b.low) {
     // 西の海側は低い岩場だけ描いて、海を見渡せるようにする
     box(world, x, b.low / 2, z, w, b.low, d, 0x8d8478);
   } else if (b.kind === "C" || b.kind === "c") {
@@ -237,13 +241,14 @@ mapInfo.sites.forEach((site, i) => {
     sign(label, site.x, 5.4, site.z, 2.6, i === 0 ? "#b52e15" : "#065a69", angle);
 });
 // 背景はマップの外にだけ置く
-for (let i = 0; i < 42 && !snowy && !beach; i++) {
+if (egypt) paintEgyptScenery((...args) => box(world, ...args), mapSize);
+for (let i = 0; i < 42 && !snowy && !beach && !egypt; i++) {
   const x = ((i * 13) % 61) - 30,
     h = 5 + ((i * 31) % 16);
   box(world, x, h / 2, -36 - (i % 5) * 6, 4, h, 5, 0x71808a);
   box(world, -39, h / 2, x, 5, h, 4, 0x647585);
 }
-for (const x of snowy || beach ? [] : [-21, 12, 32]) {
+for (const x of snowy || beach || egypt ? [] : [-21, 12, 32]) {
   const z = x === 12 ? -27 : -34;
   for (const j of [-1, 1]) {
     box(world, x + j * 3, 8, z, 0.85, 17, 1.2, red, j * 0.19);

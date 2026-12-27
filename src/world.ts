@@ -1,15 +1,16 @@
 import { sapporoLayout, sapporoInfo } from "./sapporo.ts";
 import { okinawaLayout, okinawaInfo } from "./okinawa.ts";
+import { egyptLayout, egyptInfo, egyptHeights } from "./egypt.ts";
 
 // タイトルで選んだマップ。切り替えるとページを読み込み直す
-export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド", okinawa: "沖縄・万座ビーチ" };
+export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド", okinawa: "沖縄・万座ビーチ", egypt: "古代エジプト・全盛期" };
 export const mapStorageKey = "nagima.map";
 function storedMap(): keyof typeof mapNames {
   try {
     const online = typeof location !== "undefined" && new URLSearchParams(location.search).get("arena");
-    if (online === "sapporo" || online === "ascent" || online === "okinawa") return online;
+    if (online === "sapporo" || online === "ascent" || online === "okinawa" || online === "egypt") return online;
     const saved = localStorage.getItem(mapStorageKey);
-    return saved === "sapporo" || saved === "okinawa" ? saved : "ascent";
+    return saved === "sapporo" || saved === "okinawa" || saved === "egypt" ? saved : "ascent";
   } catch {
     return "ascent";
   }
@@ -44,7 +45,8 @@ export const materials = {
 } satisfies Record<string, Material>;
 type MaterialName = keyof typeof materials;
 
-const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "metal", c: "metal", P: "metal", "|": "metal", T: "wood" };
+const materialByChar: Record<string, MaterialName> = { "#": "concrete", H: "metal", M: "wood", o: "wood", C: "metal", c: "metal", P: "metal", "|": "metal", T: "wood",
+  p: "concrete", I: "solid", s: "metal", J: "wood", k: "metal", b: "metal", S: "solid", K: "solid", q: "concrete", "^": "solid" };
 
 // 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
 // 例: [21, 26, 14, 14, "wood"]
@@ -112,10 +114,11 @@ const ascentLayout = [
   "############################################",
 ];
 
-export const layout = mapId === "sapporo" ? sapporoLayout : mapId === "okinawa" ? okinawaLayout : ascentLayout;
+export const layout = mapId === "sapporo" ? sapporoLayout : mapId === "okinawa" ? okinawaLayout
+  : mapId === "egypt" ? egyptLayout : ascentLayout;
 export const mapSize = layout.length;
 const half = mapSize / 2;
-const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1, C: 1.6, c: 1, P: 1.9, "|": 4.6, T: 2.4 };
+const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1, C: 1.6, c: 1, P: 1.9, "|": 4.6, T: 2.4, ...egyptHeights };
 
 // 地面の高さ。サッポロだけ北（CT側）が高い
 // 階段の幅と踊り場の端には体の半径を含め、坂の高さは足元の中心で測る。
@@ -163,9 +166,12 @@ function buildWalls() {
       for (let i = 0; i < d; i++) for (let k = 0; k < w; k++) used[r + i][c + k] = true;
       // サッポロの遮蔽物だけ壊れやすくする。建物 (#) と弾の貫通性能は従来通り。
       const base = materials[material];
+      // エジプトの石段は石。大壺だけは撃つと割れる
+      const stone = mapId === "egypt" && "oMH".includes(ch) ? materials.concrete
+        : mapId === "egypt" && ch === "J" ? { ...base, soft: 5, blast: 3.5, fragile: true } : base;
       const surface = mapId === "sapporo" && ch !== "#"
         ? { ...base, soft: 5, blast: 3.5, fragile: true }
-        : base;
+        : stone;
       walls.push({ x: c - half + w / 2, z: r - half + d / 2, w, d, h: heightsByChar[ch] + rowGround(r), material: surface, kind: ch });
     }
   // 外周
@@ -207,7 +213,8 @@ const ascentInfo = {
   ] as [string, number, number, number, number][],
 };
 
-export const mapInfo = mapId === "sapporo" ? sapporoInfo : mapId === "okinawa" ? okinawaInfo : ascentInfo;
+export const mapInfo = mapId === "sapporo" ? sapporoInfo : mapId === "okinawa" ? okinawaInfo
+  : mapId === "egypt" ? egyptInfo : ascentInfo;
 export function area(x: number, z: number) {
   const c = Math.floor(x + half),
     r = Math.floor(z + half),
