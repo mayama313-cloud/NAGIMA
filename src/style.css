@@ -199,15 +199,17 @@ b {
   font-size: 16px;
 }
 .difficulty {
+  flex-wrap: wrap;
   align-items: stretch;
 }
 .difficulty button {
+  flex: 1 1 calc(20% - 8px);
   min-width: 0;
   padding: 9px 4px;
   font-variant-numeric: tabular-nums;
 }
 .difficulty output {
-  flex: 2.4;
+  flex: 0 0 100%;
   align-self: center;
   color: #b7c8ca;
   font: bold 11px Arial, sans-serif;
@@ -518,6 +520,24 @@ output {
   margin: 12px 0;
 }
 #rankPanel button { width: 100%; margin-top: 10px; }
+#rankPanel:has(#rankLoads:not([hidden])) {
+  width: min(680px, 88vw);
+  max-height: 77vh;
+  overflow-y: auto;
+  padding: clamp(16px, 2vw, 28px);
+}
+#rankLoads h3 { margin: 14px 0 0; color: #ffc451; }
+#rankLoads p { margin: 4px 0; font-size: 13px; color: #b7c8ca; }
+#loadChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+#loadChoices button { position: relative; margin: 0; padding: 12px 14px; }
+#loadChoices button.on::after { content: "選択中"; position: absolute; top: 12px; right: 14px; font-size: 11px; }
+#loadChoices small { margin-top: 3px; color: #d1e2e5; letter-spacing: normal; font-size: 12px; }
+#rankPlay:disabled { opacity: 0.45; cursor: default; }
 #rankScore { font-size: 22px; color: #ffc451; }
 #rankGauge { margin: 24px 0; font-variant-numeric: tabular-nums; }
 .rankTrack { background: #44565a; margin: 10px 0; }

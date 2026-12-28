@@ -4,19 +4,19 @@ import * as world from "./world.ts";
 export { g, grenades, world };
 
 const actorFields =
-  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil".split(
+  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step runSeconds runLead safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil bombEquipped kitEquipped hasKit".split(
     " ",
   );
 const chargeFields = "x y z dx dy dz".split(" ");
 const matchFields =
-  "tick time round buyTicks t ct carrier bx bz planted site end winner matchWinner".split(
+  "tick time round buyTicks t ct carrier bx bz bombY planted site end winner matchWinner".split(
     " ",
   );
 const uiFields = "zoom spectate kills killFx ace hit hurt head".split(" ");
 const effects = [g.tracers, g.impacts, g.bloodHits, grenades.blasts];
 const effectFields = effects.map((list) => Object.keys(list[0]));
 const booleanFields = new Set(
-  "knifeOwned knifeEquipped nadeEquipped nadeBought apexCrouch apexCrouchUsed planted ace head dud".split(
+  "knifeOwned knifeEquipped bombEquipped kitEquipped hasKit nadeEquipped nadeBought apexCrouch apexCrouchUsed planted ace head dud".split(
     " ",
   ),
 );

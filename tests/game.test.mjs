@@ -170,6 +170,85 @@ test("ground acceleration responds quickly without exceeding the speed cap", () 
   assert.ok(-p.vz >= movementTuning.runSpeed * 0.94);
   assert.ok(Math.hypot(p.vx, p.vz) <= movementTuning.runSpeed);
 });
+function footstepCourse() {
+  soloGround();
+  Object.assign(p, { x: -4.5, z: 11, knifeEquipped: false });
+  return () => botNoiseEvents.filter(e => e.actor === p.id && (e.id === 4 || e.id === 15));
+}
+
+test("running footsteps start after 0.75 seconds and then follow stride distance", () => {
+  const steps = footstepCourse();
+  input.keys.add("KeyW");
+  run(0.75 / dt - 1);
+  assert.equal(steps().length, 0);
+  tick();
+  assert.equal(steps().length, 1);
+  run(60);
+  assert.equal(steps().length, 1);
+  run(10);
+  assert.equal(steps().length, 2);
+  input.keys.clear();
+});
+
+test("short pauses cannot renew a silent sprint faster than walking", () => {
+  const walking = footstepCourse();
+  input.keys.add("ShiftLeft");
+  input.keys.add("KeyW");
+  run(240);
+  assert.equal(walking().length, 0);
+  const walkDistance = 11 - p.z;
+  for (const pause of [16, 120]) {
+    const steps = footstepCourse();
+    for (let i = 0; i < 240; i++) {
+      if (i % (80 + pause) < 80) input.keys.add("KeyW");
+      else input.keys.delete("KeyW");
+      tick();
+    }
+    if (pause === 16) {
+      assert.ok(11 - p.z > walkDistance);
+      assert.ok(steps().length > 0);
+    } else {
+      assert.ok(11 - p.z < walkDistance);
+      assert.equal(steps().length, 0);
+    }
+  }
+  input.keys.clear();
+});
+
+test("short A/D strafes stay quiet with or without pauses", () => {
+  for (const [held, pause] of [[12, 0], [12, 2], [30, 5], [48, 9]]) {
+    const steps = footstepCourse();
+    Object.assign(p, { yaw: Math.PI / 2, z: 5 });
+    let min = p.z, max = p.z;
+    for (let i = 0; i < 512; i++) {
+      input.keys.clear();
+      const cycle = held + pause;
+      if (i % cycle < held) input.keys.add(Math.floor(i / cycle) % 2 ? "KeyA" : "KeyD");
+      tick();
+      min = Math.min(min, p.z);
+      max = Math.max(max, p.z);
+    }
+    assert.ok(max - min > 0.1 && max - min < 1.1);
+    assert.equal(steps().length, 0);
+    input.keys.clear();
+  }
+});
+
+test("braking briefly never retriggers the first footstep before another stride", () => {
+  const steps = footstepCourse();
+  input.keys.add("KeyW");
+  run(96);
+  assert.equal(steps().length, 1);
+  const first = p.z;
+  input.keys.clear();
+  run(10);
+  input.keys.add("KeyW");
+  for (let i = 0; i < 150 && steps().length < 2; i++) tick();
+  assert.equal(steps().length, 2);
+  assert.ok(first - p.z >= 2.15);
+  input.keys.clear();
+});
+
 test("one-tick movement tap travels only a short distance", () => {
   soloGround();
   const start = p.z;
@@ -217,6 +296,7 @@ test("held reverse input brakes first, then accelerates smoothly through zero", 
 test("A/D reversal is symmetric and rapid alternating keys stay bounded", () => {
   const reverse = (positive, negative) => {
     soloGround();
+    p.z = 17; // 両方向に壁のない通路で切り返す。
     input.keys.add(positive);
     run(100);
     const before = positive === "KeyD" ? p.vx : -p.vx;
@@ -328,14 +408,17 @@ test("firearm switches reset cooldown and enforce per-weapon equip time", () => 
   input.shot = false;
 });
 test("knife-only speed bonus switches cleanly without accumulating", () => {
-  soloGround();
-  p.z = 12;
-  input.keys.add("KeyS");
-  run(100);
-  const firearmSpeed = p.vz;
-  equip(3);
-  run(100);
-  const knifeSpeed = p.vz;
+  function measureSpeed(knife) {
+    footstepCourse();
+    if (knife) equip(3);
+    input.keys.add("KeyW");
+    run(256);
+    return -p.vz;
+  }
+  const firearmSpeed = measureSpeed(false);
+  const knifeSpeed = measureSpeed(true);
+  assert.ok(Math.abs(firearmSpeed - movementTuning.runSpeed) < 0.002);
+  assert.ok(Math.abs(knifeSpeed - movementTuning.runSpeed * movementTuning.knifeSpeedMultiplier) < 0.002);
   assert.ok(Math.abs(knifeSpeed / firearmSpeed - movementTuning.knifeSpeedMultiplier) < 0.002);
   assert.ok(knifeSpeed <= movementTuning.runSpeed * movementTuning.knifeSpeedMultiplier);
   equip(1);
@@ -493,7 +576,7 @@ test("bot profiles improve distinct perception, aim, hearing and control skills"
     assert.ok(current.crouch >= previous.crouch);
     assert.ok(current.walk > previous.walk);
   }
-  assert.equal(botDifficultyProfiles[2].crouch, 0);
+  assert.ok(botDifficultyProfiles[2].crouch < botDifficultyProfiles[3].crouch);
   assert.ok(botDifficultyProfiles[3].crouch > 0);
   setBotDifficulty(5);
   assert.equal(botProfile(), botDifficultyProfiles[4]);
@@ -525,10 +608,10 @@ test("higher bot level corrects an identical aim error faster", () => {
       hp: 100,
       x: 0,
       y: 0,
-      z: 6,
+      z: 5,
       eye: 1.6,
-      yaw: 0,
-      pitch: 0,
+      yaw: 0.5,
+      pitch: -0.2,
       safe: 0,
       target: 0,
       aimTarget: 0,
@@ -581,7 +664,12 @@ test("step shooting alternates stationary shots with lateral steps", (t) => {
           }
           shots++;
         } else if (bot.x !== x || bot.z !== z) {
-          assert.ok(shots > 0);
+          if (!shots) {
+            // Continue the original movement during the initial reaction.
+            assert.ok(Math.abs(bot.x - x - dt) < 1e-8);
+            assert.ok(Math.abs(bot.z - z + 2 * dt) < 1e-8);
+            continue;
+          }
           const mx = bot.x - x, mz = bot.z - z;
           assert.ok(Math.abs(dx * mx + dz * mz) < 1e-10);
           const currentSide = Math.sign(dx * mz - dz * mx);
@@ -634,12 +722,13 @@ test("bots investigate remembered gunshot positions without seeing the shooter",
   assert.ok(bot.heardUntil > s.tick);
   assert.ok(bot.walkUntil > s.tick);
 });
-test("all five bot levels complete a controlled combat encounter", (t) => {
+test("all ten bot levels complete a controlled combat encounter", (t) => {
   const originalRandom = Math.random,
     killTicks = [];
   try {
-    Math.random = () => 0.5;
-    for (let level = 1; level <= 5; level++) {
+    // Use a sustained burst so level-dependent strafe durations do not dominate kill time.
+    Math.random = () => 0.499;
+    for (let level = 1; level <= 10; level++) {
       start(true, 1);
       setBotDifficulty(level);
       s.count = 2;
@@ -649,7 +738,7 @@ test("all five bot levels complete a controlled combat encounter", (t) => {
         armor: 0,
         x: 0,
         y: 0,
-        z: 3,
+        z: 2,
         eye: 1.6,
         vx: 0,
         vy: 0,
@@ -664,7 +753,7 @@ test("all five bot levels complete a controlled combat encounter", (t) => {
         armor: 0,
         x: 0,
         y: 0,
-        z: 6,
+        z: 5,
         eye: 1.6,
         vx: 0,
         vy: 0,
@@ -697,12 +786,12 @@ test("all five bot levels complete a controlled combat encounter", (t) => {
     Math.random = originalRandom;
     setBotDifficulty(3);
   }
+  t.diagnostic("kill ticks by level: " + killTicks.join(", "));
   assert.ok(killTicks.every((ticks) => ticks > 0 && ticks < 512));
   assert.ok(killTicks[0] > killTicks[1]);
   assert.ok(killTicks[1] > killTicks[2]);
   assert.ok(killTicks[2] > killTicks[3]);
   assert.ok(killTicks[3] > killTicks[4]);
-  t.diagnostic("kill ticks by level: " + killTicks.join(", "));
 });
 test("jump starts on the first grounded tick and does not repeat", () => {
   duel();

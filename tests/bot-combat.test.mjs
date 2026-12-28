@@ -1,8 +1,11 @@
+import { mapInfo } from "../src/world.ts";
+import { sees } from "../src/tactics.ts";
+import { zones, SMOKE } from "../src/grenade.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  actors, botDifficulty, dt, input, isBotScoped, p, setBotDifficulty, start,
-  state as s, tick, updateBot, viewActor,
+  actors, botDifficulty, botProfile, botStats, cap, guns, movementTuning, enemySightings, dt, input, isBotScoped, p, setBotDifficulty, start,
+  state as s, matchSnapshot, tick, tracers, updateBot, updateEnemySightings, viewActor,
 } from "../src/game.ts";
 
 function recovery(t) {
@@ -140,4 +143,272 @@ test("a pistol prefers a single shot and step for the same roll", t => {
   assert.ok(bot.eye > 1.5 && bot.strafeUntil > s.tick);
   tick();
   assert.ok(Math.abs(bot.vx) > 0);
+});
+
+
+test("blind fire overrides pre-aim only at or above the threshold and turns before firing", t => {
+  const bot = recovery(t);
+  Object.assign(bot, { yaw: 1.2, preAim: { x: 8, z: 19 }, preAimUntil: 500,
+    heardX: -6, heardZ: 19, heardTick: s.tick, heardUntil: s.tick + 300 });
+  zones.push({ type: SMOKE, x: -3, y: 0, z: 19, age: 100, r: 2 });
+  t.after(() => zones.length = 0);
+  const ammo = bot.ammo[0];
+  setBotDifficulty(4);
+  updateBot(bot);
+  assert.ok(bot.yaw > 1.2);
+  setBotDifficulty(10);
+  updateBot(bot);
+  assert.ok(bot.yaw < 1.2 && bot.yaw > 1);
+  assert.equal(bot.ammo[0], ammo);
+  for (let i = 0; i < 80; i++) {
+    s.tick++;
+    updateBot(bot);
+  }
+  assert.ok(bot.ammo[0] < ammo);
+});
+
+test("a live teammate sighting can prompt fire through penetrable cover", t => {
+  const bot = recovery(t);
+  setBotDifficulty(10);
+  Object.assign(bot, { x: -2, z: -16, yaw: 1.2, preAimUntil: 500 });
+  Object.assign(p, { x: -2, z: -20 });
+  Object.assign(enemySightings[bot.team][p.id], { x: p.x, z: p.z, visible: true });
+  const ammo = bot.ammo[0];
+  for (let i = 0; i < 50; i++) {
+    s.tick++;
+    updateBot(bot);
+  }
+  assert.ok(bot.ammo[0] < ammo);
+});
+
+test("high-level bots climb nearby cover and hold the top", t => {
+  const level = botDifficulty;
+  t.after(() => setBotDifficulty(level));
+  start(false, 1);
+  setBotDifficulty(10);
+  s.count = 2;
+  p.hp = 0;
+  t.mock.method(Math, "random", () => 0.5);
+  const bot = Object.assign(actors[1], {
+    x: -14, y: 0, z: -9, hp: 100, safe: 0, team: 2, gun: 0, switchTicks: 0,
+  });
+  for (let i = 0; i < 125; i++) {
+    s.tick++;
+    updateBot(bot);
+  }
+  assert.equal(bot.y, 1.1);
+  assert.equal(bot.vy, 0);
+  assert.ok(bot.crateUntil > s.tick);
+});
+
+test("higher pre-aim levels shorten the target refresh interval and reduce angular error", t => {
+  const bot = recovery(t);
+  let previous = Infinity;
+  for (let level = 1; level <= 10; level++) {
+    setBotDifficulty(level);
+    bot.preAimUntil = 0;
+    updateBot(bot);
+    const interval = bot.preAimUntil - s.tick;
+    assert.ok(interval > 0 && interval < previous);
+    previous = interval;
+    Object.assign(bot, { yaw: 0, pitch: 0, preAim: { x: bot.x, z: bot.z - 3 } });
+    updateBot(bot);
+    const target = Math.atan2(bot.preAim.x - bot.x, bot.z - bot.preAim.z);
+    const error = (10 - level) * 0.005;
+    const rate = botProfile().aimRate * dt;
+    assert.ok([target - error, target + error].some(yaw =>
+      Math.abs(bot.yaw - Math.max(-rate, Math.min(rate, yaw))) < 1e-8));
+  }
+});
+
+test("players and bots use the same 3D cone and first scope magnification", t => {
+  const { bot, enemy } = encounter(t, 1, 0.7, true);
+  const radians = degrees => degrees * Math.PI / 180;
+  function visible(observer, yaw, pitch, zoom) {
+    p.hp = observer === p ? 100 : 0;
+    bot.hp = observer === bot ? 100 : 0;
+    s.zoom = observer === p ? zoom : 0;
+    Object.assign(observer, {
+      x: 0, y: 0, z: 19, eye: 1.6, blind: 0, yaw: radians(yaw), pitch: radians(pitch),
+      switchTicks: 0, reload: 0, cool: 0, sniperScopeTarget: zoom ? enemy.id : -1,
+      sniperScopeUntil: s.tick,
+    });
+    updateEnemySightings();
+    return enemySightings[observer.team][enemy.id].visible;
+  }
+  for (const level of [1, 10]) {
+    setBotDifficulty(level);
+    for (const observer of [p, bot]) {
+      assert.equal(visible(observer, 42, 0, 0), true);
+      assert.equal(visible(observer, 43, 0, 0), false);
+      assert.equal(visible(observer, 0, -43, 0), false);
+      assert.equal(visible(observer, 35, 35, 0), false);
+      assert.equal(visible(observer, 15, 0, 1), true);
+      assert.equal(visible(observer, 0, 17, 1), false);
+      assert.equal(visible(observer, 17, 0, 1), false);
+      assert.equal(visible(observer, 17, 0, 0), true);
+    }
+  }
+  assert.equal(visible(p, 8, 0, 2), false);
+  assert.equal(visible(p, 16.5, 0, 3), true);
+  assert.equal(visible(p, 17.5, 0, 3), false);
+});
+
+test("high tracking hits runners as reliably as stationary targets", t => {
+  let seed;
+  t.mock.method(Math, "random", () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  });
+  t.after(() => start(false, 1));
+  function measure(tracking, moving) {
+    seed = 123;
+    const levels = Object.fromEntries(botStats.map(key => [key, 10]));
+    levels.tracking = tracking;
+    start(true, 1, [levels]);
+    s.buyTicks = 0;
+    s.count = 2;
+    Object.assign(p, { x: -16, y: 0, z: -11, eye: 1.6, team: 2, hp: 10000, safe: 0, vz: 0 });
+    const bot = Object.assign(actors[1], {
+      x: -16, y: 0, z: -3, yaw: 0, pitch: 0, team: 1, gun: 0, primaryGun: 0,
+      safe: 0, nade: -1, switchTicks: 0, cool: 0, reload: 0,
+    });
+    bot.ammo[0] = 30;
+    let hits = 0;
+    for (; s.tick < 1600 && bot.ammo[0] > 10; s.tick++) {
+      const phase = s.tick % 256;
+      const speed = moving ? movementTuning.runSpeed : 0;
+      p.vx = phase < 128 ? speed : -speed;
+      p.x = -16 + (64 - Math.abs(128 - phase)) * speed * dt;
+      const hp = p.hp;
+      if (bot.cool) bot.cool--;
+      bot.bloom = Math.max(0, bot.bloom - 0.0012);
+      updateBot(bot);
+      if (p.hp < hp) hits++;
+    }
+    assert.equal(bot.ammo[0], 10);
+    return hits;
+  }
+  const standing = measure(10, false), running = measure(10, true), novice = measure(1, true);
+  t.diagnostic("hits per 20 shots: " + JSON.stringify({ standing, running, novice }));
+  assert.ok(standing >= 18 && running >= standing - 1);
+  assert.ok(running > novice);
+});
+
+test("route diversity splits attackers across approaches and covers the plant", t => {
+  const level = botDifficulty;
+  t.after(() => setBotDifficulty(level));
+  t.mock.method(Math, "random", () => 0.5);
+  function deploy(difficulty, site) {
+    setBotDifficulty(difficulty);
+    start(true, 1);
+    Object.assign(s, { site, buyTicks: 0, count: 6 });
+    Object.assign(actors[5], { blind: 10000, safe: 10000 });
+    tick();
+    return matchSnapshot().tRound.routes;
+  }
+  for (const [difficulty, count] of [[1, 0], [2, 1], [5, 2], [7, 3]]) {
+    assert.equal(deploy(difficulty, 0)?.size ?? 0, count);
+  }
+  for (const site of [0, 1]) {
+    const routes = deploy(10, site);
+    assert.equal(routes.size, 4);
+    for (let i = 1; i < 750; i++) tick();
+    const squad = actors.slice(1, 5);
+    assert.ok(squad.some(b => Math.abs(b.x) > 9));
+    assert.ok(squad.some(b => Math.abs(b.x) < 4));
+    for (let i = 750; i < 2500; i++) tick();
+    const target = mapInfo.sites[site];
+    const bearings = [];
+    for (const bot of squad) {
+      assert.ok(routes.get(bot.id).passed);
+      assert.ok(sees(bot, target));
+      const yaw = Math.atan2(target.x - bot.x, bot.z - target.z);
+      assert.ok(Math.cos(bot.yaw - yaw) > 0.98);
+      assert.ok(bearings.every(angle => Math.cos(angle - yaw) < 0.9));
+      bearings.push(yaw);
+    }
+  }
+});
+
+test("high-level bots can fire every weapon at a visible target", t => {
+  const level = botDifficulty;
+  t.after(() => setBotDifficulty(level));
+  t.mock.method(Math, "random", () => 0.35);
+  for (let difficulty = 6; difficulty <= 10; difficulty++) {
+    setBotDifficulty(difficulty);
+    for (const [gun, name] of guns.entries()) {
+      start(true, 1);
+      Object.assign(s, { buyTicks: 0, count: 2 });
+      Object.assign(p, { x: 0, y: 0, z: 17, hp: 10000, team: 1, safe: 0 });
+      const bot = Object.assign(actors[1], {
+        x: 0, y: 0, z: 19, yaw: 0, pitch: 0, team: 2, gun, nade: -1, safe: 0, switchTicks: 0,
+      });
+      bot.ammo[gun] = cap[gun];
+      for (let i = 0; i < 128 && bot.ammo[gun] === cap[gun]; i++) tick();
+      assert.ok(bot.ammo[gun] < cap[gun], "level " + difficulty + " failed to fire " + name);
+    }
+  }
+});
+
+test("a flanking attacker interrupts its route to fire the starting pistol", t => {
+  const level = botDifficulty;
+  t.after(() => setBotDifficulty(level));
+  t.mock.method(Math, "random", () => 0.5);
+  setBotDifficulty(10);
+  start(true, 2);
+  s.buyTicks = 0;
+  const bot = actors[6];
+  updateBot(bot);
+  assert.ok(matchSnapshot().tRound.routes.has(bot.id));
+  Object.assign(bot, { x: 0, y: 0, z: 19, yaw: 0, pitch: 0, safe: 0 });
+  Object.assign(p, { x: 0, y: 0, z: 17, safe: 0 });
+  assert.equal(bot.gun, 2);
+  const ammo = bot.ammo[2];
+  for (let i = 0; i < 128 && bot.ammo[2] === ammo; i++) {
+    s.tick++;
+    updateBot(bot);
+  }
+  assert.ok(bot.ammo[2] < ammo);
+});
+
+test("peeking continues through reaction and partial cover delays and degrades shots", t => {
+  const original = botDifficulty;
+  t.after(() => setBotDifficulty(original));
+  t.mock.method(Math, "random", () => 0.65);
+  // The wall at z=-18 leaves only the outer chest sample visible from x=-2.225.
+  function firstShot(level, x, vx = 0) {
+    start(true, 2);
+    setBotDifficulty(level);
+    Object.assign(s, { count: 2, buyTicks: 0, carrier: -1, bx: 9, bz: 19 });
+    Object.assign(p, { x: -3.5, z: -20, y: 0, safe: 0, hp: 500 });
+    const bot = Object.assign(actors[1], {
+      x, z: -16, y: 0, yaw: Math.atan2(p.x - x, 4), pitch: 0, team: 1,
+      gun: 0, primaryGun: 0, hp: 100, nade: -1, switchTicks: 0, vx, vz: 0,
+    });
+    const ammo = bot.ammo[0];
+    for (let ticks = 1; ticks <= 160; ticks++) {
+      const before = bot.x;
+      s.tick++;
+      updateBot(bot);
+      assert.equal(bot.target, p.id);
+      if (bot.ammo[0] < ammo) {
+        assert.equal(bot.x, before);
+        assert.equal(bot.vx, 0);
+        const shot = tracers.reduce((a, b) => a.serial > b.serial ? a : b);
+        const yaw = Math.atan2(shot.endX - shot.x, shot.z - shot.endZ);
+        return { ticks, travel: x - bot.x, error: Math.abs(yaw - bot.yaw) };
+      }
+      if (bot.reaction > 0) assert.ok(Math.abs(bot.x - before - vx * dt) < 1e-8);
+    }
+    assert.fail("bot did not shoot");
+  }
+  const clear = firstShot(10, -3.5);
+  const edge = firstShot(10, -2.225);
+  const novice = firstShot(1, -2.225);
+  const peek = firstShot(10, -2.225, -movementTuning.runSpeed);
+  assert.ok(clear.ticks < peek.ticks && peek.ticks < edge.ticks && edge.ticks < novice.ticks);
+  assert.ok(clear.error < edge.error && edge.error < novice.error);
+  assert.ok(peek.travel > 0.35 && peek.travel < 1);
+  assert.equal(edge.travel, 0);
 });

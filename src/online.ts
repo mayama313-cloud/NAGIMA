@@ -10,6 +10,7 @@ import {
   look,
   predictMovement,
   updateEnemySightings,
+  mapPings, type MapPing,
   clear,
 } from "./game.ts";
 import { mapId, mapNames } from "./world.ts";
@@ -201,6 +202,7 @@ export class Online {
         cash = p.cash;
       snapshot(p.id, [], packet.values);
       const reset = !this.live || s.round !== round;
+      if (reset || s.end || s.matchWinner) mapPings.length = 0;
       if (reset) {
         this.frames = [];
         this.history = [];
@@ -260,6 +262,10 @@ export class Online {
     };
   }
   onChat: (message: ChatMessage) => void = () => {};
+  sendPing({ kind, x, y, z }: MapPing) {
+    if (this.live && this.socket?.readyState === 1)
+      this.socket.send(JSON.stringify({ type: "pin", kind, x, y, z, round: s.round }));
+  }
   sendChat(text: string, channel: Channel) {
     if (this.live && this.socket?.readyState === 1 && text.trim())
       this.socket.send(JSON.stringify({ type: "chat", text, channel }));

@@ -1,12 +1,14 @@
 // Tの戦術用の地形計算。壁の形と mapInfo だけから求めるので、マップが変わっても使える。
 import {
-  mapInfo, mapSize, next, px, pz, floorAt, blocked, clearSight, getCtAngles, prepareCtAngles,
+  mapInfo, mapSize, botMaxRise, groundAt, next, px, pz, floorAt, blocked, clearSight, getCtAngles, prepareCtAngles,
   type CtAngle,
 } from "./world.ts";
 
 export type Pt = { x: number; z: number };
 type Spot = Pt & { sees: number[]; value: number };
+export type AttackRoute = { via: Pt; angle: Pt };
 export type AttackPlan = {
+  routes: AttackRoute[];
   site: Pt;
   entries: Spot[]; // 突入前の待機位置。[0]と[1]が十字（クロス）の組
   posts: Spot[]; // 突入後にサイトを制圧する位置
@@ -61,6 +63,78 @@ function pickSpread(spots: Spot[], count: number, gap: number, picked: Spot[] = 
   }
   return picked;
 }
+// Pair a mid-route waypoint with a position that can actually cover the plant.
+function* attackRoutes(site: Pt, entry: Pt): Generator<void, AttackRoute[]> {
+  const spawn = mapInfo.tSpawn, direct = pathLength(spawn, site);
+  if (!Number.isFinite(direct)) return [];
+  const waypoints: Pt[] = [], angles: Pt[] = [], closeAngles: Pt[] = [];
+  for (const c of cells) {
+    yield;
+    const range = dist(c, site);
+    const pool = range >= 5 ? angles : closeAngles;
+    if (range >= 2.5 && range <= 14 && sees(c, site) &&
+        pathLength(c, site) < range + 9 && pool.every(p => dist(c, p) >= 2))
+      pool.push(c);
+    if (dist(spawn, c) > direct * 0.5 || range < 10) continue;
+    const travel = pathLength(spawn, c);
+    if (Math.abs(travel - direct * 0.45) <= 1.5 && pathLength(c, site) + travel <= direct * 1.55 &&
+        waypoints.every(p => dist(p, c) >= 3)) waypoints.push(c);
+  }
+  if (angles.length < 4) angles.push(...closeAngles);
+  const options: (AttackRoute & { bearing: number; cost: number })[] = [];
+  for (const via of waypoints) {
+    const start = pathLength(spawn, via);
+    for (const angle of angles) {
+      yield;
+      const travel = start + pathLength(via, angle);
+      if (travel > direct * 1.45 || travel + pathLength(angle, site) > direct * 1.65) continue;
+      options.push({ via, angle, bearing: Math.atan2(angle.x - site.x, angle.z - site.z),
+        cost: travel + dist(angle, site) * 0.6 - cover(angle) * 3 });
+    }
+  }
+  // A teammate holding a narrow passage can block the next bot indefinitely.
+  function crosses(route: AttackRoute, point: Pt) {
+    let { x, z } = route.via;
+    for (let i = 0; i < 300; i++) {
+      if (Math.hypot(x - point.x, z - point.z) < 1.2) return true;
+      const hop = next(x, z, route.angle.x, route.angle.z);
+      if (hop < 0) return false;
+      x = px(hop);
+      z = pz(hop);
+    }
+    return true;
+  }
+  // Keep the approach to the plant open for the bomb carrier.
+  const inWay = new Set(angles.filter(angle =>
+    crosses({ via: spawn, angle: entry }, angle) || crosses({ via: entry, angle: site }, angle)));
+  for (const option of options) if (inWay.has(option.angle)) option.cost += 50;
+  const chosen: typeof options = [];
+  while (chosen.length < 4) {
+    let best, bestScore = -Infinity;
+    for (const route of options) {
+      let gap = 18, arc = Math.PI, nearby = 0;
+      for (const other of chosen) {
+        const separation = dist(route.via, other.via);
+        if (separation < 10) nearby++;
+        gap = Math.min(gap, separation);
+        arc = Math.min(arc, Math.acos(Math.cos(route.bearing - other.bearing)));
+      }
+      if (arc < Math.PI / 6) continue;
+      let score = gap * 1.6 + arc * 10 - route.cost * 0.55 - nearby * 9;
+      if (score > bestScore) {
+        yield;
+        if (chosen.some(other => crosses(route, other.angle) || crosses(other, route.angle))) score -= 20;
+        if (score <= bestScore) continue;
+        bestScore = score;
+        best = route;
+      }
+    }
+    if (!best) break;
+    chosen.push(best);
+  }
+  return chosen.map(({ via, angle }) => ({ via, angle }));
+}
+
 function* buildPlan(site: Pt): Generator<void, AttackPlan> {
   const enemy = defenders(site).map(e => ({ ...e, eye: floorAt(e.x, e.z) + 1.5 }));
   function* spots(min: number, max: number, attackerSide: boolean) {
@@ -104,6 +178,7 @@ function* buildPlan(site: Pt): Generator<void, AttackPlan> {
     }
   return {
     site,
+    routes: yield* attackRoutes(site, pair[0] ?? site),
     entries: pickSpread(outside, 4, 4, [...pair]),
     posts: pickSpread(yield* spots(1, 8, false), 5, 3.5),
   };
@@ -263,49 +338,30 @@ export function wallClearance(pt: Pt, floor = floorAt(pt.x, pt.z)): number {
   return 2.5;
 }
 
-// 近くに「乗れる木箱（床面が groundY より高く、2m 未満）」があれば返す
+// Walkable cells exclude crates. Check their tops and the approach separately.
 export function nearbyCrateSpot(
   self: Pt,
-  maxDist = 6,
+  maxDist = 5,
   threat?: Pt,
+  preference = 0.5,
+  reachable: (x: number, z: number) => boolean = () => true,
 ): CrateSpot | undefined {
-  const groundY = floorAt(self.x, self.z);
-  const candidates: CrateSpot[] = [];
-
-  for (const c of cells) {
-    const d = dist(self, c);
-    if (d < 0.6 || d > maxDist) continue;
-    const fy = floorAt(c.x, c.z);
-    // 木箱などの低い乗れる足場（段差が 0.15m 以上〜 1.25m 以下をジャンプ圏内とする）
-    const stepUp = fy - groundY;
-    if (stepUp < 0.15 || stepUp > 1.25 || fy >= 2.0) continue;
-    if (!Number.isFinite(pathLength(self, c))) continue;
-
-    // 敵（threat）がいる場合は、箱に乗ることで射線が通るか・有利になるかも加味
-    const hasLine = threat ? sees(c, threat) : false;
-    const score =
-      (hasLine ? 4 : 0) +
-      fy * 1.5 -
-      d * 0.4 +
-      Math.min(1.5, wallClearance(c, fy)) * 0.5;
-
-    candidates.push({
-      x: c.x,
-      z: c.z,
-      floorY: fy,
-      distance: d,
-      needsJump: stepUp > 0.25,
-      ...({ _score: score } as object),
-    });
+  const base = floorAt(self.x, self.z);
+  let best: CrateSpot | undefined, bestScore = 0;
+  for (let x = Math.floor(self.x - maxDist) + 0.5; x <= self.x + maxDist; x++) {
+    for (let z = Math.floor(self.z - maxDist) + 0.5; z <= self.z + maxDist; z++) {
+      const d = Math.hypot(x - self.x, z - self.z);
+      if (d < 0.6 || d > maxDist) continue;
+      const fy = floorAt(x, z), rise = fy - base, height = fy - groundAt(x, z);
+      if (rise <= 0.22 || rise > botMaxRise || height <= 0.22 || blocked(x, z, fy)) continue;
+      const score = height * (0.4 + 2.6 * preference) - d * 0.4 +
+        (threat && sees({ x, z }, threat) ? 1 : 0);
+      if (score <= bestScore || !reachable(x, z)) continue;
+      bestScore = score;
+      best = { x, z, floorY: fy, distance: d, needsJump: true };
+    }
   }
-
-  candidates.sort((a, b) => {
-    const sa = (a as CrateSpot & { _score: number })._score;
-    const sb = (b as CrateSpot & { _score: number })._score;
-    return sb - sa;
-  });
-
-  return candidates[0];
+  return best;
 }
 
 // 壁際を避けつつ、目標へ向かう中間ウェイポイントを探す

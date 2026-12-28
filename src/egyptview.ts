@@ -1,3 +1,4 @@
+import { egyptCrypt, inTunnel, midStairs, tunnelRooms } from "./egypt.ts";
 // 古代エジプトの見た目。当たり判定の箱の中に描き、はみ出す飾りは表面と頭上だけにする
 type Box = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, rz?: number) => void;
 type Wall = { x: number; z: number; w: number; d: number; h: number; kind?: string };
@@ -158,5 +159,65 @@ export function paintEgyptScenery(box: Box, size: number) {
   for (const [x, z] of [[-2, -15], [1.5, -13], [0, -16], [2.2, -15.5], [-1.4, -12.4]]) {
     box(x, 0.03, z, 0.55, 0.012, 0.55, 0x4f8f4a);
     box(x, 0.05, z, 0.18, 0.04, 0.18, 0xf2a7c3);
+  }
+}
+// 部屋の共有辺を除いて外周だけを石積みにする。墓室との接続部も同じ判定。
+export function paintTunnel(box: Box) {
+  const floor = -egyptCrypt.depth;
+  for (const room of tunnelRooms) {
+    const [a, b, c, d] = room;
+    if (room !== midStairs) {
+      box((a + b) / 2, floor - 0.12, (c + d) / 2, b - a, 0.24, d - c, 0x82664b);
+      for (let x = a; x < b; x++)
+        for (let z = c; z < d; z++) {
+          const length = Math.min(1, d - z);
+          box(
+            x + 0.5,
+            floor - 0.03,
+            z + length / 2,
+            0.988,
+            0.06 + 0.006,
+            length - 0.012,
+            [0xb39468, 0xbfa176, 0xc7a574][Math.abs(7 * x + 11 * Math.floor(z)) % 3],
+          );
+        }
+    }
+    for (const alongX of [true, false])
+      for (const side of [-1, 1]) {
+        const edge = alongX ? (side < 0 ? c : d) : side < 0 ? a : b;
+        for (let u = alongX ? a : c; u < (alongX ? b : d); u += 0.5) {
+          const v = edge + side * 0.05;
+          if (alongX ? inTunnel(u + 0.25, v) : inTunnel(v, u + 0.25)) continue;
+          const stripe = (y: number, h: number, color: number, offset = 0, width = 0.5) => {
+            const t = v - side * offset;
+            box(
+              alongX ? u + 0.25 : t,
+              y,
+              alongX ? t : u + 0.25,
+              alongX ? width : 0.1,
+              h,
+              alongX ? 0.1 : width,
+              color,
+            );
+          };
+          stripe((floor - 0.25) / 2, -floor - 0.25, dark);
+          stripe(-0.51, 0.24, blue, 0.012);
+          stripe(-0.68, 0.055, gold, 0.015);
+          stripe(-0.51, 0.15, u % 2 === 0 ? gold : teal, 0.02, 0.15);
+          stripe(-2.24, 0.32, 0x785738, 0.025);
+          stripe(-2.05, 0.055, gold, 0.028);
+          for (let j = 0; j < 3; j++)
+            stripe(-0.94 - j * 0.44, 0.431, (u * 2 + j) % 3 ? sand : 0xceac72, 0.006, 0.494);
+        }
+      }
+  }
+  const [a, b, c, d] = midStairs;
+  for (let i = 0; i < 28; i++) {
+    const h = (-floor * (i + 0.5)) / 28;
+    box((a + b) / 2, floor + h / 2, c + ((i + 0.5) * (d - c)) / 28, b - a, h, (d - c) / 28, i % 2 ? sand : dark);
+  }
+  for (const x of [a, b]) {
+    box(x, 0.01, (c + d) / 2, 0.16, 0.02, d - c, blue);
+    box(x, 0.024, (c + d) / 2, 0.065, 0.01, d - c, gold);
   }
 }

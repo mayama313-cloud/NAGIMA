@@ -319,12 +319,12 @@ assert.ok(
   ),
 );
 assert.equal(e["bot-level-3"].getAttribute("aria-pressed"), "true");
-for (let level = 1; level <= 5; level++) {
+for (let level = 1; level <= 10; level++) {
   e["bot-level-" + level].onclick();
   assert.equal(game.botDifficulty, level);
   assert.equal(
     e["bot-level-label"].textContent,
-    "LEVEL " + level + "　" + ["初心者", "初級者", "中級者", "上級者", "最上級者"][level - 1],
+    "LEVEL " + level + "　" + ["初心者", "初級者", "中級者", "上級者", "最上級者", "超人", "達人", "名人", "伝説", "神速"][level - 1],
   );
   assert.equal(saved, String(level));
 }

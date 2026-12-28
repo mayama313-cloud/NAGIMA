@@ -30,11 +30,11 @@ test("nine independent profiles, mirrored team correction and performance priori
   assert.equal(count, 9 * botStats.length);
   assert.ok(new Set(Object.values(bots[0])).size > 1);
   assert.equal(rollBots(0, () => 0.6)[0].tracking, 2);
-  assert.equal(rollBots(700, () => 0.6)[0].tracking, 6);
+  assert.equal(rollBots(700, () => 0.6)[0].tracking, 9);
   const weak = rollBots(0, () => 0);
   const strong = rollBots(700, () => 0.999);
-  assert.equal(strengthGap([...weak.slice(0, 4), ...strong.slice(4)]), 5);
-  assert.equal(strengthGap([...strong.slice(0, 4), ...weak.slice(4)]), -5);
+  assert.equal(strengthGap([...weak.slice(0, 4), ...strong.slice(4)]), 9);
+  assert.equal(strengthGap([...strong.slice(0, 4), ...weak.slice(4)]), -9);
   for (const won of [true, false]) {
     const score = (gap, k = 12, d = 12, a = 80) => points(won, gap, k, d, a);
     assert.ok(score(-0.2) < score(0) && score(0) < score(0.2));

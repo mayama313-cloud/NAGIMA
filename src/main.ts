@@ -1,5 +1,6 @@
+import { findLoad } from "./loads.ts";
 import { RankedMatch, readRank } from "./ranked.ts";
-import { setupTitle, inArena, showReady, showResult } from "./rankUI.ts";
+import { setupTitle, inArena, showReady, showResult, showLoadChoices } from "./rankUI.ts";
 import { Online } from "./online.ts";
 let online: Online | undefined;
 import { latency } from "./latency.ts";
@@ -13,6 +14,8 @@ import {
   state as s,
   enemySightings,
   sightingOpacity,
+  visionFov,
+  loadAllows,
   botDifficulty,
   setBotDifficulty,
   start,
@@ -56,7 +59,8 @@ import {
   toxicEnabled,
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
-import { walls, area, trace, floorAt, mapInfo, mapSize, mapId, mapNames, mapStorageKey, plantSites, cryptOpen } from "./world.ts";
+import { midStairs, tunnelRooms } from "./egypt.ts";
+import { walls, area, trace, mapLayer, mapFloor, upperDecks, mapInfo, mapSize, mapId, mapNames, mapStorageKey, plantSites } from "./world.ts";
 import { prepareTactics } from "./tactics.ts";
 import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
@@ -73,33 +77,25 @@ const primary = el("primary") as HTMLSelectElement,
 const hud = el("hud") as HTMLCanvasElement,
   netStatus = el("netStatus"),
   c = hud.getContext("2d")!;
-const botLevelNames = ["初心者", "初級者", "中級者", "上級者", "最上級者", "超人"];
-// index.htmlを変えずに、レベル6のボタンを追加する
-const level5 = el("bot-level-5"),
-  level6 = level5.cloneNode(true) as HTMLElement;
-level6.id = "bot-level-6";
-level6.textContent = level5.textContent!.replace("5", "6");
-level5.after(level6);
-if (getComputedStyle(level5.parentElement!).display === "grid")
-  level5.parentElement!.style.gridTemplateColumns = "repeat(6, 1fr)";
+const botLevelNames = ["初心者", "初級者", "中級者", "上級者", "最上級者", "超人", "達人", "名人", "伝説", "神速"];
 function showBotDifficulty(level: number) {
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= botLevelNames.length; i++) {
     const button = el("bot-level-" + i);
     button.classList.toggle("on", i === level);
     button.setAttribute("aria-pressed", String(i === level));
   }
   el("bot-level-label").textContent =
-    "LEVEL " + level + " " + botLevelNames[level - 1];
+    "LEVEL " + level + "　" + botLevelNames[level - 1];
 }
 let savedDifficulty = 3;
 try {
   const value = Number(localStorage.getItem("nagima.botDifficulty"));
-  if (Number.isInteger(value) && value >= 1 && value <= 6)
+  if (Number.isInteger(value) && value >= 1 && value <= botLevelNames.length)
     savedDifficulty = value;
 } catch {}
 setBotDifficulty(savedDifficulty || botDifficulty);
 showBotDifficulty(botDifficulty);
-for (let level = 1; level <= 6; level++)
+for (let level = 1; level <= botLevelNames.length; level++)
   el("bot-level-" + level).onclick = () => {
     setBotDifficulty(level);
     showBotDifficulty(botDifficulty);
@@ -297,12 +293,16 @@ nadeSelect.onchange = () => (s.nade = nadeSelect.selectedIndex);
 const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
-  el("shopBalance").textContent = "所持金 " + dollars(p.cash);
+  const load = findLoad(p.loadId);
+  el("shopBalance").textContent = (load ? load.name + "　/　" : "") + "所持金 " + dollars(p.cash);
+  for (const [id, value] of [["buy-armor", 50], ["buy-brute", 100], ["buy-crack", 125]] as const)
+    el(id).hidden = !loadAllows(p, "armor", value);
   el("shopStatus").textContent = message;
   for (const item of shopWeapons) {
     const price = weaponPrices[item.gun],
       owned = p.primaryGun === item.gun || p.sideGun === item.gun,
       button = el(item.id) as HTMLButtonElement;
+    button.hidden = !loadAllows(p, "weapons", item.gun);
     button.disabled = !s.buyTicks || p.cash < price || owned;
     el(item.id + "-detail").textContent = owned
       ? dollars(price) + " 所持中"
@@ -312,6 +312,7 @@ function refreshShop(message = "") {
   }
   nadePrices.forEach((price, type) => {
     const button = el("buy-nade" + type) as HTMLButtonElement;
+    button.hidden = !loadAllows(p, "nades", type);
     button.disabled = !s.buyTicks || p.cash < price || p.nade >= 0 || p.nadeBought;
     el("buy-nade" + type + "-detail").textContent = p.nade === type
       ? dollars(price) + " 所持中"
@@ -323,6 +324,8 @@ function refreshShop(message = "") {
           ? dollars(price) + " 資金不足"
           : dollars(price) + " 購入後 " + dollars(p.cash - price);
   });
+  for (const section of shopRoot.querySelectorAll("section"))
+    section.hidden = !section.querySelector("button:not([hidden])");
   (el("buy-crack") as HTMLButtonElement).disabled =
     !s.buyTicks || p.cash < crackArmorPrice || p.armor >= 125;
   el("buy-crack-detail").textContent = p.armor >= 125
@@ -390,8 +393,12 @@ let mapOpen = false,
   pinDrag: number | null = null; // 左クリック中の縦の移動量(px)
 // 通常画面でホイールを押した時の、照準の先の地点
 let aimPin: { x: number; y: number; z: number } | null = null;
-// 照準で置いたピンの高さ（全体マップから置いたピンは床の高さを使う）
-const pinHeights = new WeakMap<object, number>();
+let selectedLayer = 0;
+const layeredMap = mapId === "egypt" || mapId === "okinawa";
+const layerName = (layer: number) => layer < 0 ? "地下" : layer > 0 ? "ベランダ" : "地上";
+const switchLayer = () => {
+  if (layeredMap && pinDrag === null) selectedLayer = selectedLayer ? 0 : mapId === "egypt" ? -1 : 1;
+};
 function aimPoint() {
   const v = viewActor(),
     eye = v.y + v.eye,
@@ -401,13 +408,14 @@ function aimPoint() {
   // 壁・段差、地面、最大60mのうち一番手前
   const t = Math.min(
     trace(v.x, eye, v.z, dx, dy, dz),
-    dy < 0 ? -eye / dy : Infinity,
+    mapId !== "egypt" && dy < 0 ? -eye / dy : Infinity,
     60,
   );
-  return { x: v.x + dx * t, y: eye + dy * t, z: v.z + dz * t };
+  // 壁の境界は手前の階・通路に含める。
+  const near = Math.max(0, t - 0.01);
+  return { x: v.x + dx * near, y: eye + dy * near, z: v.z + dz * near };
 }
 const pinThreshold = 30,
-  pinLife = 10000,
   pinColors: Record<MapPingKind, string> = { go: "#38d9ff", alert: "#ff3b3b" };
 const dragKind = (dy: number): MapPingKind | null =>
   dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "alert" : null;
@@ -415,7 +423,7 @@ const bigMap = () => {
   const size = Math.min(hud.width, hud.height) * 0.76;
   return {
     size,
-    k: size / (mapSize + 4),
+    k: size * mk / 144,
     left: (hud.width - size) / 2,
     top: (hud.height - size) / 2,
   };
@@ -426,8 +434,10 @@ function toggleMap() {
   aimPin = null;
   if (!mapOpen) return;
   statsOpen = false;
-  cursorX = p.x;
-  cursorZ = p.z;
+  const viewer = viewActor();
+  selectedLayer = mapLayer(viewer);
+  cursorX = viewer.x;
+  cursorZ = viewer.z;
   input.held = input.shot = input.zoom = false;
 }
 function mapMouse(dx: number, dy: number) {
@@ -441,10 +451,10 @@ function mapMouse(dx: number, dy: number) {
 }
 function releasePin() {
   const kind = dragKind(pinDrag ?? 0);
-  const at = aimPin ?? { x: cursorX, z: cursorZ };
-  if (kind) {
-    addMapPing(kind, at.x, at.z);
-    if (aimPin) pinHeights.set(mapPings[mapPings.length - 1], aimPin.y);
+  const at = aimPin ?? { x: cursorX, z: cursorZ, y: mapFloor(cursorX, cursorZ, selectedLayer) };
+  if (kind && at.y !== undefined) {
+    const pin = addMapPing(kind, at.x, at.z, at.y);
+    if (pin) online?.sendPing(pin);
   }
   pinDrag = null;
   aimPin = null;
@@ -462,29 +472,35 @@ function drawPin(kind: MapPingKind, x: number, y: number, r: number) {
   c.fill();
   c.stroke();
 }
-// originは、ワールド座標(0,0)が画面上のどこかを表す
-function drawPins(originX: number, originY: number, k: number, r: number) {
-  const now = performance.now();
-  for (const pin of mapPings)
-    if (now - pin.createdAt < pinLife)
-      drawPin(pin.kind, originX + pin.x * k, originY + pin.z * k, r);
+function pinOpacity(x: number, y: number) {
+  const center = Math.hypot(x - hud.width / 2, y - hud.height / 2) / Math.min(hud.width, hud.height);
+  return 0.23 + 0.77 * Math.min(1, Math.max(0, (center - 0.04) / 0.13));
+}
+function drawPins(originX: number, originY: number, k: number, r: number, layer = mapLayer(viewActor())) {
+  for (const pin of mapPings) {
+    if (pin.team !== p.team || pin.until <= s.tick || mapLayer(pin) !== layer) continue;
+    const x = originX + pin.x * k, y = originY + pin.z * k;
+    c.save();
+    c.globalAlpha *= Math.max(0.5, pinOpacity(x, y));
+    drawPin(pin.kind, x, y, r);
+    c.restore();
+  }
 }
 // ゲーム画面上のピン。画面外や背後の時は端に寄せて方向を示す
 function drawWorldPins() {
   const v = viewActor(),
     w = hud.width,
     h = hud.height,
-    fov = s.zoom === 3 ? 34 : s.zoom === 1 ? 32 : s.zoom ? 14 : 76, // view.ts の画角と同じ値
+    fov = visionFov(s.zoom),
     focal = h / 2 / Math.tan((fov * Math.PI) / 360),
     sy = Math.sin(v.yaw),
     cy = Math.cos(v.yaw),
     sp = Math.sin(v.pitch),
     cp = Math.cos(v.pitch),
-    now = performance.now(),
     margin = 36;
   for (const pin of mapPings) {
-    if (now - pin.createdAt >= pinLife) continue;
-    const py = pinHeights.get(pin) ?? floorAt(pin.x, pin.z),
+    if (pin.team !== p.team || pin.until <= s.tick) continue;
+    const py = pin.y,
       dx = pin.x - v.x,
       dy = py - (v.y + v.eye),
       dz = pin.z - v.z,
@@ -499,11 +515,16 @@ function drawWorldPins() {
     }
     x = Math.max(margin, Math.min(w - margin, x));
     y = Math.max(margin + 30, Math.min(h - 110, y));
+    c.save();
+    c.globalAlpha = pinOpacity(x, y);
     drawPin(pin.kind, x, y, 9);
     text(
-      (pin.kind === "go" ? "行け " : "警戒 ") + Math.round(Math.hypot(dx, dz)) + "m",
+      (pin.kind === "go" ? "行け " : "警戒 ") +
+        (mapLayer(pin) !== mapLayer(v) ? layerName(mapLayer(pin)) + " " : "") +
+        Math.round(Math.hypot(dx, dy, dz)) + "m",
       x, y + 17, pinColors[pin.kind], small, "center",
     );
+    c.restore();
   }
 }
 function drawBigMap() {
@@ -511,12 +532,15 @@ function drawBigMap() {
     cx = left + size / 2,
     cy = top + size / 2,
     now = s.tick * dt;
-  drawMap(left, top, size);
+  drawMap(left, top, size, selectedLayer);
+  if (layeredMap) {
+    text(layerName(selectedLayer) + "　ホイール上下・中クリックで階を切替", cx, top - 11, gold, small, "center");
+  }
 
   // 味方（自分以外の生存メンバー）
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
-    if (a === p || a.hp <= 0 || a.team !== p.team) continue;
+    if (a === p || a.hp <= 0 || a.team !== p.team || mapLayer(a) !== selectedLayer) continue;
     c.fillStyle = "#4fd8ff";
     c.fillRect(cx + a.x * k - 4, cy + a.z * k - 4, 8, 8);
   }
@@ -528,6 +552,7 @@ function drawBigMap() {
     for (let i = 0; i < s.count; i++) {
       if (actors[i].team === p.team || actors[i].hp <= 0) continue;
       const sighting = sightings[i];
+      if (mapLayer(sighting) !== selectedLayer) continue;
       if (sighting.visible) {
         c.globalAlpha = 1;
         c.fillRect(cx + sighting.x * k - 4.5, cy + sighting.z * k - 4.5, 9, 9);
@@ -544,15 +569,17 @@ function drawBigMap() {
   }
 
   // 自分
-  if (p.hp > 0) {
+  if (p.hp > 0 && mapLayer(p) === selectedLayer) {
     c.fillStyle = white;
     c.fillRect(cx + p.x * k - 5, cy + p.z * k - 5, 10, 10);
   }
 
-  drawPins(cx, cy, k, 8);
+  drawPins(cx, cy, k, 8, selectedLayer);
   const x = cx + cursorX * k,
     y = cy + cursorZ * k;
-  c.strokeStyle = gold;
+  const valid = mapFloor(cursorX, cursorZ, selectedLayer) !== undefined;
+  c.strokeStyle = valid ? gold : "#ff6868";
+  if (!valid) text("この階には設置できません", x, y + 29, "#ff9999", small, "center");
   c.lineWidth = 2;
   c.beginPath();
   c.arc(x, y, 9, 0, Math.PI * 2);
@@ -789,7 +816,7 @@ document.addEventListener("pointerlockchange", () => {
   resetInput();
   menu.hidden = running;
   music(!running);
-  if (ranked && (!match || match.finished)) {
+  if (ranked && (!match || match.finished || p.loadId === "")) {
     if (running) document.exitPointerLock();
     return;
   }
@@ -854,7 +881,8 @@ window.addEventListener("blur", () => {
 const pulses = new Set<string>();
 function press(code: string, event: Event) {
   if (code === "Mouse1") {
-    if (!mapOpen) {
+    if (mapOpen) switchLayer();
+    else {
       aimPin = aimPoint();
       pinDrag = 0;
     }
@@ -1016,6 +1044,10 @@ document.addEventListener(
     e.preventDefault();
     if (aimPin || !e.deltaY || e.timeStamp - lastWheel < 125) return;
     lastWheel = e.timeStamp;
+    if (mapOpen && layeredMap) {
+      if (pinDrag === null) selectedLayer = mapId === "egypt" ? (e.deltaY > 0 ? -1 : 0) : (e.deltaY < 0 ? 1 : 0);
+      return;
+    }
     const code = e.deltaY < 0 ? "WheelUp" : "WheelDown";
     press(code, e);
     pulses.add(code);
@@ -1067,25 +1099,46 @@ for (const b of walls) {
     b.d * mk,
   );
 }
-function drawMap(left: number, top: number, size: number) {
+function drawMap(left: number, top: number, size: number, layer = mapLayer(viewActor())) {
   c.drawImage(map, left, top, size, size);
   c.save();
   c.translate(left + size / 2, top + size / 2);
   c.scale(size / 144, size / 144);
   c.textAlign = "center";
   c.textBaseline = "middle";
-  plantSites().forEach((site, i) => {
+  const below = layer < 0;
+  if (layer > 0) {
+    c.fillStyle = "#09161de8";
+    c.fillRect(-72, -72, 144, 144);
+    c.fillStyle = "#527379";
+    for (const [x, z, w, d] of upperDecks) c.fillRect((x - w / 2) * mk, (z - d / 2) * mk, w * mk, d * mk);
+  }
+  if (mapId === "egypt") {
+    if (below) {
+      c.fillStyle = "#09161de8";
+      c.fillRect(-72, -72, 144, 144);
+    }
+    for (const room of below ? tunnelRooms : [midStairs]) {
+      const [x0, x1, z0, z1] = room;
+      c.fillStyle = room === midStairs ? "#e9b254" : "#527379";
+      c.fillRect(x0 * mk, z0 * mk, (x1 - x0) * mk, (z1 - z0) * mk);
+    }
+  }
+  plantSites(layer).forEach((site, i) => {
+    if (layer > 0 || (below && i < 2) || (!below && mapId === "egypt" && i === 2)) return;
     const egyptB = mapId === "egypt" && i > 0;
-    c.font = egyptB ? "bold 10px sans-serif" : "bold 15px Arial";
+    const fontSize = Math.min(egyptB ? 10 : 15, 20 * 144 / size);
+    c.font = "bold " + fontSize + "px sans-serif";
     c.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
-    c.fillText(i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk);
+    c.fillText(i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk - (below && size > 144 ? 13 : 0));
   });
   c.restore();
 }
 function radar() {
+  const layer = mapLayer(viewActor());
   const x = 91 + p.x * mk,
     y = 118 + p.z * mk;
-  drawMap(19, 46, 144);
+  drawMap(19, 46, 144, layer);
   // The normal-sound hearing radius is half the minimap's 48-unit width.
   // Clip the translucent circle to the minimap viewport.
   c.save();
@@ -1107,7 +1160,7 @@ function radar() {
   c.fillStyle = "#4fd8ff";
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
-    if (a === p || a.hp <= 0 || a.team !== p.team) continue;
+    if (a === p || a.hp <= 0 || a.team !== p.team || mapLayer(a) !== layer) continue;
     c.fillRect(88.5 + a.x * mk, 115.5 + a.z * mk, 5, 5);
   }
 
@@ -1118,6 +1171,7 @@ function radar() {
     for (let i = 0; i < s.count; i++) {
       if (actors[i].team === p.team || actors[i].hp <= 0) continue;
       const sighting = sightings[i];
+      if (mapLayer(sighting) !== layer) continue;
       if (sighting.visible) {
         c.globalAlpha = 1;
         c.fillRect(89 + sighting.x * mk, 116 + sighting.z * mk, 4, 4);
@@ -1132,7 +1186,7 @@ function radar() {
     }
   }
   c.globalAlpha = 1;
-  if (p.hp > 0) {
+  if (p.hp > 0 && mapLayer(p) === layer) {
     c.fillStyle = white;
     c.fillRect(x - 3, y - 3, 6, 6);
     c.strokeStyle = white;
@@ -1142,7 +1196,7 @@ function radar() {
     c.lineTo(x + Math.sin(p.yaw) * 11, y - Math.cos(p.yaw) * 11);
     c.stroke();
   }
-  drawPins(91, 118, mk, 4);
+  drawPins(91, 118, mk, 4, layer);
   c.restore();
 }
 function drawSkull(x: number, y: number) {
@@ -1232,14 +1286,17 @@ function overlay() {
   text(nums[v.armor], 172, h - 45, white, large);
   if (s.bomb)
     text((p.team === 1 ? "T" : "CT") + " " + dollars(p.cash), 22, h - 96, gold);
-  text(v.nadeEquipped ? nadeNames[v.nade] : v.knifeEquipped ? "KNIFE" : guns[v.gun],
+  text(v.bombEquipped ? "C4" : v.kitEquipped ? "解除装置" : v.nadeEquipped ? nadeNames[v.nade] : v.knifeEquipped ? "KNIFE" : guns[v.gun],
     w - 220, h - 46, gold);
   const remote = nades.find(n => n.type === REMOTE && n.owner === v.id && !n.dud);
   if (remote)
     text(remote.fuse ? "リモコン爆弾 起爆中" : keyName("Digit4") + ": リモコン爆弾を起爆", w - 220, h - 94, gold);
   else if (v.nade >= 0 && !v.nadeEquipped)
     text(keyName("Digit4") + ": " + nadeNames[v.nade], w - 220, h - 94, white);
-  if (v.nadeEquipped)
+  if (v.bombEquipped || v.kitEquipped)
+    text(v.bombEquipped ? "左長押し: 設置　" + keyName("KeyG") + ": 落とす" : "左長押し: 解除",
+      w - 20, h - 70, white, small, "right");
+  else if (v.nadeEquipped)
     text(v.chargeTicks ? "充填中" : v.nade === HOLE_CHARGE ? "発射  " + nadeTuning.chargeRange + "m" : "左:遠投 右:近く", w - 126,
       v.nade === REMOTE || v.nade === HOLE_CHARGE ? h - 72 : h - 46);
   else if (v.knifeEquipped)
@@ -1255,7 +1312,7 @@ function overlay() {
   if (s.zoom === 3 && p.hp > 0) dmrScope();
   if (!s.zoom || s.zoom === 3) {
     radar();
-    text(area(p.x, p.z), 91, 208, white, small, "center");
+    text(area(p.x, p.z, p.y), 91, 208, white, small, "center");
   }
   if (s.bomb) text(s.kills + " KILLS", x + 170, 48, gold);
   if (s.killFx) {
@@ -1322,7 +1379,7 @@ function overlay() {
       c4Age() >= 0
         ? escapingC4() && p.hp ? "C4 爆発！ 爆風から逃げろ" : "C4 爆発"
         : s.planted
-        ? "C4 設置済み " + keyName("KeyE") + " 長押しで解除"
+        ? "C4 設置済み　" + keyName("KeyE") + " で解除装置を持ち、近くで左クリック長押し"
         : s.carrier < 0
           ? "C4 回収"
           : carriers[s.carrier],
@@ -1334,7 +1391,7 @@ function overlay() {
     );
     if (s.carrier === p.id)
       text(
-        (cryptOpen() ? "A / B（地上・地下）で " : "A / B 内で ") + keyName("KeyE") + " 長押し",
+        (mapId === "egypt" ? "A / B（地上・地下）で " : mapId === "school" ? "A / B / C 内で " : "A / B 内で ") + keyName("KeyE") + " でC4を持ち、左クリック長押し",
         x,
         105,
         white,
@@ -1622,7 +1679,20 @@ function checkpoint() {
 if (ranked) {
   home.hidden = el("ranked").hidden = el("online").hidden = true;
   el("rankPanel").hidden = false;
-  el("rankPlay").onclick = lockGame;
+  let selection = "";
+  el("rankPlay").onclick = () => {
+    if (!match || match.finished) return;
+    if (p.loadId === "") {
+      try {
+        if (!match.selectLoad(selection)) return;
+        showReady(true);
+      } catch {
+        saveError();
+        return;
+      }
+    }
+    lockGame();
+  };
   el("rankBack").onclick = () => {
     backgroundSimulation = false;
     checkpoint();
@@ -1641,7 +1711,8 @@ if (ranked) {
     else {
       started = true;
       chat.reset();
-      showReady(!!data.active);
+      showReady(!!data.active && p.loadId !== "");
+      if (p.loadId === "") showLoadChoices(id => { selection = id; });
     }
   } catch {
     saveError();

@@ -81,6 +81,8 @@ export const egyptCrypt = {
   cover: [23, 25, -8, -7, 1.1] as const, // 石棺 [x0, x1, z0, z1, 高さ]
   surfaceSite: { x: 22, z: -2, half: 2 },
   cryptSite: { x: 23, z: -10, half: 3 },
+  // 北壁の左右の印は、それぞれ地上の西・東の封印と連動する。
+  seals: { xs: [21, 25], y: -1.32, size: 1.2 },
   open: 0.2, // 封印がこの割合だけ崩れると開く
 };
 
@@ -102,3 +104,23 @@ export const egyptInfo = {
     ["市場", 20, 43, 42, 52], ["西参道", 0, 18, 11, 52], ["東参道", 45, 63, 11, 52],
   ] as [string, number, number, number, number][],
 };
+
+// [西, 東, 北, 南]。南の階段からピラミッド下の広間を経て墓室へ。
+export const midStairs = [-6, -3, 7, 14] as const;
+export const tunnelRooms = [
+  midStairs,
+  [-6, -3, 3, 7],
+  [-6, 5, -3, 3],
+  [5, 13, -2, 1],
+  [10, 13, -7, -2],
+  [13, 17, -7, -4],
+  [17, 18, -6.5, -5],
+  [egyptCrypt.x0, egyptCrypt.x1, egyptCrypt.z0, egyptCrypt.z1],
+] as const;
+export function inTunnel(x: number, z: number) {
+  return tunnelRooms.some(([a, b, c, d]) => x >= a && x < b && z >= c && z < d);
+}
+export function onMidStairs(x: number, z: number, r = 0) {
+  const [a, b, c, d] = midStairs;
+  return x - r >= a && x + r <= b && z - r >= c && z + r <= d;
+}

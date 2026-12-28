@@ -1,7 +1,7 @@
 import audioFiles, { local } from "virtual:audio-files";
 import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound } from "./game.ts";
 import { trace } from "./world.ts";
-import { smokeBlocks } from "./grenade.ts";
+import { nades, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, smokeBlocks } from "./grenade.ts";
 
 export const titles = [
   "AK",
@@ -469,6 +469,108 @@ s.sound = (
   }
 };
 
+// 風切り音に、容器や中身の小さな音を重ねる。種類ごとに一度だけ合成する。
+function flightBuffer(type: number) {
+  const rate = ctx.sampleRate;
+  const buffer = ctx.createBuffer(1, Math.round(rate * 1.2), rate);
+  const samples = buffer.getChannelData(0);
+  const cutoff = type === FRAG ? 850 : type === FLASH ? 1750 : 1250;
+  const windRate = 1 - Math.exp(-2 * Math.PI * cutoff / rate);
+  const rumbleRate = 1 - Math.exp(-2 * Math.PI * 220 / rate);
+  let wind = 0, rumble = 0, ember = 0;
+  const emberDecay = Math.exp(-350 / rate);
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / rate;
+    const noise = Math.random() * 2 - 1;
+    wind += (noise - wind) * windRate;
+    rumble += (noise - rumble) * rumbleRate;
+    const flutter = 1 + 0.13 * Math.sin(39 * t) + 0.08 * Math.sin(72 * t);
+    let value = (wind - rumble) * flutter;
+    if (type === SMOKE) value += (noise - wind) * 0.095; // 缶のシューッという音
+    if (type === MOLOTOV) {
+      if (Math.random() < 32 / rate) ember = 0.2 + 0.22 * Math.random();
+      ember *= emberDecay;
+      value += 0.54 * rumble + (noise - wind) * (0.045 + ember);
+    }
+    samples[i] = value;
+  }
+  // フラッシュの軽い金具、フラグの低い金属音、瓶の響き、リモコンの樹脂音。
+  function rattle(hz: number, decay: number, level: number) {
+    for (let at = 0.04; at < 1.15; at += 0.14 + Math.random() * 0.23) {
+      const freq = hz * (0.96 + 0.08 * Math.random());
+      const start = Math.floor(at * rate);
+      for (let i = start; i < samples.length && i < start + rate * 0.16; i++) {
+        const t = (i - start) / rate, phase = 2 * Math.PI * freq * t;
+        samples[i] += level * Math.exp(-decay * t) * (Math.sin(phase) + 0.45 * Math.sin(2.32 * phase));
+      }
+    }
+  }
+  if (type === FLASH) rattle(2450, 75, 0.105);
+  if (type === FRAG) rattle(690, 48, 0.13);
+  if (type === MOLOTOV) rattle(1580, 26, 0.115);
+  if (type === REMOTE) rattle(410, 110, 0.18);
+  for (let i = 0; i < samples.length; i++)
+    samples[i] *= Math.min(1, i / (rate * 0.01), (samples.length - 1 - i) / (rate * 0.01));
+  return buffer;
+}
+
+const flightBuffers: AudioBuffer[] = [];
+function startFlight(type: number) {
+  const chain = makeChain();
+  const source = ctx.createBufferSource();
+  flightBuffers[type] ??= flightBuffer(type);
+  source.buffer = flightBuffers[type];
+  source.loop = true;
+  chain.gain.gain.value = 0;
+  source.connect(chain.pan);
+  source.onended = () => {
+    source.disconnect();
+    chain.pan.disconnect();
+    chain.filter.disconnect();
+    chain.gain.disconnect();
+  };
+  source.start(0, Math.random() * source.buffer.duration);
+  return { ...chain, source, active: true };
+}
+
+// オンラインでは同じ配列要素に別の投げ物が入るため、IDごとに音源を追従させる。
+const flights = new Map<number, ReturnType<typeof startFlight>>();
+function updateFlights(ear?: ReturnType<typeof viewActor>) {
+  const now = ctx.currentTime;
+  for (const sound of flights.values()) sound.active = false;
+  for (const n of nades) {
+    if (!ear || ctx.state !== "running" || document.hidden) break;
+    if (n.stuck || n.dud || (n.age > 0 && n.vy === 0)) continue;
+    const dx = ear.x - n.x, dy = ear.y + ear.eye - n.y, dz = ear.z - n.z;
+    const distance = Math.hypot(dx, dy, dz);
+    if (distance >= 16) continue;
+    const speed = Math.hypot(n.vx, n.vy, n.vz);
+    const sound = flights.get(n.id) ?? startFlight(n.type);
+    flights.set(n.id, sound);
+    sound.active = true;
+    const { pan, filter, gain, source } = sound;
+    pan.positionX.value = n.x;
+    pan.positionY.value = n.y;
+    pan.positionZ.value = n.z;
+    const blocked = trace(n.x, n.y, n.z, dx, dy, dz) < 0.96;
+    const approach = (dx * n.vx + dy * n.vy + dz * n.vz) / Math.max(1, distance);
+    source.playbackRate.setTargetAtTime(0.88 + Math.min(speed, 24) * 0.008 + approach * 0.004, now, 0.025);
+    filter.frequency.setTargetAtTime(blocked ? 950 : 8200 - distance * 300, now, 0.025);
+    const level = 0.24 * Math.min(1, speed / 15) * (1 - (distance / 16) ** 2);
+    gain.gain.setTargetAtTime(blocked ? level * 0.22 : level, now, 0.018);
+  }
+  for (const [id, sound] of flights) {
+    if (sound.active) continue;
+    sound.gain.gain.setTargetAtTime(0, now, 0.008);
+    sound.source.stop(now + 0.045);
+    flights.delete(id);
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) updateFlights();
+});
+
 export function listen() {
   const l = ctx.listener,
     v = viewActor();
@@ -485,6 +587,7 @@ export function listen() {
   l.upX.value = 0;
   l.upY.value = 1;
   l.upZ.value = 0;
+  updateFlights(v);
 }
 
 let bg: AudioBufferSourceNode | undefined,
@@ -492,6 +595,7 @@ let bg: AudioBufferSourceNode | undefined,
 
 export function music(on: boolean) {
   menu = on;
+  if (on) updateFlights();
 
   if (bg) {
     const old = bg;

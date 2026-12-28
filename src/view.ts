@@ -1,9 +1,11 @@
-﻿import { paintEgyptWall, paintEgyptScenery } from "./egyptview.ts";
-import { egyptCrypt } from "./egypt.ts";
+﻿import { paintEgyptWall, paintEgyptScenery, paintTunnel } from "./egyptview.ts";
+import { egyptCrypt, midStairs } from "./egypt.ts";
+import { schoolDoors, schoolStairs } from "./school.ts";
+import { bombFloor, flashlight } from "./game.ts";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
-  walls, floorAt, groundAt, cryptOpen, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, impactWall, impactSize, VOXEL,
+  walls, doorOpen, groundAt, cryptOpen, sealProgress, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, impactWall, impactSize, VOXEL,
 } from "./world.ts";
 import {
   cameraPosition,
@@ -23,7 +25,7 @@ import {
   impacts,
   reloadTimeOf,
   bloodHits,
-  visionTuning,
+  visionFov, holdingItem,
 } from "./game.ts";
 import { nades, zones, blasts, nadeTuning, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, isSmokeCleared, smokeBlocks } from "./grenade.ts";
 import { legPose, legLength, type Point } from "./pose.ts";
@@ -39,6 +41,7 @@ cam.rotation.order = "YXZ";
 world.add(cam);
 const beach = mapId === "okinawa"; // 沖縄・万座ビーチ
 const egypt = mapId === "egypt";
+const school = mapId === "school";
 world.fog = new T.FogExp2(beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xf8cfad, beach ? 0.007 : egypt ? 0.006 : 0.016);
 const sky = new T.Mesh(
   new T.SphereGeometry(145, 40, 24),
@@ -146,20 +149,60 @@ function sign(
 const snowy = mapId === "sapporo";
 // エジプトの B：抜ける床（lid）と、その下の地下墓室
 const lid = new T.Group();
+const sealMarks: T.Group[] = [];
 if (egypt) {
   const c = egyptCrypt, e = mapSize / 2 + 2, cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2,
     w = c.x1 - c.x0, d = c.z1 - c.z0, sand = 0xdcc08a, stone = 0x8c7350;
   const ground = (x0: number, x1: number, z0: number, z1: number) =>
-    box(world, (x0 + x1) / 2, -0.25, (z0 + z1) / 2, x1 - x0, 0.5, z1 - z0, sand);
+    box(world, (x0 + x1) / 2, -0.125, (z0 + z1) / 2, x1 - x0, 0.25, z1 - z0, sand);
   ground(-e, e, -e, c.z0);
-  ground(-e, e, c.z1, e);
+  const [west,east,north,south] = midStairs;
+  ground(-e, e, c.z1, north);
+  ground(-e, west, north, south);
+  ground(east, e, north, south);
+  ground(-e, e, south, e);
   ground(-e, c.x0, c.z0, c.z1);
   ground(c.x1, e, c.z0, c.z1);
-  box(world, cx, -c.depth - 0.25, cz, w, 0.5, d, stone);
-  for (const s of [-1, 1]) {
-    box(world, cx + s * (w / 2 + 0.05), -c.depth / 2 - 0.25, cz, 0.1, c.depth - 0.5, d, 0xb08d57);
-    box(world, cx, -c.depth / 2 - 0.25, cz + s * (d / 2 + 0.05), w, c.depth - 0.5, 0.1, 0xb08d57);
+  paintTunnel((...args) => box(world, ...args));
+  // 天井に埋め込んだ明かりで広間と曲がり角を示す。
+  const lamp = new T.MeshBasicMaterial({ color: 0xffdb86 });
+  for (const [x, z] of [
+    [-4.5, 4],
+    [-4.5, 0],
+    [1, 0],
+    [6, -0.5],
+    [11.5, -0.5],
+    [11.5, -5.7],
+    [16, -5.7],
+  ]) {
+    box(world, x, -0.258, z, 1.5, 0.016, 0.72, 0x604321);
+    box(world, x, -0.27, z, 1.39, 0.012, 0.61, 0xe8b53a);
+    const panel = new T.Mesh(cube, lamp);
+    panel.scale.set(1.25, 0.01, 0.48);
+    panel.position.set(x, -0.28, z);
+    world.add(panel);
   }
+  sign("B ↓", -4.5, 0.54, 7.04, 1.9, "#074b60");
+  sign("B →", -4.5, -1.3, -2.97, 1.55, "#074b60");
+  sign("B →", 11.5, -1.3, -6.97, 1.55, "#074b60");
+  sign("B", 12.97, -1.3, -0.5, 1.45, "#074b60", -Math.PI/2);
+  sign("MID →", 21.5, -1.3, -5.03, 1.55, "#074b60", Math.PI);
+  sign("B", 23, -1.65, -12.97, 1.25, "#074b60");
+  const { seals } = c;
+  for (const x of seals.xs) {
+    const mark = new T.Group();
+    mark.position.set(x, seals.y, c.z0);
+    box(world, x, seals.y, c.z0 + 0.025, seals.size, seals.size, 0.05, 0x523727);
+    box(mark, 0, 0, 0.055, seals.size - 0.08, seals.size - 0.08, 0.025, 0xe0b35c);
+    for (const side of [-1, 1])
+      box(mark, 0, side * 0.45, 0.075, 1.12, 0.09, 0.02, side > 0 ? 0xb3472d : 0x2a9d8f);
+    box(mark, 0, 0, 0.09, 0.48, 0.48, 0.025, 0x174354, Math.PI / 4);
+    box(mark, 0, 0, 0.11, 0.25, 0.25, 0.025, 0xffde81, Math.PI / 4);
+    sealMarks.push(mark);
+    world.add(mark);
+  }
+  sign("砂の封印", 23, -1.03, -12.95, 1.48, "#66361e");
+  sign("MID", -5.97, -1.3, -0.5, 1.55, "#074b60", Math.PI/2);
   const n = 24, step = (c.stairEnd - c.z0) / n;
   for (let i = 0; i < n; i++) {
     const tall = c.depth * (1 - (i + 0.5) / n);
@@ -168,7 +211,7 @@ if (egypt) {
   }
   const [a, b, f, g, h] = c.cover;
   box(world, (a + b) / 2, -c.depth + h / 2, (f + g) / 2, b - a, h, g - f, 0xe8b53a);
-  box(lid, cx, -0.06, cz, w, 0.12, d, sand);
+  box(lid, cx, -0.125, cz, w, 0.25, d, sand);
   // ひび割れ風の線で、抜ける床だと分かるようにする
   for (let i = 1; i < 4; i++) {
     box(lid, cx, 0.004, c.z0 + i * 2, w - 0.6, 0.008, 0.07, stone);
@@ -177,7 +220,7 @@ if (egypt) {
   world.add(lid);
 } else
 box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xa59c89);
-for (let i = 4 - mapSize / 2; !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
+for (let i = 4 - mapSize / 2; !school && !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
   box(world, 0, 0.002, i, mapSize, 0.004, 0.018, snowy ? 0xb4c0c8 : 0x756e61);
 }
@@ -199,7 +242,7 @@ if (beach) {
   for (const [x, z, w, d, y0, y1] of info.decks)
     box(world, x, (y0 + y1) / 2, z, w, y1 - y0, d, y1 - y0 > 0.5 ? 0xf2ead8 : 0x9a6b3f);
   for (const [x, z, w, d, , y1] of info.decks)
-    if (w > 4 && d > 1) sign("海の家", x, y1 - 0.65, z + d / 2 + 0.2, 4, "#c4512f", 0);
+    if (w > 4 && d > 1) sign("海の家", x, y1 + 3.3, z + d / 2 + 0.2, 2.2, "#c4512f", 0); // 視界を塞がない高さに小さく出す
     else if (y1 > 3) box(world, x, y1, z, w + 0.04, 0.1, d + 0.04, 0xc4512f);
   // 階段：判定はなめらかな坂。段は細かくしてずれを小さくする
   for (const [foot, top, end, z0, z1, h] of info.stairs) {
@@ -223,12 +266,24 @@ const wallParts = walls.map((b) => {
     // 西の海側は低い岩場だけ描いて、海を見渡せるようにする
     box(world, x, b.low / 2, z, w, b.low, d, 0x8d8478);
   } else if (b.kind === "C" || b.kind === "c") {
-    // 車。当たり判定の箱の中に収めて描く
-    const base = groundAt(x, z), tall = h - base,
-      paint = [0xb83227, 0x1f5f99, 0xd9a21b, 0x3f4a52][Math.abs(Math.round(x / 6)) % 4];
-    box(world, x, h / 2, z, w, h, d, paint);
-    if (b.kind === "C") box(world, x, base + tall - 0.3, z, w + 0.01, 0.4, d + 0.01, 0x22333d);
-    box(world, x, base + 0.25, z, w + 0.01, 0.5, d * 0.6, 0x15181b);
+    // 斜面では当たり判定が列ごとに分かれる。共有する頂点の高さを揃えて車体をつなぐ。
+    const base = groundAt(x, z);
+    box(world, x, h / 2, z, w, h, d, 0xb83227);
+    if (b.kind === "C") {
+      box(world, x, h - 0.3, z, w + 0.01, 0.4, d + 0.01, 0x22333d);
+    } else if (w === 1) {
+      box(world, x, base + 0.25, z, 0.65, 0.5, d + 0.01, 0x15181b);
+    } else {
+      box(world, x, base + 0.25, z, w + 0.01, 0.5, 0.65, 0x15181b);
+    }
+    for (let i = start; i < parts.length; i++) {
+      const pos = parts[i].getAttribute("position");
+      for (let j = 0; j < pos.count; j++) {
+        const y = pos.getY(j);
+        if (y > 0) pos.setY(j, y - base + groundAt(x, pos.getZ(j)));
+      }
+      parts[i].computeVertexNormals();
+    }
   } else if (b.kind === "P") {
     box(world, x, h / 2, z, w, h, d, 0xc2410c);
     box(world, x, h - 0.45, z, w + 0.01, 0.4, d + 0.01, 0xf2f2f2);
@@ -267,12 +322,13 @@ const cryptMarker = new T.Group();
 function siteMarker(site: { x: number; z: number; half: number }, i: number,
   parent: T.Object3D, floor = 0) {
   const col = i === 0 ? red : blue,
-    label = i === 0 ? "A" : !egypt ? "B" : floor < 0 ? "B 地下" : "B 地上",
+    label = i === 0 ? "A" : school ? "ABC"[i] : !egypt ? "B" : floor < 0 ? "B 地下" : "B 地上",
     size = site.half * 2;
   for (const j of [-site.half, site.half]) {
     box(parent, site.x + j, floor + 0.012, site.z, 0.14, 0.02, size, col);
     box(parent, site.x, floor + 0.012, site.z + j, size, 0.02, 0.14, col);
   }
+  if (floor < 0) return;
   for (const angle of [0, Math.PI])
     sign(label, site.x, floor + 5.4, site.z, label.length > 1 ? 4 : 2.6, i === 0 ? "#b52e15" : "#065a69", angle, parent);
 }
@@ -285,13 +341,13 @@ mapInfo.sites.forEach((site, i) => {
 });
 // 背景はマップの外にだけ置く
 if (egypt) paintEgyptScenery((...args) => box(world, ...args), mapSize);
-for (let i = 0; i < 42 && !snowy && !beach && !egypt; i++) {
+for (let i = 0; i < 42 && !snowy && !beach && !egypt && !school; i++) {
   const x = ((i * 13) % 61) - 30,
     h = 5 + ((i * 31) % 16);
   box(world, x, h / 2, -36 - (i % 5) * 6, 4, h, 5, 0x71808a);
   box(world, -39, h / 2, x, 5, h, 4, 0x647585);
 }
-for (const x of snowy || beach || egypt ? [] : [-21, 12, 32]) {
+for (const x of snowy || beach || egypt || school ? [] : [-21, 12, 32]) {
   const z = x === 12 ? -27 : -34;
   for (const j of [-1, 1]) {
     box(world, x + j * 3, 8, z, 0.85, 17, 1.2, red, j * 0.19);
@@ -599,7 +655,7 @@ world.add(wave);
 function syncC4(title: boolean) {
   const age = c4Age();
   bomb.visible = !title && s.bomb && s.carrier < 0 && age < 0;
-  bomb.position.set(s.bx, floorAt(s.bx, s.bz), s.bz);
+  bomb.position.set(s.bx, bombFloor(), s.bz);
   const fade = 1 - T.MathUtils.smoothstep(age, c4ExpansionTicks + 16, c4ExpansionTicks + 100);
   wave.visible = !title && age > 0 && fade > 0;
   if (!wave.visible) return;
@@ -656,6 +712,30 @@ box(knife, 0, 0, 0.015, 0.16, 0.045, 0.045, gold);
 box(knife, 0, 0, 0.13, 0.07, 0.055, 0.22, steel);
 hands.add(knife);
 // バックスタブの腕。奥行きが正しく重なるよう、実寸でカメラに付ける
+// 手に持つC4と解除装置
+const c4Hand = new T.Group();
+box(c4Hand, 0, 0, 0, 0.26, 0.09, 0.18, 0x5b4a32);
+box(c4Hand, 0, 0.055, 0.01, 0.13, 0.025, 0.1, 0x1b2226);
+box(c4Hand, 0.08, 0.075, -0.04, 0.025, 0.02, 0.025, 0xd83a2e);
+const kitModel = new T.Group();
+box(kitModel, 0, 0, 0, 0.3, 0.14, 0.2, 0x2f6b4a);
+box(kitModel, 0, 0.09, 0, 0.14, 0.04, 0.04, 0x1b2226);
+box(kitModel, 0, 0.02, 0.105, 0.08, 0.05, 0.02, 0xf2c14e);
+const kitHand = kitModel.clone();
+for (const item of [c4Hand, kitHand]) {
+  item.position.set(0.14, -0.2, -0.45);
+  item.rotation.set(0.35, 0.1, 0);
+  hands.add(item);
+}
+const heldItems = bots.map(({ upper }) => {
+  const bomb = c4Hand.clone(), kit = kitModel.clone();
+  for (const item of [bomb, kit]) {
+    item.position.set(0, 1.25, -0.42);
+    item.rotation.set(0.35, 0, 0);
+    upper.add(item);
+  }
+  return { bomb, kit };
+});
 const sleeve = 0x253c46,
   glove = 0x493e36;
 const grabArm = new T.Group(),
@@ -1227,6 +1307,12 @@ let wallVersion = -1;
 function syncWalls() {
   if (wallVersion === wallDamage.version) return;
   wallVersion = wallDamage.version;
+  sealMarks.forEach((mark, i) => {
+    const progress = sealProgress(i);
+    mark.visible = progress < 1;
+    const scale = 1 - 0.65 * progress;
+    mark.scale.set(scale, scale, 1);
+  });
   let regroup = false;
   for (const part of wallParts) {
     if (part.b.carved) {
@@ -1261,7 +1347,62 @@ export function resize() {
   cam.updateProjectionMatrix();
 }
 resize();
+// 夜の学校：左手の懐中電灯だけで照らす。範囲外は暗さ1で完全に見えない
+const doorMeshes: T.Object3D[] = [];
+const ambient = new T.AmbientLight(0x6a7896, 0);
+const torch = new T.SpotLight(0xfff1d0, 0, flashlight.range, (flashlight.angle * Math.PI) / 180, 0.35, 1);
+if (school) {
+  world.traverse((o) => {
+    if ((o as T.Light).isLight) o.visible = false;
+  });
+  sky.visible = false;
+  world.background = new T.Color(0x000000);
+  world.fog = new T.FogExp2(0x000000, 0.03);
+  torch.position.set(-0.32, -0.28, -0.15); // 左手
+  torch.target.position.set(-0.05, -0.08, -6);
+  cam.add(torch, torch.target);
+  // 左手と懐中電灯
+  const hand = new T.Mesh(new T.BoxGeometry(0.09, 0.09, 0.24), new T.MeshBasicMaterial({ color: 0x14161a }));
+  hand.position.set(-0.27, -0.23, -0.5);
+  const lens = new T.Mesh(new T.BoxGeometry(0.07, 0.07, 0.02), new T.MeshBasicMaterial({ color: 0xfff1d0 }));
+  lens.position.set(0, 0, -0.13);
+  hand.add(lens);
+  cam.add(hand);
+  world.add(ambient);
+  for (const [x, z, w, d] of schoolDoors) {
+    const door = new T.Group();
+    const wood = new T.Mesh(new T.BoxGeometry(w, 2.4, d), new T.MeshLambertMaterial({ color: 0xb58a55 }));
+    wood.position.set(x, 1.2, z);
+    const glass = new T.Mesh(
+      new T.BoxGeometry(w > d ? w * 0.6 : d + 0.02, 0.6, w > d ? d + 0.02 : d * 0.6),
+      new T.MeshLambertMaterial({ color: 0x35505e }));
+    glass.position.set(x, 1.7, z);
+    door.add(wood, glass);
+    doorMeshes.push(door);
+    world.add(door);
+  }
+  // 階段の段
+  for (const s of schoolStairs)
+    for (let i = 0; i < 6; i++) {
+      const step = new T.Mesh(new T.BoxGeometry(3, 0.05 + i * 0.05, 0.3),
+        new T.MeshLambertMaterial({ color: i % 2 ? 0xd9d2bc : 0x8d8778 }));
+      step.position.set((s.x0 + s.x1) / 2, (0.05 + i * 0.05) / 2, s.z1 - 0.15 - i * 0.33);
+      world.add(step);
+    }
+}
+function updateSchool() {
+  if (!school) return;
+  // 暗さを下げると、遠くの減衰が弱まり、範囲外もうっすら見える。照らす範囲の広さは同じ
+  const dark = Math.max(0, Math.min(1, input.darkness));
+  torch.decay = 0.4 + dark * 1.1;
+  torch.intensity = 3 * Math.pow(5, torch.decay);
+  ambient.intensity = (1 - dark) * 0.7;
+  (world.fog as T.FogExp2).density = 0.008 + dark * 0.035;
+  doorMeshes.forEach((m, i) => (m.visible = !doorOpen(i)));
+}
+
 export function draw(title: boolean, seconds: number) {
+  updateSchool();
   seaTime.value = seconds;
   syncDroppedWeapons(title);
   syncTracers(title);
@@ -1269,16 +1410,19 @@ export function draw(title: boolean, seconds: number) {
   syncImpacts(title);
   syncWalls();
   lid.visible = egypt && !cryptOpen();
-  cryptMarker.visible = egypt && !lid.visible;
+  cryptMarker.visible = egypt;
   syncBlood(title);
   syncNades(title);
   const viewer = viewActor();
-  const fov = title ? 54 : s.zoom === 3 ? 34 : s.zoom === 1 ? 32 : s.zoom ? 14 : visionTuning.playerFov;
+  const fov = title ? 54 : visionFov(s.zoom);
   if (cam.fov !== fov) {
     cam.fov = fov;
     cam.updateProjectionMatrix();
   }
-  if (title && beach) {
+  if (title && school) {
+    cam.position.set(-20, 1.6, 27.5); // 1階の廊下
+    cam.rotation.set(-0.05, -Math.PI / 2, 0);
+  } else if (title && beach) {
     cam.position.set(-12, 15, 30); // 屋根越しに海を見渡す
     cam.rotation.set(-0.27, 0.65, 0);
   } else if (title) {
@@ -1296,8 +1440,8 @@ export function draw(title: boolean, seconds: number) {
     const eye = p.hp ? p.eye : 0.43;
     cam.position.set(pos.x + offset.x, pos.y + offset.y + eye, pos.z + offset.z);
     // 通信補正の補間で地下の壁に近クリップ面が入る時は、補正前の視点を使う。
-    if (egypt && cryptOpen() && cam.position.y < 0.15 &&
-        groundAt(cam.position.x, cam.position.z, 0.15) > cam.position.y - 0.15)
+    if (egypt && cam.position.y < 0.15 &&
+        groundAt(cam.position.x, cam.position.z, 0.15, cam.position.y) > cam.position.y - 0.15)
       cam.position.set(pos.x, pos.y + eye, pos.z);
     cam.rotation.set(
       Math.max(-1.53, Math.min(1.53, p.pitch - input.my * gain)),
@@ -1323,13 +1467,15 @@ export function draw(title: boolean, seconds: number) {
     // 当たり判定と同じ高さまで下げる（目線 1.6 → 1.07）
     const drop = Math.max(0, Math.min(0.53, 1.6 - a.eye));
     b.upper.position.y = -drop;
-    b.flash.visible = !!a.flash && a.gun !== SMG;
+    heldItems[i].bomb.visible = a.bombEquipped;
+    heldItems[i].kit.visible = a.kitEquipped;
+    b.flash.visible = !holdingItem(a) && !!a.flash && a.gun !== SMG;
     b.flash.position.z = -0.48 + (muzzleZ[a.gun] ?? 0) * 1.15;
     const charge = chargeModels[a.id];
     charge.model.visible = a.chargeTicks > 0 && a.hp > 0;
     charge.model.rotation.x = a.pitch;
     charge.pulse(a.chargeTicks);
-    b.guns.forEach((model, g) => (model.visible = !charge.model.visible && a.gun === g));
+    b.guns.forEach((model, g) => (model.visible = !holdingItem(a) && !charge.model.visible && a.gun === g));
     legPose(drop, a.step, Math.hypot(a.vx, a.vz)).forEach((pose, side) => {
       const [thigh, shin, shoe] = (side ? b.right : b.left).children;
       placeBone(thigh, pose.hip, pose.knee);
@@ -1344,7 +1490,8 @@ export function draw(title: boolean, seconds: number) {
   for (let i = 0; i < weapons.length; i++) {
     const v = weapons[i];
     v.root.visible =
-      !title && viewer.hp > 0 && !viewer.knifeEquipped && !viewer.nadeEquipped && viewer.gun === i && !s.zoom;
+      !title && viewer.hp > 0 && !viewer.knifeEquipped && !viewer.nadeEquipped &&
+      !viewer.bombEquipped && !viewer.kitEquipped && viewer.gun === i && !s.zoom;
     if (!v.root.visible) continue;
     const reloadTotal = reloadTimeOf(viewer.gun),
       r = viewer.reload ? Math.sin((viewer.reload * Math.PI) / reloadTotal) : 0,
@@ -1368,6 +1515,8 @@ export function draw(title: boolean, seconds: number) {
     v.flash.visible = viewer.flash > 3;
   }
   syncFinisher(title, viewer);
+  c4Hand.visible = !title && viewer.hp > 0 && viewer.bombEquipped;
+  kitHand.visible = !title && viewer.hp > 0 && viewer.kitEquipped;
   knife.visible = !title && viewer.hp > 0 && viewer.knifeEquipped && !viewer.finisher;
   if (knife.visible) {
     const swing = viewer.knifeSwing

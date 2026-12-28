@@ -28,6 +28,12 @@
         <div class="over">RANKED　 /　 5 VS 5　 ·　 爆破</div>
         <h2 id="rankTitle"></h2>
         <p id="rankDetail"></p>
+        <section id="rankLoads" hidden aria-labelledby="loadTitle">
+          <h3 id="loadTitle">ロードを選択</h3>
+          <p>チーム内で重複可能。出撃後は試合終了まで変更できません。</p>
+          <div id="loadChoices" role="group" aria-labelledby="loadTitle"></div>
+          <p id="teamLoads"></p>
+        </section>
         <div id="rankGauge" hidden>
           <strong id="rankScore"></strong>
           <div class="rankTrack"><div id="rankFill"></div></div>
@@ -79,6 +85,11 @@
           <button id="bot-level-3" data-level="3" aria-pressed="true">3</button>
           <button id="bot-level-4" data-level="4" aria-pressed="false">4</button>
           <button id="bot-level-5" data-level="5" aria-pressed="false">5</button>
+          <button id="bot-level-6" data-level="6" aria-pressed="false">6</button>
+          <button id="bot-level-7" data-level="7" aria-pressed="false">7</button>
+          <button id="bot-level-8" data-level="8" aria-pressed="false">8</button>
+          <button id="bot-level-9" data-level="9" aria-pressed="false">9</button>
+          <button id="bot-level-10" data-level="10" aria-pressed="false">10</button>
           <output id="bot-level-label">LEVEL 3　中級者</output>
         </div>
         <div class="line"><b>03</b>　ロードアウト</div>

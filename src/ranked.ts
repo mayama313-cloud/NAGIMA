@@ -1,4 +1,5 @@
-import { botStats, type BotLevels, matchSnapshot, restoreMatch, start, state, p, adr } from "./game.ts";
+import { chooseBotLoad, findLoad, loads } from "./loads.ts";
+import { maxBotLevel, botStats, type BotLevels, matchSnapshot, restoreMatch, start, state, p, adr } from "./game.ts";
 import { mapId, mapNames } from "./world.ts";
 
 export const ranks = [
@@ -23,11 +24,11 @@ export function applyChange(before: Rating, delta: number): Rating {
 }
 
 export function rollBots(rp: number, random = Math.random): BotLevels[] {
-  // Percentages for Lv.1–6 at 0, 350 and 700 RP, interpolated between rows.
+  // Percentages for Lv.1–10 at 0, 350 and 700 RP, interpolated between rows.
   const distributions = [
-    [40, 34, 20, 4, 1, 1],
-    [6, 12, 32, 32, 12, 6],
-    [1, 1, 4, 12, 34, 48],
+    [40, 34, 20, 4, 1, 1, 0, 0, 0, 0],
+    [6, 12, 30, 26, 12, 6, 4, 2, 1, 1],
+    [1, 1, 2, 4, 6, 10, 13, 17, 21, 25],
   ];
   const row = rp < 350 ? 0 : 1;
   const t = Math.min(1, rp / 350 - row);
@@ -37,7 +38,7 @@ export function rollBots(rp: number, random = Math.random): BotLevels[] {
     for (const key of botStats) {
       let draw = random() * 100;
       const index = weights.findIndex(w => (draw -= w) < 0);
-      levels[key] = index < 0 ? 6 : index + 1;
+      levels[key] = index < 0 ? maxBotLevel : index + 1;
     }
     return levels;
   });
@@ -107,10 +108,17 @@ export class RankedMatch {
       const raw = localStorage.getItem(slot);
       try {
         const save = JSON.parse(raw ?? "null", decode);
+        // Existing ranked saves predate the independent route preference.
+        for (const bot of save.bots) bot.routeDiversity ??= bot.position;
         if (save.version !== 1 || save.id !== this.ticket.id || this.ticket.map !== mapId ||
           save.map !== mapId || save.bots.length !== 9 ||
           !save.bots.every((bot: BotLevels) => botStats.every(k =>
-            Number.isInteger(bot[k]) && bot[k] >= 1 && bot[k] <= 6))) throw Error("Invalid save");
+            Number.isInteger(bot[k]) && bot[k] >= 1 && bot[k] <= maxBotLevel))) throw Error("Invalid save");
+        // Older saves retain their equipment and choose a load for future purchases.
+        for (const actor of save.match.actors) {
+          if (!loads.length) actor.loadId = null;
+          else if (!findLoad(actor.loadId)) actor.loadId = actor.id ? chooseBotLoad().name : "";
+        }
         restoreMatch(save.match, save.bots);
         this.bots = save.bots;
       } catch {
@@ -118,10 +126,23 @@ export class RankedMatch {
       }
     } else {
       this.bots = rollBots(data.rp);
-      start(true, Math.random() < 0.5 ? 1 : 2, this.bots);
+      const botLoads = loads.length ? this.bots.map(() => chooseBotLoad().name) : undefined;
+      start(true, Math.random() < 0.5 ? 1 : 2, this.bots, botLoads);
       this.writeSnapshot();
       localStorage.setItem(key, JSON.stringify({ ...data, active: this.ticket }));
     }
+  }
+  selectLoad(id: string) {
+    if (p.loadId !== "" || !findLoad(id)) return false;
+    this.current();
+    p.loadId = id;
+    try {
+      this.writeSnapshot();
+    } catch (error) {
+      p.loadId = "";
+      throw error;
+    }
+    return true;
   }
   private writeSnapshot() {
     localStorage.setItem(slot, JSON.stringify({

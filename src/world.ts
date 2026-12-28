@@ -1,16 +1,17 @@
 import { sapporoLayout, sapporoInfo } from "./sapporo.ts";
 import { okinawaLayout, okinawaInfo } from "./okinawa.ts";
-import { egyptLayout, egyptInfo, egyptHeights, egyptCrypt } from "./egypt.ts";
+import { schoolLayout, schoolInfo, schoolDoors, schoolStairs } from "./school.ts";
+import { egyptLayout, egyptInfo, egyptHeights, egyptCrypt, inTunnel, onMidStairs, midStairs } from "./egypt.ts";
 
 // タイトルで選んだマップ。切り替えるとページを読み込み直す
-export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド", okinawa: "沖縄・万座ビーチ", egypt: "古代エジプト・全盛期" };
+export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド", okinawa: "沖縄・万座ビーチ", egypt: "古代エジプト・全盛期", school: "ミッドナイトのとある中学校" };
 export const mapStorageKey = "nagima.map";
 function storedMap(): keyof typeof mapNames {
   try {
     const online = typeof location !== "undefined" && new URLSearchParams(location.search).get("arena");
-    if (online === "sapporo" || online === "ascent" || online === "okinawa" || online === "egypt") return online;
+    if (online === "sapporo" || online === "ascent" || online === "okinawa" || online === "egypt" || online === "school") return online;
     const saved = localStorage.getItem(mapStorageKey);
-    return saved === "sapporo" || saved === "okinawa" || saved === "egypt" ? saved : "ascent";
+    return saved === "sapporo" || saved === "okinawa" || saved === "egypt" || saved === "school" ? saved : "ascent";
   } catch {
     return "ascent";
   }
@@ -120,10 +121,12 @@ const ascentLayout = [
 ];
 
 export const layout = mapId === "sapporo" ? sapporoLayout : mapId === "okinawa" ? okinawaLayout
-  : mapId === "egypt" ? egyptLayout : ascentLayout;
+  : mapId === "egypt" ? egyptLayout : mapId === "school" ? schoolLayout : ascentLayout;
 export const mapSize = layout.length;
 const half = mapSize / 2;
 const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1, C: 1.6, c: 1, P: 1.9, "|": 4.6, T: 2.4, ...egyptHeights };
+// 学校は天井の高さに合わせる
+if (mapId === "school") Object.assign(heightsByChar, { "#": 3.2, H: 2.2, M: 1.9, o: 0.9 });
 let cryptState = false,
   cryptVersion = -1,
   cryptReady = false;
@@ -139,9 +142,22 @@ function stairHeight(x: number, z: number, radius: number) {
   }
   return 0;
 }
-export function groundAt(x: number, z: number, r = 0) {
+export function groundAt(x: number, z: number, r = 0, y = Infinity) {
   if (mapId === "okinawa") return stairHeight(x, z, r);
-  if (mapId === "egypt") return cryptOpen() && inCrypt(x, z) ? cryptHeight(x, z, r) : 0;
+  if (mapId === "egypt") {
+    if (onMidStairs(x, z) && x - r >= midStairs[0] && x + r <= midStairs[1])
+      return (-egyptCrypt.depth * (midStairs[3] - z)) / (midStairs[3] - midStairs[2]);
+    if (y <= -0.25 && inTunnel(x, z)) {
+      if (
+        r &&
+        !(inTunnel(x - r, z - r) && inTunnel(x + r, z - r) && inTunnel(x - r, z + r) && inTunnel(x + r, z + r))
+      )
+        return 0;
+      if (!inCrypt(x, z) || x - r < egyptCrypt.x0) return -egyptCrypt.depth;
+      return cryptHeight(x, z, r);
+    }
+    return cryptOpen() && inCrypt(x, z) ? cryptHeight(x, z, r) : 0;
+  }
   if (mapId !== "sapporo") return 0;
   const { from, to, height } = sapporoInfo.slope,
     t = Math.max(0, Math.min(1, (from - z) / (from - to)));
@@ -167,8 +183,6 @@ export function cryptOpen() {
     cryptState = state;
     Object.assign(egyptInfo.sites[1], state ? egyptCrypt.cryptSite : egyptCrypt.surfaceSite);
     routes = state ? cryptRoutes : flatRoutes;
-    raised.length = 0;
-    if (state) raised.push([-Infinity, Infinity, -Infinity, Infinity, 0]);
   }
   return cryptState;
 }
@@ -257,19 +271,43 @@ const ascentInfo = {
 };
 
 export const mapInfo = mapId === "sapporo" ? sapporoInfo : mapId === "okinawa" ? okinawaInfo
-  : mapId === "egypt" ? egyptInfo : ascentInfo;
+  : mapId === "egypt" ? egyptInfo : mapId === "school" ? schoolInfo : ascentInfo;
 // 戦術上はA/Bの2サイトのまま、設置判定と地図には開放された地下も加える。
 const egyptSites = [egyptInfo.sites[0], egyptCrypt.surfaceSite];
 const egyptOpenSites = [...egyptSites, egyptCrypt.cryptSite];
-export function plantSites() {
+export function plantSites(y = 0) {
   if (mapId !== "egypt") return mapInfo.sites;
-  return cryptOpen() ? egyptOpenSites : egyptSites;
+  return cryptOpen() || y < -0.25 ? egyptOpenSites : egyptSites;
 }
-export function inPlantSite(x: number, z: number) {
-  return plantSites().some(site =>
+// 沖縄の海の家：ベランダと階段上の踊り場にも設置できる（階段の途中は除く）
+function onVeranda(x: number, z: number, y: number) {
+  if (mapId !== "okinawa" || y < 2.65) return false;
+  return mapFloor(x, z, 1) !== undefined || okinawaInfo.stairs.some(([, top, end, z0, z1]) =>
+    x >= Math.min(top, end) && x <= Math.max(top, end) && z >= z0 && z <= z1);
+}
+export function inPlantSite(x: number, z: number, y = 0) {
+  return onVeranda(x, z, y) || plantSites(y).some(site =>
     Math.abs(x - site.x) < site.half && Math.abs(z - site.z) < site.half);
 }
-export function area(x: number, z: number) {
+// 同じ平面座標を共有する階だけ、マップ上で切り替える。
+export function mapLayer({ x, y, z }: { x: number; y: number; z: number }) {
+  if (mapId === "egypt" && y < -0.25) return -1;
+  if (mapId === "okinawa" && y >= 2.65 && mapFloor(x, z, 1) !== undefined) return 1;
+  return 0;
+}
+export const upperDecks = okinawaInfo.decks.filter(d => d[4] === 2.4);
+export function mapFloor(x: number, z: number, layer: number) {
+  if (layer === -1 && mapId === "egypt")
+    return inTunnel(x, z) ? groundAt(x, z, 0, -egyptCrypt.depth) : undefined;
+  if (layer === 1 && mapId === "okinawa")
+    return upperDecks.find(([cx, cz, w, d]) => Math.abs(x - cx) <= w / 2 && Math.abs(z - cz) <= d / 2)?.[5];
+  if (layer !== 0) return undefined;
+  const y = floorAt(x, z);
+  return mapId === "egypt" && y < -0.25 ? undefined : y;
+}
+
+export function area(x: number, z: number, y = 0) {
+  if (mapId === "egypt" && y < -0.25) return inCrypt(x,z) ? "B 地下墓室" : x < 5 ? "MID 地下" : "B 地下通路";
   const c = Math.floor(x + half),
     r = Math.floor(z + half),
     zone = mapInfo.zones.find((v) => c >= v[1] && c <= v[2] && r >= v[3] && r <= v[4]);
@@ -324,7 +362,7 @@ function wallSurface(x: number, z: number, r: number, limit: number, ceiling: bo
 }
 
 export function topAt(x: number, z: number, r: number, limit = Infinity) {
-  const ground = groundAt(x, z, r);
+  const ground = groundAt(x, z, r, limit);
   const surface = wallSurface(x, z, r, limit, false),
     floor = ground < 0 && surface <= 0 ? ground : Math.max(ground, surface);
   // 屋根やベランダの上は、高さを指定して調べた時だけ床になる（経路やピンは下を使う）
@@ -332,7 +370,15 @@ export function topAt(x: number, z: number, r: number, limit = Infinity) {
   return solidsAt(x, z, r).reduce((top, s) => (limit >= s[5] - 1e-6 ? Math.max(top, s[5]) : top), floor);
 }
 
+function tunnelRoof(x: number, z: number, r: number) {
+  const c = egyptCrypt;
+  return (
+    !onMidStairs(x, z, r) && !(cryptOpen() && x - r >= c.x0 && x + r <= c.x1 && z - r >= c.z0 && z + r <= c.z1)
+  );
+}
+
 export function ceilingAt(x: number, z: number, r: number, head: number) {
+  if (mapId === "egypt" && head <= -0.25 + 1e-6 && tunnelRoof(x,z,r)) return -0.25;
   const wall = brokenList.length ? wallSurface(x, z, r, head - 1e-7, true) : Infinity;
   return solidsAt(x, z, r).reduce((low, s) => (head - 1e-6 <= s[4] ? Math.min(low, s[4]) : low), wall);
 }
@@ -351,7 +397,8 @@ export const platforms: {
 
 // 下をくぐれる足場（給油所の屋根、海の家のベランダと手すり）
 const solids =
-  mapId === "sapporo" ? [sapporoInfo.canopy] : mapId === "okinawa" ? okinawaInfo.decks : [];
+  mapId === "sapporo" ? [sapporoInfo.canopy] : mapId === "okinawa" ? okinawaInfo.decks
+    : ([] as [number, number, number, number, number, number][]);
 // 当たり判定は毎フレーム何度も呼ぶので、配列を作らずに調べる
 const solidsAt = (x: number, z: number, r: number) => {
   let found: typeof solids | undefined;
@@ -363,7 +410,7 @@ const noSolids: typeof solids = [];
 
 // 地面が 0 より高い範囲 [x最小, x最大, z最小, z最大, 高さ]。射線はこの中だけを調べる
 type Raised = [number, number, number, number, number];
-const raised: Raised[] =
+const raised: Raised[] = mapId === "egypt" ? [[-Infinity, Infinity, -Infinity, Infinity, 0]] :
   mapId === "sapporo"
     ? [[-Infinity, Infinity, -Infinity, sapporoInfo.slope.from, sapporoInfo.slope.height]]
     : mapId === "okinawa"
@@ -394,8 +441,9 @@ function terrainRay(x: number, y: number, z: number, dx: number, dy: number, dz:
     else if (dy < 0) from = Math.max(from, (h - y) / dy);
     else if (y >= h) continue;
     if (from >= to) continue;
-    const under = (t: number) => y + dy * t < groundAt(x + dx * t, z + dz * t) - 1e-4;
-    for (let last = from, t = from + 1e-4; ; last = t, t = Math.min(to, t + 0.2)) {
+    const under = (t: number) => y + dy * t < groundAt(x + dx * t, z + dz * t, 0, y + dy * t) - 1e-4;
+    const step = mapId === "egypt" ? 0.15 / Math.max(1, Math.hypot(dx, dy, dz)) : 0.2;
+    for (let last = from, t = from + 1e-4; ; last = t, t = Math.min(to, t + step)) {
       if (under(t)) {
         for (let i = 0; i < 8; i++) {
           const mid = (last + t) / 2;
@@ -410,6 +458,23 @@ function terrainRay(x: number, y: number, z: number, dx: number, dy: number, dz:
   return hit;
 }
 
+// 学校の扉。開いている扉のビットが1。閉じた扉は壁と同じく移動・弾・視線を止める
+let doorMask = -1;
+export function setDoors(mask: number) {
+  if (mapId !== "school" || mask === doorMask) return;
+  doorMask = mask;
+  solids.length = 0;
+  schoolDoors.forEach(([x, z, w, d], i) => {
+    if (!(mask & (1 << i))) solids.push([x, z, w, d, 0, 2.4]);
+  });
+}
+export const doorOpen = (i: number) => (doorMask & (1 << i)) !== 0;
+// 学校の階段に入ったら、移動先を返す
+export function stairExit(x: number, z: number) {
+  if (mapId !== "school") return undefined;
+  return schoolStairs.find((s) => x >= s.x0 && x < s.x1 && z >= s.z0 && z < s.z1);
+}
+
 export function blocked(
   x: number,
   z: number,
@@ -422,7 +487,12 @@ export function blocked(
   // 階段と踊り場の横からは登れない
   if (mapId === "okinawa" && stairHeight(x, z, r) > y + 0.3) return true;
   // 地下墓室の壁は地面の高さで表す
-  if (mapId === "egypt" && groundAt(x, z, r) > y + 0.3) return true;
+  if (mapId === "egypt") {
+    const floor = groundAt(x, z, r, y);
+    if (floor > y + 0.3) return true;
+    // 着地や段差補正で足が上がる分も含めて、頭が天井を越えないか調べる。
+    if (y < -0.3 && Math.max(y, floor) + height > -0.25 + 1e-6 && tunnelRoof(x, z, r)) return true;
+  }
   const surface = wallSurface(x, z, r, y + height - 1e-7, false);
   return surface > 0 && surface > y + 1e-7;
 }
@@ -929,7 +999,7 @@ export const pz = (i: number) => Math.floor(i / N) - half + 0.5;
 for (let i = 0; i < L; i++) {
   const kind = layout[Math.floor(i / N)][i % N];
   jumpCells[i] = +(mapId === "egypt" ? "oMH^sJbqS".includes(kind) : mapId === "okinawa" && kind === "o");
-  open[i] = +(jumpCells[i] || !blocked(px(i), pz(i)));
+  open[i] = +(!(mapId === "egypt" && onMidStairs(px(i), pz(i))) && (jumpCells[i] || !blocked(px(i), pz(i))));
 }
 
 const heights = Array.from(open, (_, i) =>
@@ -951,6 +1021,17 @@ for (let goal = 0; goal < L; goal++) {
   for (let j = 0; j < end; j++) {
     const a = queue[j];
 
+    if (mapId === "school") {
+      // 階段の出口 a へは、相手側の階段マスから移れる
+      for (const s of schoolStairs) {
+        if (cell(s.tx, s.tz) !== a) continue;
+        for (let t = 0; t < L; t++)
+          if (passable[t] && routes[base + t] < 0 && stairExit(px(t), pz(t)) === s) {
+            routes[base + t] = a;
+            queue[end++] = t;
+          }
+      }
+    }
     for (let k = 0; k < 4; k++) {
       const b = a + offsets[k];
 
@@ -958,6 +1039,8 @@ for (let goal = 0; goal < L; goal++) {
         b < 0 ||
         b >= L ||
         !passable[b] ||
+        // 階段マスから歩いて次へ進むことはできない（入った瞬間に移動する）
+        (mapId === "school" && !!stairExit(px(b), pz(b))) ||
         Math.abs(heights[a] - heights[b]) > (jumpCells[a] || jumpCells[b] ? botMaxRise : k < 2 ? 0.81 : 0.21) ||
         routes[base + b] >= 0 ||
         Math.abs(px(a) - px(b)) > 1
@@ -972,10 +1055,35 @@ for (let goal = 0; goal < L; goal++) {
 }
 }
 buildRoutes(flatRoutes, open);
-const cryptSeals = walls.filter((w) => w.kind === "Q");
+setDoors(0); // 経路は扉が開いた状態で作ってから閉める（ボットは開けて通る）
+const cryptSeals = walls.filter((w) => w.kind === "Q").sort((a, b) => a.x - b.x);
+
+export function sealProgress(i: number) {
+  return Math.min(1, brokenShare(cryptSeals[i]) / egyptCrypt.open);
+}
+
+// 墓室の北壁に命中した時だけ、対応する地上の封印を上から削る。
+// 同じボクセルを使うので、地上からの攻撃・壁の同期・ラウンドリセットと共通。
+export function strikeCryptSeal(x: number, y: number, z: number, radius: number, power: number) {
+  const { seals, z0 } = egyptCrypt;
+  if (mapId !== "egypt" || Math.abs(z - z0) > 0.002 || Math.abs(y - seals.y) > seals.size / 2) return false;
+  const i = seals.xs.findIndex(cx => Math.abs(x - cx) <= seals.size / 2);
+  if (i < 0 || sealProgress(i) >= 1) return false;
+  const b = cryptSeals[i];
+  for (let py = (Math.round(b.h / VOXEL) - 0.5) * VOXEL; py > 0; py -= VOXEL)
+    for (let px = b.x - b.w / 2 + VOXEL / 2; px < b.x + b.w / 2; px += VOXEL)
+      for (let pz = b.z - b.d / 2 + VOXEL / 2; pz < b.z + b.d / 2; pz += VOXEL)
+        if (!isBroken(px, py, pz)) return carve(px, py, pz, radius, power);
+  return false;
+}
+
 if (mapId === "egypt") {
   buildRoutes(cryptRoutes, open.map((v, i) => (inCrypt(px(i), pz(i)) ? 0 : v)));
   cryptReady = true;
+}
+
+export function jumpCellAt(x: number, z: number) {
+  return !!jumpCells[Math.floor(z + half) * N + Math.floor(x + half)];
 }
 
 function cell(x: number, z: number) {
@@ -1327,8 +1435,54 @@ export const verandaSpots =
 
 // 経路探索は1階分しか扱えないので、階段の上り下りは中継点をたどる。
 // direct は経路探索を使わず直進する。null なら通常の移動でよい
-export function verandaStep(x: number, z: number, y: number, goalX: number, goalZ: number) {
+// 広間と屈曲部を順に通る。墓室の階段・石棺の手前で一度南側に回る。
+const tunnelPath = [
+  [-4.5, 14.6],
+  [-4.5, 0],
+  [11.5, -0.5],
+  [11.5, -5.75],
+  [21.5, -5.75],
+  [21.5, -10],
+];
+function tunnelSegment(x: number, z: number) {
+  let best = Infinity,
+    index = 0;
+  for (let i = 0; i < tunnelPath.length - 1; i++) {
+    const [a, b] = tunnelPath[i],
+      [c, d] = tunnelPath[i + 1];
+    const dx = c - a,
+      dz = d - b;
+    const t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz)));
+    const distance = Math.hypot(x - a - t * dx, z - b - t * dz);
+    if (distance < best) {
+      best = distance;
+      index = i;
+    }
+  }
+  return index;
+}
+
+export function verandaStep(x: number, z: number, y: number, goalX: number, goalZ: number, goalY = 0) {
   const to = (px: number, pz: number, direct = true) => ({ x: px, z: pz, direct });
+  if (mapId === "egypt") {
+    const open = cryptOpen();
+    const inside = y < -0.05 || onMidStairs(x, z);
+    const targetBelow = goalY < -0.05 || (open && inCrypt(goalX, goalZ));
+    const viaMid = (inside && (!open || !inCrypt(x, z))) || (targetBelow && (!open || !inCrypt(goalX, goalZ)));
+    if (viaMid) {
+      if (!inside && (Math.abs(x + 4.5) > 0.85 || z < 14 || z > 15.4)) return to(-4.5, 14.6, false);
+      const start = inside ? tunnelSegment(x, z) : 0;
+      const end = targetBelow ? tunnelSegment(goalX, goalZ) : -1;
+      if (start === end) return to(goalX, goalZ);
+      const dir = end > start ? 1 : -1;
+      let i = dir > 0 ? start + 1 : start;
+      if (Math.hypot(x - tunnelPath[i][0], z - tunnelPath[i][1]) < 0.55) {
+        if (start + dir === end) return targetBelow ? to(goalX, goalZ) : to(-4.5, 14.6);
+        i += dir;
+      }
+      return to(tunnelPath[i][0], tunnelPath[i][1]);
+    }
+  }
   if (cryptOpen()) {
     const c = egyptCrypt,
       lane = x < c.stairX,
@@ -1339,12 +1493,14 @@ export function verandaStep(x: number, z: number, y: number, goalX: number, goal
     if (down) return lane ? to(mid, c.z0 - 0.7) : to(mid, c.stairEnd + 1);
     if (!wanted) return null;
     return Math.abs(x - mid) < 0.8 && z > c.z0 - 1.3 && z <= c.z0
-      ? to(mid, c.stairEnd + 1) : to(mid, c.z0 - 0.7, false);
+      ? to(mid, c.stairEnd + 1)
+      : to(mid, c.z0 - 0.7, false);
   }
   if (!verandaSpots.length) return null;
   const landing = stairHeight(goalX, goalZ, actorRadius) >= 2.6;
-  const up = landing ? { x: goalX, z: goalZ } :
-    verandaSpots.find((p) => Math.hypot(p.x - goalX, p.z - goalZ) < 0.05);
+  const up = landing || (goalY >= 2.65 && mapFloor(goalX, goalZ, 1) !== undefined)
+    ? { x: goalX, z: goalZ }
+    : verandaSpots.find((p) => Math.hypot(p.x - goalX, p.z - goalZ) < 0.05);
   const k = x < 0 ? -1 : 1, // 今いる側の階段
     onDeck = y > 2.6 && Math.abs(x) > 17.9 && z >= -19 && z < -14.8,
     onStairs = y > 0.02 && groundAt(x, z) > 0.02;

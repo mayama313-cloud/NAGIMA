@@ -1,6 +1,8 @@
 import { mapId, mapNames } from "./world.ts";
 import { rankAt, readRank, selectMap, type Result } from "./ranked.ts";
-import { state, p, adr } from "./game.ts";
+import { loads, findLoad } from "./loads.ts";
+import { nadeNames } from "./grenade.ts";
+import { state, p, adr, actors, guns } from "./game.ts";
 const el = (id: string) => document.getElementById(id)!;
 
 let arena: HTMLIFrameElement | undefined;
@@ -45,11 +47,49 @@ export function setupTitle(music: (on: boolean) => void) {
   });
 }
 
+export function showLoadChoices(onSelect: (id: string) => void) {
+  const play = el("rankPlay") as HTMLButtonElement;
+  play.disabled = true;
+  el("rankLoads").hidden = false;
+  const list = el("loadChoices");
+  list.replaceChildren();
+  for (const load of loads) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-pressed", "false");
+    button.textContent = load.name;
+    const equipment = [
+      load.weapons.map(i => guns[i]).join(" / "),
+      load.armor.map(value => "AR " + value).join(" / "),
+      load.nades.map(i => nadeNames[i]).join(" / "),
+    ];
+    for (const text of equipment.filter(Boolean)) {
+      const line = document.createElement("small");
+      line.textContent = text;
+      button.append(line);
+    }
+    button.onclick = () => {
+      for (const other of list.querySelectorAll("button")) {
+        other.classList.toggle("on", other === button);
+        other.setAttribute("aria-pressed", String(other === button));
+      }
+      onSelect(load.name);
+      play.disabled = false;
+    };
+    list.append(button);
+  }
+  el("teamLoads").textContent = "味方　" + actors.filter(a => a !== p && a.team === p.team)
+    .map(a => findLoad(a.loadId)?.name).join("　/　");
+}
+
 export function showReady(resume: boolean) {
+  el("rankLoads").hidden = true;
   const data = readRank();
   el("rankTitle").textContent = mapNames[mapId];
   el("rankDetail").textContent = rankAt(data.rp).name + "　" + data.rp + " RP　 /　" +
     (resume ? "ROUND " + state.round + "　T " + state.t + " − " + state.ct + " CT" : "ランダムマップ　·　ボット戦");
+  const load = findLoad(p.loadId);
+  if (load) el("rankDetail").textContent += "　/　" + load.name;
   el("rankPlay").textContent = resume ? "戦闘に戻る" : "出撃する";
   el("rankBack").textContent = "中断してタイトルに戻る";
 }
@@ -63,6 +103,7 @@ export function showResult(result: Result) {
     mapNames[mapId] + "　" + ourScore + " − " + (state.t + state.ct - ourScore) +
     "　 /　 " + p.kills + " K　" + p.deaths + " D　" + Math.round(adr(p)) + " ADR") +
     (protectedLoss ? "　降格保護を使用" : "");
+  el("rankLoads").hidden = true;
   el("rankPlay").hidden = true;
   el("rankBack").textContent = "タイトルに戻る";
   el("rankGauge").hidden = false;

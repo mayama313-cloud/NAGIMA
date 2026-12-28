@@ -11,7 +11,7 @@ const labels: Record<string, string> = {
   ShiftLeft: "歩き",
   KeyR: "リロード",
   KeyF: "武器を拾う",
-  KeyG: "銃・投げものを落とす",
+  KeyG: "銃・投げもの・C4を落とす",
   Mouse0: "射撃",
   Mouse2: "AWP ズーム",
   WheelUp: "前の武器",
@@ -55,6 +55,7 @@ const defaults = {
   fullscreen: false,
   sgcircle: false,
   toxic: false,
+  darkness: 1,
 };
 const cfg = { ...defaults };
 const groups = [labels, dead];
@@ -152,6 +153,10 @@ el("reticle").insertAdjacentHTML(
 );
 el("reticle").insertAdjacentHTML(
   "beforebegin",
+  '<label>ミッドナイトのとある学校の暗さ<input id="darkness" type="range" min="0" max="1" step="0.1"><output></output></label>',
+);
+el("reticle").insertAdjacentHTML(
+  "beforebegin",
   '<label>SG所持中は拡散範囲の円にする<input id="sgcircle" type="checkbox"></label>',
 );
 el("reticle").insertAdjacentHTML(
@@ -187,6 +192,7 @@ const preview = (el("preview") as HTMLCanvasElement).getContext("2d")!;
 function refresh() {
   input.sens = cfg.sens;
   input.mult = cfg.mult;
+  input.darkness = cfg.darkness;
   volume(cfg.vol);
   if (!cfg.fullscreen && document.fullscreenElement)
     document.exitFullscreen().catch(() => {});

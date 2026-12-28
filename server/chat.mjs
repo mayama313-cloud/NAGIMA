@@ -26,14 +26,22 @@ export function createRoomChat({ g, world }, seats, random = Math.random) {
   const perspectives = new Map(seats.map((seat) => {
     const chat = createChat(toxic, random, challenge, spoke);
     chat.onMessage(broadcast);
-    return [seat, { chat, nextSend: 0 }];
+    return [seat, { chat, nextSend: 0, nextPin: 0 }];
   }));
   let previous = [];
   return {
     receive(seat, data, now) {
       const view = perspectives.get(seat);
-      if (data.length > 1024 || now < view.nextSend) return;
+      if (data.length > 1024) return;
       const msg = JSON.parse(data);
+      if (msg?.type === "pin") {
+        if (now < view.nextPin || msg.round !== state.round || !["go", "alert"].includes(msg.kind) ||
+            ![msg.x, msg.y, msg.z].every(Number.isFinite) || Math.abs(msg.y) > 64) return;
+        view.nextPin = now + 150;
+        g.addMapPing(msg.kind, msg.x, msg.z, msg.y, actors[seat.id]);
+        return;
+      }
+      if (now < view.nextSend) return;
       if (msg?.type !== "chat" || typeof msg.text !== "string" ||
           (msg.channel !== "all" && msg.channel !== "team")) return;
       const text = msg.text.replace(/[\x00-\x1f\x7f]/g, " ").trim();

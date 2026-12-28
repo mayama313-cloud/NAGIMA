@@ -14,7 +14,7 @@ function scenario(team = 2, opponents = 1, site = 0) {
     Object.assign(a, { team: 3 - team, safe: 20000, x: -20, z: 20, y: 0 });
   }
   return Object.assign(actors[1], {
-    team, safe: 0, x, z, y: floorAt(x, z), vy: 0, gun: 2,
+    team, hasKit: team === 2, safe: 0, x, z, y: floorAt(x, z), vy: 0, gun: 2,
     primaryGun: -1, sideGun: 2, nade: -1, armor: 0, armorCost: 0,
   });
 }
@@ -34,6 +34,56 @@ test("a crouched defender slows down and stands back up while approaching the bo
   for (let i = 0; i < 12; i++) stepSpeed();
   assert.ok(bot.eye > 1.55);
   assert.ok(Math.abs(stepSpeed() - movementTuning.runSpeed) < 1e-6);
+});
+
+function checkEquip(bot) {
+  const item = bot.team === 1 ? "bombEquipped" : "kitEquipped";
+  assert.equal(bot[item], true);
+  assert.equal(bot.use, 0);
+  assert.ok(bot.switchTicks > 0);
+  const ammo = bot.ammo[bot.gun];
+  for (let i = 0; i < 16; i++) {
+    assert.equal(bot.use, 0);
+    tick();
+  }
+  assert.equal(bot[item], true);
+  assert.equal(bot.ammo[bot.gun], ammo);
+  assert.equal(bot.use, 1);
+}
+
+for (const team of [1, 2]) {
+  test("bots equip before " + (team === 1 ? "planting" : "defusing") + " and stow on completion", () => {
+    const bot = scenario(team);
+    assert.ok(!bot.bombEquipped && !bot.kitEquipped);
+    tick();
+    checkEquip(bot);
+    const ticks = (team === 1 ? 3 : 5) * 128;
+    for (let i = 1; i < ticks - 1; i++) tick();
+    assert.equal(bot.use, ticks - 1);
+    tick();
+    assert.ok(!bot.bombEquipped && !bot.kitEquipped);
+    if (team === 1) assert.ok(s.planted);
+    else assert.equal(s.winner, 2);
+  });
+
+  test("leaving range cancels the held item for team " + team, () => {
+    const bot = scenario(team);
+    tick();
+    checkEquip(bot);
+    Object.assign(bot, { x: 0, z: 19, y: 0 });
+    tick();
+    assert.ok(!bot.bombEquipped && !bot.kitEquipped);
+    assert.equal(bot.use, 0);
+    assert.ok(bot.switchTicks > 0);
+  });
+}
+
+test("a bot missing its kit cannot start a defuse", () => {
+  const bot = scenario();
+  bot.hasKit = false;
+  for (let i = 0; i < 32; i++) tick();
+  assert.equal(bot.kitEquipped, false);
+  assert.equal(bot.use, 0);
 });
 
 function drop(gun, dx) {
@@ -63,9 +113,9 @@ test("a detour is abandoned when time runs short or another player takes the dro
     tick();
     assert.equal(bot.use, 0);
     if (taken) droppedWeapons.length = 0;
-    else s.time = 641;
+    else s.time = 641 + 16;
     tick();
-    assert.equal(bot.use, 1);
+    checkEquip(bot);
     finishDefuse();
     assert.equal(bot.primaryGun, -1);
   }
@@ -74,7 +124,7 @@ test("a detour is abandoned when time runs short or another player takes the dro
 test("an ongoing defuse continues through new drops and visible enemies", () => {
   const bot = scenario();
   tick();
-  assert.equal(bot.use, 1);
+  checkEquip(bot);
   drop(1, 0);
   Object.assign(actors[0], { safe: 0, x: bot.x, z: bot.z - 1, y: bot.y });
   bot.yaw = 0;
@@ -94,7 +144,8 @@ test("save requires a three-player deficit, 4000 in equipment and income below 4
       bot.cash = 9000;
       s.round = round;
       tick();
-      assert.equal(bot.use, save ? 0 : 1, JSON.stringify({team, opponents, gun, round}));
+      if (save) assert.ok(!bot.bombEquipped && !bot.kitEquipped && !bot.use);
+      else checkEquip(bot);
     }
   }
 });
@@ -106,7 +157,7 @@ test("save counts the sidearm, remaining armor and grenade and ends if odds impr
   assert.equal(bot.use, 0);
   actors[4].hp = 0;
   tick();
-  assert.equal(bot.use, 1);
+  checkEquip(bot);
   const other = scenario(2, 4);
   Object.assign(other, { primaryGun: 5, sideGun: 3, nade: 0 });
   tick();
@@ -133,12 +184,12 @@ test("a saving carrier leaves the bomb for a teammate who can still attack", () 
   tick();
   assert.equal(s.carrier, mate.id);
   tick();
-  assert.equal(mate.use, 1);
+  checkEquip(mate);
 });
 
 test("a last-second retake starts immediately even with a threat and an upgrade nearby", () => {
   const bot = scenario();
-  s.time = 640;
+  s.time = 640 + 16;
   drop(1, 0);
   Object.assign(actors[0], { safe: 0, x: bot.x, z: bot.z - 1, y: bot.y });
   bot.yaw = 0;
