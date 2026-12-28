@@ -88,10 +88,11 @@ export function readRank(): RecordData {
   if (!Number.isSafeInteger(data.rp) || data.rp < 0) throw Error("Invalid rating");
   return data;
 }
-export function selectMap(data: RecordData) {
-  const pool = Object.keys(mapNames) as Ticket["map"][];
-  return data.active ? (pool.includes(data.active.map) ? data.active.map : pool[0])
-    : pool[Math.floor(Math.random() * pool.length)];
+const rankedMaps: Ticket["map"][] = ["ascent", "sapporo", "okinawa", "egypt"];
+export function selectMap(data: RecordData, random = Math.random) {
+  // プール変更前に開始した試合は、保存時のマップで再開する。
+  if (data.active) return Object.hasOwn(mapNames, data.active.map) ? data.active.map : rankedMaps[0];
+  return rankedMaps[Math.floor(random() * rankedMaps.length)];
 }
 
 // Preserve collections, ammo arrays and non-finite AI sentinels across JSON.

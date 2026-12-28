@@ -8,6 +8,14 @@ import { mapId, mapNames, walls, drill, brokenList } from "../src/world.ts";
 import { makeNade, nades, FRAG } from "../src/grenade.ts";
 import { setupTitle, inArena, showResult } from "../src/rankUI.ts";
 
+test("new ranked games draw from four maps and existing school saves still resume", () => {
+  const data = { rp: 0, protectedLoss: false };
+  const draws = [0, 0.25, 0.5, 0.75, 0.999999];
+  assert.deepEqual(draws.map(n => selectMap(data, () => n)),
+    ["ascent", "sapporo", "okinawa", "egypt", "egypt"]);
+  assert.equal(selectMap({ ...data, active: { id: "old", map: "school" } }), "school");
+});
+
 test("rank boundaries, protection, promotion and floor", () => {
   const names = ["ブロンズ", "シルバー", "ゴールド", "エメラルド", "アクアマリン", "ルビー", "カナ"];
   for (const [i, rp] of [0, 100, 200, 300, 450, 600, 700].entries()) {

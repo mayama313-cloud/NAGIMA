@@ -9,6 +9,30 @@ import {
   canMoveTo,
 } from "../src/world.ts";
 
+test("Sapporo cars follow the slope in both directions but retain the hood-to-roof step", async () => {
+  const location = globalThis.location;
+  try {
+    globalThis.location = { search: "?arena=sapporo" };
+    const world = await import("../src/world.ts?sapporo-cars");
+    for (const center of [-22, 23]) {
+      for (const offset of [-1.5, 0, 1.5]) {
+        const x = center + offset;
+        let y = world.floorAt(x, -14.25);
+        for (let i = 1; i <= 60; i++) {
+          const z = -15.75 + Math.abs(30 - i) * 0.05;
+          assert.ok(world.canMoveTo(x, z, y), `blocked at ${x}, ${z}`);
+          y = world.floorAt(x, z, y);
+          assert.equal(y, world.groundAt(x, z) + (offset === 0 ? 1.6 : 1));
+        }
+        if (offset) assert.equal(world.canMoveTo(center + offset * 0.8, -14.25, y), false);
+      }
+    }
+  } finally {
+    if (location === undefined) delete globalThis.location;
+    else globalThis.location = location;
+  }
+});
+
 function solo() {
   start(false, 1);
   state.count = 1;

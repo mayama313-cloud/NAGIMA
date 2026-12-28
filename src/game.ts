@@ -379,6 +379,8 @@ class Actor {
   navGoalX = NaN;
   navGoalZ = NaN;
   navStuckTicks = 0;
+  passing?: { id: number; side: number; tick: number; ux: number; uz: number; shared: boolean };
+  fireDetour?: { x: number; z: number; side: number };
   navDetourUntil = 0;
   navDetourX = 0;
   navDetourZ = 0;
@@ -1351,6 +1353,8 @@ function spawn(a: Actor) {
   a.stance = a.stanceUntil = a.duoCooldown = a.ambushUntil = 0;
   a.stanceTarget = -1;
   a.stanceSpot = a.duo = a.ambush = a.rally = undefined;
+  a.passing = undefined;
+  a.fireDetour = undefined;
   a.recoveredBomb = false;
   a.navGoalX = a.navGoalZ = NaN;
   a.navStuckTicks = a.navDetourUntil = 0;
@@ -1477,7 +1481,7 @@ export function start(bomb: boolean, team: number, rolls?: BotLevels[], botLoads
   }
   round();
 }
-const baseSpread = [0.002, 0.0, 0.02, 0.0045, 0.023, 0.001, 0.0006, 0.004];
+const baseSpread = [0.002, 0.0, 0.02, 0.0045, 0.13, 0.001, 0.0006, 0.004];
 
 function clearBotScope(a: Actor) {
   a.sniperScopeTarget = -1;
@@ -2116,7 +2120,12 @@ function dodgeNade(a: Actor) {
       return true;
     }
     const explosive = n.type === FRAG || n.type === REMOTE;
-    if (distance > (explosive ? 8 : nadeTuning.fireRadius + 1.2)) continue;
+    // 危険圏を一歩出ただけで元の進路へ戻ると、境界で毎フレーム反転する。
+    const radius = explosive ? 8 : nadeTuning.fireRadius + 1.2;
+    if (distance > radius + (a.dodgeId === n.id ? 0.8 : 0)) {
+      if (a.dodgeId === n.id) a.dodgeId = -1;
+      continue;
+    }
     if (a.dodgeId !== n.id) {
       a.dodgeId = n.id;
       const spot = explosive ? retreatSpot(a, land) : undefined;
@@ -2377,6 +2386,14 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
   if (a === p) {
     ({ vx: a.vx, vz: a.vz, running } = playerVelocity(a.yaw, grounded, true, dt));
   } else {
+    if (v && zones.length && a.target < 0 && s.tick >= a.strafeUntil) {
+      const safe = skirtFire(a, x, z);
+      if (safe) {
+        x = safe.x;
+        z = safe.z;
+        a.passing = undefined;
+      }
+    }
     // 解除・回避などが走行を指定しても、しゃがみ中や低い天井の下では加速させない。
     if (botCrouching(a) || a.eye < 1.3) v = Math.min(v, movementTuning.crouchSpeed);
     running = v > movementTuning.walkSpeed;
@@ -2576,6 +2593,93 @@ function crossJumpStep(a: Actor, dx: number, dz: number, speed: number) {
   move(a, dx, dz, speed);
   return true;
 }
+// 炎から退避した直後に同じ経路で戻ると、後続も境界で足止めされる。
+// 炎に向かう成分だけを取り除き、縁に沿って安全な側へ進む。
+function skirtFire(a: Actor, ux: number, uz: number) {
+  for (const fire of zones) {
+    if (fire.type !== MOLOTOV || Math.abs(floorAt(a.x, a.z, a.y) - fire.y) >= 1) continue;
+    const dx = fire.x - a.x, dz = fire.z - a.z;
+    const distance = Math.hypot(dx, dz);
+    if (!distance || distance >= fire.r + 0.65) continue;
+    const detour = a.fireDetour;
+    const continuing = detour?.x === fire.x && detour.z === fire.z;
+    if (dx * ux + dz * uz <= 0) continue;
+    const side = continuing ? detour.side : dx * uz - dz * ux < 0 ? -1 : 1;
+    for (const sign of [side, -side]) {
+      const x = -dz * sign / distance, z = dx * sign / distance;
+      if (!canMoveTo(a.x + x * 0.2, a.z + z * 0.2, a.y, bodyHeight(a))) continue;
+      a.fireDetour = { x: fire.x, z: fire.z, side: sign };
+      return { x, z };
+    }
+    return { x: 0, z: 0 };
+  }
+  a.fireDetour = undefined;
+}
+
+// 通常経路・階段・爆弾回収で共通。先に横へ避けた側がすれ違うまで担当する。
+function moveAlongRoute(a: Actor, x: number, z: number, speed: number) {
+  const length = Math.hypot(x, z);
+  if (!length || a.vy !== 0) return move(a, x, z, speed);
+  let ux = x / length, uz = z / length;
+  const clearance = actorRadius * 2 + 0.08;
+  const pass = a.passing;
+  let blocker: Actor | undefined;
+  // マス境界で中継点が切り替わっても、すれ違うまでは同じ相手と進行軸を使う。
+  if (pass && pass.tick >= s.tick - 1) {
+    const b = actors[pass.id];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    if (b.hp > 0 && b.id < s.count && Math.abs(a.y - b.y) <= 1.4 &&
+        dx * pass.ux + dz * pass.uz > 0 && Math.hypot(dx, dz) < 1.9) {
+      ux = pass.ux;
+      uz = pass.uz;
+      if (Math.abs(dx * uz - dz * ux) < clearance) blocker = b;
+      else if (actorCanMoveTo(a, a.x + ux * 0.1, a.z + uz * 0.1)) {
+        pass.tick = s.tick;
+        return move(a, ux, uz, speed);
+      }
+    }
+  }
+  let nearest = 1.45;
+  if (!blocker) for (const b of actors) {
+    if (b === a || b.id >= s.count || b.hp <= 0 || b.team !== a.team ||
+        Math.abs(a.y - b.y) > 1.4) continue;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const ahead = dx * ux + dz * uz;
+    if (ahead <= 0 || ahead > Math.min(length + clearance, nearest) ||
+        Math.abs(dx * uz - dz * ux) >= clearance) continue;
+    if (b.passing?.id === a.id && b.passing.tick >= s.tick - 1 && !b.passing.shared) continue;
+    if (b.vx * ux + b.vz * uz >= speed - 0.1 && ahead > clearance) continue;
+    blocker = b;
+    nearest = ahead;
+  }
+  if (!blocker) return move(a, x, z, speed);
+
+  const dx = blocker.x - a.x, dz = blocker.z - a.z;
+  const offset = dx * uz - dz * ux;
+  const preferred = pass?.id === blocker.id && pass.tick >= s.tick - 1
+    ? pass.side : offset < -0.025 ? -1 : 1;
+  // 片方だけで幅を確保できない狭い通路では、双方が少しずつ端へ寄る。
+  for (const shared of [false, true]) {
+    for (const side of [preferred, -preferred]) {
+      if (shared && side * offset < -0.02) continue;
+      // 相手側を横切る場合は接線に沿って回り込む。
+      const tangent = offset * side < 0;
+      const gap = Math.hypot(dx, dz);
+      const sx = (tangent ? -dz / gap : -uz) * side;
+      const sz = (tangent ? dx / gap : ux) * side;
+      const step = speed * physicsDt;
+      const reach = shared ? step : Math.max(step, clearance - offset * side);
+      if (![step, reach / 2, reach].every(d => {
+        const tx = a.x + sx * d, tz = a.z + sz * d;
+        return actorCanMoveTo(a, tx, tz) && Math.abs(floorAt(tx, tz, a.y) - a.y) <= 0.22;
+      })) continue;
+      a.passing = { id: blocker.id, side, tick: s.tick, ux, uz, shared };
+      return move(a, sx, sz, speed);
+    }
+  }
+  move(a, x, z, speed);
+}
+
 function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
   deployment?: "ctHold" | "tSpawn" | "flank" | "ping", goalY?: number) {
   const bombGoal = s.bomb && s.carrier < 0 && goalX === s.bx && goalZ === s.bz;
@@ -2585,7 +2689,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
     const dx = stair.x - a.x,
       dz = stair.z - a.z;
     if (Math.hypot(dx, dz) < 0.12) move(a, 0, 0, 0);
-    else if (mapId !== "egypt" || a.y < 0 || !crossJumpStep(a, dx, dz, speed)) move(a, dx, dz, speed);
+    else if (mapId !== "egypt" || a.y < 0 || !crossJumpStep(a, dx, dz, speed)) moveAlongRoute(a, dx, dz, speed);
     return true;
   }
   if (stair) {
@@ -2605,6 +2709,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
       Math.hypot(goalX - a.navGoalX, goalZ - a.navGoalZ) > 0.75) {
     a.navGoalX = goalX;
     a.navGoalZ = goalZ;
+    a.passing = undefined;
     a.navStuckTicks = a.navDetourUntil = 0;
   }
 
@@ -2787,13 +2892,14 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
       return true;
     }
   }
-  if (!actorCanMoveTo(a, a.x, probeZ) && Math.abs(moveX) > 0.02)
+  if (!canMoveTo(a.x, probeZ, a.y, bodyHeight(a)) && Math.abs(moveX) > 0.02)
     moveZ = 0;
-  else if (!actorCanMoveTo(a, probeX, a.z) && Math.abs(moveZ) > 0.02)
+  else if (!canMoveTo(probeX, a.z, a.y, bodyHeight(a)) && Math.abs(moveZ) > 0.02)
     moveX = 0;
   const beforeDistance = Math.hypot(targetX - a.x, targetZ - a.z);
-  move(a, moveX, moveZ, speed);
-  if (beforeDistance - Math.hypot(targetX - a.x, targetZ - a.z) < 0.002) {
+  moveAlongRoute(a, moveX, moveZ, speed);
+  if (a.passing?.tick === s.tick) a.navStuckTicks = 0;
+  else if (beforeDistance - Math.hypot(targetX - a.x, targetZ - a.z) < 0.002) {
     if (++a.navStuckTicks >= 24) {
       const dx = goalX - a.x,
         dz = goalZ - a.z,
@@ -3033,8 +3139,10 @@ function updateBotJumpPeek(a: Actor, now: number, speed: number) {
     dx = a.jumpPeekOriginX - a.x;
     dz = a.jumpPeekOriginZ - a.z;
     const remaining = Math.hypot(dx, dz);
-    if (remaining < 0.14 && a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) {
-      a.jumpPeekState = 0;
+    if (remaining < 0.14) {
+      // 空中で復帰地点に着いたら、行き過ぎて反転せず着地まで待つ。
+      move(a);
+      if (a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) a.jumpPeekState = 0;
       a.jumpPeekBlocked = 0;
       return true;
     }
@@ -3469,7 +3577,7 @@ function followRecoveryRoute(a: Actor, goal: Pt, faceRoute = true) {
   const step = Math.min(distance, 0.12);
   if ((mapId === "egypt" && a.vy < 0) || canMoveTo(a.x + ux * step, a.z + uz * step, a.y)) {
     if (faceRoute) aimToward(a, x, z);
-    move(a, dx, dz, movementTuning.runSpeed);
+    moveAlongRoute(a, dx, dz, movementTuning.runSpeed);
     return;
   }
   // Prefer realigning with the lane to cutting the inside of a corner.
@@ -4171,12 +4279,17 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
   const focusZ = s.bomb && s.planted ? s.bz : a.z;
   const alert = alertPoint(a);
 
+  // まだ移動中の味方の持ち場も予約済みとして扱う。同じ座標に複数の射線がある。
+  const reserved = actors.flatMap(b =>
+    b !== a && b.id < s.count && b.hp > 0 && b.team === a.team && b.ctHoldUntil > now &&
+    angles[b.ctAngleIdx] ? [angles[b.ctAngleIdx]] : []);
   let best: CtAngle | undefined;
   let bestValue = -Infinity;
 
   for (let i = 0; i < angles.length; i++) {
     if (i === a.ctAngleIdx) continue;
     const cand = angles[i];
+    if (reserved.some(p => Math.hypot(p.x - cand.x, p.z - cand.z) < 1.5)) continue;
     if (next(a.x, a.z, cand.x, cand.z) === -2) continue;
 
     let crowded = false;
@@ -4211,10 +4324,7 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
     }
   }
 
-  if (!best) {
-    a.ctAngleIdx = Math.floor(Math.random() * angles.length);
-    best = angles[a.ctAngleIdx];
-  }
+  if (!best) return undefined;
   a.ctHoldUntil = now + Math.round((2.5 + Math.random() * 2.5) * 128);
   return best;
 }

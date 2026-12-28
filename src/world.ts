@@ -247,12 +247,17 @@ export const standingHeight = 1.75;
 
 // Find the highest solid surface below a limit, or the first ceiling above it.
 // Intact walls retain the cheap rectangle test. Only scan touched voxel columns.
-function wallSurface(x: number, z: number, r: number, limit: number, ceiling: boolean) {
+function wallSurface(x: number, z: number, r: number, limit: number, ceiling: boolean, moving = false) {
   let result = ceiling ? Infinity : 0;
   for (const b of walls) {
     if (!overlaps(b, x, z, r)) continue;
     if (!b.carved) {
-      if (!ceiling && limit > 0) result = Math.max(result, b.h);
+      if (ceiling || limit <= 0) continue;
+      if (mapId === "sapporo" && (b.kind === "C" || b.kind === "c")) {
+        // 車体は描画と同じく坂に沿う。移動判定だけは一歩で上がる分を許容する。
+        const rise = moving && b.z < sapporoInfo.slope.from ? 0.04 : 0;
+        result = Math.max(result, groundAt(x, z) + heightsByChar[b.kind] - rise);
+      } else result = Math.max(result, b.h);
       continue;
     }
     const i0 = Math.floor((half + Math.max(x - r, b.x - b.w / 2)) / VOXEL),
@@ -404,7 +409,7 @@ export function blocked(
     // 着地や段差補正で足が上がる分も含めて、頭が天井を越えないか調べる。
     if (y < -0.3 && Math.max(y, floor) + height > -0.25 + 1e-6 && tunnelRoof(x, z, r)) return true;
   }
-  const surface = wallSurface(x, z, r, y + height - 1e-7, false);
+  const surface = wallSurface(x, z, r, y + height - 1e-7, false, true);
   return surface > 0 && surface > y + 1e-7;
 }
 

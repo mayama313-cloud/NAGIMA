@@ -1,4 +1,6 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { egyptCrypt } from "../src/egypt.ts";
 import { paintEgyptWall } from "../src/egyptview.ts";
@@ -134,4 +136,9 @@ test("map pins distinguish the tunnel, the ground above it and solid rock", () =
   assert.ok(world.mapFloor(0, 0, 0) > 0);
   assert.equal(world.mapFloor(0, 0, -1), -egyptCrypt.depth);
   assert.equal(world.mapFloor(0, 15, -1), undefined);
+});
+
+test("bots yield on Egypt routes without losing their destinations", () => {
+  // The shared test process has already loaded game.ts with the default map.
+  execFileSync(process.execPath, [fileURLToPath(new URL("./egypt-traffic.mjs", import.meta.url))]);
 });

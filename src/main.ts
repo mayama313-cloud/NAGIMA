@@ -233,7 +233,10 @@ function enter(code: string, create = false) {
 el("online").onclick = lobby;
 el("createRoom").onclick = () => enter(crypto.randomUUID().slice(0,13).replace("-", "").toUpperCase(), true);
 el("joinRoom").onclick = () => enter((el("roomCode") as HTMLInputElement).value.trim().toUpperCase());
-el("leaveRoom").onclick = () => location.replace(location.pathname);
+el("leaveRoom").onclick = () => {
+  leavingOnPurpose = true;
+  location.replace(location.pathname);
+};
 const room = new URLSearchParams(location.search).get("room");
 el("shopResume").onclick = lockGame;
 let last = 0,
@@ -739,6 +742,7 @@ el("play").before(mapSelect);
 mapSelect.onchange = () => {
   try {
     localStorage.setItem(mapStorageKey, mapSelect.value);
+    leavingOnPurpose = true;
     location.reload();
   } catch {
     mapSelect.value = mapId; // 保存できない環境では切り替えられない
@@ -829,6 +833,13 @@ function syncShortcutLock() {
   });
 }
 document.addEventListener("fullscreenchange", syncShortcutLock);
+// 全画面でない時や未対応ブラウザでは Ctrl+W を止められないので、閉じる前に確認を出す
+let leavingOnPurpose = false;
+window.addEventListener("beforeunload", (e) => {
+  if (!started || match?.finished || leavingOnPurpose) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
 const preflight = el("preflight");
 const progress = el("loadProgress") as HTMLProgressElement;
 preflight.hidden = true;
