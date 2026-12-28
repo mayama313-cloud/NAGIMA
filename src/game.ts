@@ -33,7 +33,7 @@ import {
   mapSize,
   type CtAngle,
 } from "./world.ts";
-import { schoolInfo, schoolDoors } from "./school.ts";
+import { schoolInfo, schoolDoors } from "./mapData.ts";
 import {
   attackPlan,
   pathLength,
@@ -3566,8 +3566,14 @@ function pursueObjective(a: Actor) {
   const singleFile = mapId === "sapporo" || (mapId === "okinawa" && attackersEliminated());
   if (!carrying && singleFile && yieldRecoveryLane(a)) return true;
   if (urgent && carrying) {
+    let shortest = travel;
     for (const other of mapInfo.sites) {
-      if (other !== site && travelTo(other) < travel) goal = other;
+      if (other === site) continue;
+      const distance = travelTo(other);
+      if (distance < shortest) {
+        shortest = distance;
+        goal = other;
+      }
     }
   }
 
@@ -4146,8 +4152,9 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
 
   if (arrived) move(a, 0, 0, 0);
   else {
-    // サッポロのT側は建物の南端（z=24）までが出発エリア。
-    const deployment = mapId === "sapporo" && !s.planted && a.z >= 24 && goal.z < 24 ? "tSpawn" : route ? "flank" : undefined;
+    // 南壁（z=21～24）の出口を抜けるまでは、背後の雪山へ登りに戻らない。
+    const leavingSpawn = mapId === "sapporo" && !s.planted && a.z >= 21 - actorRadius && goal.z < 21;
+    const deployment = leavingSpawn ? "tSpawn" : route ? "flank" : undefined;
     if (!moveBotTo(a, goal.x, goal.z, 3.5, deployment)) {
       if (route) tRound.routes?.delete(a.id);
       moveBotTo(a, plan.site.x, plan.site.z, 3.5, deployment);

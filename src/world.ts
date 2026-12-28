@@ -1,22 +1,11 @@
-import { sapporoLayout, sapporoInfo } from "./sapporo.ts";
-import { okinawaLayout, okinawaInfo } from "./okinawa.ts";
-import { schoolLayout, schoolInfo, schoolDoors, schoolStairs } from "./school.ts";
-import { egyptLayout, egyptInfo, egyptHeights, egyptCrypt, inTunnel, onMidStairs, midStairs } from "./egypt.ts";
+export { mapNames, mapStorageKey } from "./mapChoice.ts";
+import {
+  currentMap, ascentLayout, ascentInfo, sapporoLayout, sapporoInfo, okinawaLayout, okinawaInfo,
+  schoolLayout, schoolInfo, schoolDoors, schoolStairs,
+  egyptLayout, egyptInfo, egyptHeights, egyptCrypt, inTunnel, onMidStairs, midStairs,
+} from "./mapData.ts";
 
-// タイトルで選んだマップ。切り替えるとページを読み込み直す
-export const mapNames = { ascent: "汐見埠頭", sapporo: "サッポロのガソリンスタンド", okinawa: "沖縄・万座ビーチ", egypt: "古代エジプト・全盛期", school: "ミッドナイトのとある中学校" };
-export const mapStorageKey = "nagima.map";
-function storedMap(): keyof typeof mapNames {
-  try {
-    const online = typeof location !== "undefined" && new URLSearchParams(location.search).get("arena");
-    if (online === "sapporo" || online === "ascent" || online === "okinawa" || online === "egypt" || online === "school") return online;
-    const saved = localStorage.getItem(mapStorageKey);
-    return saved === "sapporo" || saved === "okinawa" || saved === "egypt" || saved === "school" ? saved : "ascent";
-  } catch {
-    return "ascent";
-  }
-}
-export const mapId = storedMap();
+export const mapId = currentMap();
 
 export const walls: {
   x: number;
@@ -64,62 +53,6 @@ function materialAt(c: number, r: number): MaterialName {
 }
 
 // ============================================================
-// マップ（1文字 = 1m四方。上が北 = CT側、左がA側）
-//   #  建物の壁（高さ7.0）
-//   H  高い遮蔽物（高さ3.3、M の上から頂点しゃがみで乗れる）
-//   M  中くらいの箱（高さ2.2、o の上から頂点しゃがみで乗れる）
-//   o  低い箱（高さ1.1、ジャンプ＋頂点しゃがみで乗れる）
-//   .  床
-// 形を変える時は、この44行×44文字だけを書き換える。
-// 通路は幅3マス以上、スポーンの前後の行は空けておく。
-// ============================================================
-const ascentLayout = [
-  "############################################",
-  "################............################",
-  "########.............................#######",
-  "########...........HH................#######",
-  "########.............................#######",
-  "########....####............#####....#######",
-  "##............###....############....#######",
-  "##.........HH.###....##########...........##",
-  "##...HH....HH.###....##########.......HH..##",
-  "##...HH.......###........#....#..HH...HH..##",
-  "##..............H........#..H.#..HH.......##",
-  "##..............H.....H.....H.............##",
-  "##........oo..........H...................##",
-  "##........oo..######..H..............oo...##",
-  "##..o.........######.................oo...##",
-  "##............######.....######..o........##",
-  "##............###..........####...........##",
-  "###.....##....###.H........####...........##",
-  "###.....##....###.H.....oo.#########.....###",
-  "###.....##....###.......oo.#########.....###",
-  "###...HH##.................#########...oo###",
-  "###...HH##..........HH.....#########.....###",
-  "###.....##..........HH.....#########.....###",
-  "###oo...#########........................###",
-  "###.....#########...................HH...###",
-  "###.....#########...................HH...###",
-  "###.....#########..........#########.....###",
-  "###.....#########..........#########.....###",
-  "###.........#####....###########.........###",
-  "###.........#####....###########.........###",
-  "###.........#####....###########.........###",
-  "###.........#####..........#####.........###",
-  "###.........#####..........#####.........###",
-  "###.........#####..........#####.........###",
-  "########....##########.....#####....########",
-  "########....##########.....#####....########",
-  "########....##########.....#####....########",
-  "########....##########.....#####....########",
-  "########............................########",
-  "########............................########",
-  "########................H...........########",
-  "########............................########",
-  "###############..............###############",
-  "############################################",
-];
-
 export const layout = mapId === "sapporo" ? sapporoLayout : mapId === "okinawa" ? okinawaLayout
   : mapId === "egypt" ? egyptLayout : mapId === "school" ? schoolLayout : ascentLayout;
 export const mapSize = layout.length;
@@ -247,34 +180,12 @@ const maxBlastRadius = Math.max(...walls.map(wall => wall.material.blast));
 // MAP INFORMATION
 // ============================================================
 
-const ascentInfo = {
-  sites: [
-    { x: -14, z: -11, half: 3 }, // A
-    { x: 14, z: -10, half: 3 }, // B
-  ],
-  tSpawn: { x: 0, z: 19.5 },
-  ctSpawn: { x: 0, z: -19.5 },
-  // デスマッチや手がかりがない時の巡回地点
-  patrol: [
-    [-14, -11], [14, -10], [-17, -3], [16, -4], [0, 2],
-    [-2, -10], [-10, -19], [10, -19], [-13, 9], [12, 9],
-  ],
-  // 画面に出す場所の名前 [名前, 左列, 右列, 上行, 下行]（先に書いた方を優先）
-  zones: [
-    ["CT SPAWN", 16, 27, 0, 5], ["T SPAWN", 15, 28, 38, 43],
-    ["A SITE", 2, 13, 6, 16], ["B SITE", 31, 41, 7, 17],
-    ["A LINK", 13, 20, 9, 12], ["MARKET", 24, 31, 8, 15],
-    ["CT A", 7, 15, 0, 6], ["CT B", 27, 37, 0, 7],
-    ["A SHORT", 8, 16, 16, 23], ["B CONNECT", 27, 35, 22, 26],
-    ["A MAIN", 0, 15, 16, 43], ["B MAIN", 28, 43, 16, 43],
-  ] as [string, number, number, number, number][],
-};
 
 export const mapInfo = mapId === "sapporo" ? sapporoInfo : mapId === "okinawa" ? okinawaInfo
   : mapId === "egypt" ? egyptInfo : mapId === "school" ? schoolInfo : ascentInfo;
 // 戦術上はA/Bの2サイトのまま、設置判定と地図には開放された地下も加える。
-const egyptSites = [egyptInfo.sites[0], egyptCrypt.surfaceSite];
-const egyptOpenSites = [...egyptSites, egyptCrypt.cryptSite];
+const egyptSites = mapId === "egypt" ? [egyptInfo.sites[0], egyptCrypt.surfaceSite] : [];
+const egyptOpenSites = mapId === "egypt" ? [...egyptSites, egyptCrypt.cryptSite] : [];
 export function plantSites(y = 0) {
   if (mapId !== "egypt") return mapInfo.sites;
   return cryptOpen() || y < -0.25 ? egyptOpenSites : egyptSites;
@@ -295,7 +206,7 @@ export function mapLayer({ x, y, z }: { x: number; y: number; z: number }) {
   if (mapId === "okinawa" && y >= 2.65 && mapFloor(x, z, 1) !== undefined) return 1;
   return 0;
 }
-export const upperDecks = okinawaInfo.decks.filter(d => d[4] === 2.4);
+export const upperDecks = mapId === "okinawa" ? okinawaInfo.decks.filter(d => d[4] === 2.4) : [];
 export function mapFloor(x: number, z: number, layer: number) {
   if (layer === -1 && mapId === "egypt")
     return inTunnel(x, z) ? groundAt(x, z, 0, -egyptCrypt.depth) : undefined;
@@ -978,8 +889,22 @@ export function penetrate(
 const N = mapSize;
 const L = N * N;
 
-const flatRoutes = new Int16Array(L * L).fill(-1);
-const cryptRoutes = mapId === "egypt" ? new Int16Array(L * L).fill(-1) : flatRoutes;
+// Only the immutable hop tables can cross ranked iframe boundaries. Keep one
+// map in the title window, never its doors, broken walls or recovery searches.
+type RouteHost = Window & typeof globalThis & { nagimaRoutes?: Map<string, Int16Array> };
+function routeHost() {
+  if (typeof window === "undefined") return;
+  try {
+    const host = window.parent as RouteHost;
+    if (host.location.origin === location.origin) return host;
+  } catch { /* Embedded on another origin. */ }
+}
+const host = routeHost();
+const previous = host?.nagimaRoutes;
+const routeArray = host?.Int16Array ?? Int16Array;
+const cachedFlat = previous?.get(mapId), cachedCrypt = previous?.get("crypt");
+const flatRoutes = cachedFlat ?? new routeArray(L * L).fill(-1);
+const cryptRoutes = mapId === "egypt" ? cachedCrypt ?? new routeArray(L * L).fill(-1) : flatRoutes;
 let routes = flatRoutes;
 const queue = new Int16Array(L);
 const open = new Uint8Array(L);
@@ -1054,7 +979,7 @@ for (let goal = 0; goal < L; goal++) {
   }
 }
 }
-buildRoutes(flatRoutes, open);
+if (!cachedFlat) buildRoutes(flatRoutes, open);
 setDoors(0); // 経路は扉が開いた状態で作ってから閉める（ボットは開けて通る）
 const cryptSeals = walls.filter((w) => w.kind === "Q").sort((a, b) => a.x - b.x);
 
@@ -1065,8 +990,9 @@ export function sealProgress(i: number) {
 // 墓室の北壁に命中した時だけ、対応する地上の封印を上から削る。
 // 同じボクセルを使うので、地上からの攻撃・壁の同期・ラウンドリセットと共通。
 export function strikeCryptSeal(x: number, y: number, z: number, radius: number, power: number) {
+  if (mapId !== "egypt") return false;
   const { seals, z0 } = egyptCrypt;
-  if (mapId !== "egypt" || Math.abs(z - z0) > 0.002 || Math.abs(y - seals.y) > seals.size / 2) return false;
+  if (Math.abs(z - z0) > 0.002 || Math.abs(y - seals.y) > seals.size / 2) return false;
   const i = seals.xs.findIndex(cx => Math.abs(x - cx) <= seals.size / 2);
   if (i < 0 || sealProgress(i) >= 1) return false;
   const b = cryptSeals[i];
@@ -1078,8 +1004,14 @@ export function strikeCryptSeal(x: number, y: number, z: number, radius: number,
 }
 
 if (mapId === "egypt") {
-  buildRoutes(cryptRoutes, open.map((v, i) => (inCrypt(px(i), pz(i)) ? 0 : v)));
+  if (!cachedCrypt) buildRoutes(cryptRoutes, open.map((v, i) => (inCrypt(px(i), pz(i)) ? 0 : v)));
   cryptReady = true;
+}
+if (host && !cachedFlat) {
+  const tables = new host.Map<string, Int16Array>();
+  tables.set(mapId, flatRoutes);
+  if (mapId === "egypt") tables.set("crypt", cryptRoutes);
+  host.nagimaRoutes = tables;
 }
 
 export function jumpCellAt(x: number, z: number) {

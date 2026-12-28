@@ -1,7 +1,8 @@
+import { matchSounds, type Equipment } from "./equipment.ts";
 import audioFiles, { local } from "virtual:audio-files";
 import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound } from "./game.ts";
 import { trace } from "./world.ts";
-import { nades, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, smokeBlocks } from "./grenade.ts";
+import { nades, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, smokeBlocks } from "./grenade.ts";
 
 export const titles = [
   "AK",
@@ -134,8 +135,8 @@ function synth(id: number) {
   return b;
 }
 
-const fallback = titles.map((_, i) => synth(i)),
-  bank = fallback.slice();
+const fallback: AudioBuffer[] = [], bank: AudioBuffer[] = [];
+const synthesized = (id: number) => fallback[id] ??= synth(id);
 
 // 定位用の部品は1つの音につき1回だけ使う。使い回すと、HRTFが前の音の方向から
 // 今の方向へ少しずつ移るため、足音の出だしが別の方向から聞こえる
@@ -352,7 +353,8 @@ s.sound = (
     }
   };
 
-  src.buffer = bank[id === smgSound ? m4Sound : id];
+  const track = id === smgSound ? m4Sound : id;
+  src.buffer = bank[track] ?? synthesized(track);
 
   // 距離による音量減衰。
   const distanceGain = far
@@ -612,7 +614,7 @@ export function music(on: boolean) {
     const src = ctx.createBufferSource();
 
     bg = src;
-    src.buffer = bank[8];
+    src.buffer = bank[8] ?? synthesized(8);
     src.loop = true;
     src.connect(main);
     src.start();
@@ -670,10 +672,11 @@ function report() {
 
 export const localAudio = local && location.hostname === "127.0.0.1";
 
-async function resolveTrack(i: number, mode: string) {
+async function resolveTrack(i: number, mode: string, signal?: AbortSignal) {
   if (localAudio) {
     const r = await fetch("/api/audio/" + mode + "/" + i, {
       method: "POST",
+      signal,
       headers: { "X-Nagima": "1" },
     });
 
@@ -740,7 +743,29 @@ function prepare(buf: AudioBuffer, id: number) {
 
 let revision = 0;
 
-async function load(i: number, mode: string, rev: number) {
+type CachedSound = { buffer: AudioBuffer; details?: typeof info[number] };
+// Ranked arenas get a fresh document, but decoded PCM can be reused across contexts.
+function sharedBank() {
+  type Host = Window & { nagimaSounds?: Map<string, CachedSound> };
+  try {
+    return (window.parent as Host).nagimaSounds ??= new Map<string, CachedSound>();
+  } catch {
+    return new Map<string, CachedSound>();
+  }
+}
+const decoded = sharedBank();
+let selectedMode = "auto";
+const keyFor = (id: number, mode: string) => [ctx.sampleRate, mode, id].join("/");
+async function load(i: number, mode: string, rev: number, signal?: AbortSignal) {
+  const paid = mode === "generate" || mode === "redo";
+  const key = keyFor(i, paid ? "auto" : mode);
+  const cached = !paid && decoded.get(key);
+  if (cached) {
+    bank[i] = cached.buffer;
+    if (cached.details) info[i] = cached.details;
+    if (i === 8 && menu) music(true);
+    return;
+  }
   let fail = "";
 
   for (;;) {
@@ -748,20 +773,21 @@ async function load(i: number, mode: string, rev: number) {
       // 命中・解除・設置の音は外部の音源に置き換えず、常に合成音を使う
       if (mode === "synth" || i === 5 || i >= 16) break;
 
-      const data = await resolveTrack(i, mode);
+      const data = await resolveTrack(i, mode, signal);
 
       if (!data.url) {
         fail += data.error;
         break;
       }
 
-      const res = await fetch(data.url, { cache: "no-store" });
+      const res = await fetch(data.url, { cache: paid ? "reload" : "default", signal });
+      if (!res.ok) throw Error("Audio unavailable");
 
       let buf = await ctx.decodeAudioData(await res.arrayBuffer());
 
       // Layer the CC0 metal impacts with the corresponding weapon report.
       if (data.source === "free" && i < 4) {
-        const dry = fallback[i].getChannelData(0),
+        const dry = synthesized(i).getChannelData(0),
           layer = buf.getChannelData(0);
 
         buf = ctx.createBuffer(1, dry.length, ctx.sampleRate);
@@ -783,14 +809,13 @@ async function load(i: number, mode: string, rev: number) {
         error: fail + data.error,
       };
 
+      decoded.set(key, { buffer: bank[i], details: info[i] });
       if (i === 8 && menu) music(true);
-
-      report();
       return;
     } catch {
       fail += " 読込失敗";
 
-      if (mode === "free") break;
+      if (mode === "free" || signal?.aborted) break;
 
       mode = "free";
     }
@@ -798,7 +823,7 @@ async function load(i: number, mode: string, rev: number) {
 
   if (rev !== revision) return;
 
-  bank[i] = fallback[i];
+  bank[i] = synthesized(i);
 
   info[i] = {
     name: "Web Audio 合成",
@@ -806,19 +831,44 @@ async function load(i: number, mode: string, rev: number) {
     credit: null,
   };
 
+  if (!fail) decoded.set(key, { buffer: bank[i], details: info[i] });
   if (i === 8 && menu) music(true);
-
-  report();
 }
 
 export async function selectAudio(mode: string, id = -1) {
   const rev = ++revision;
+  selectedMode = id >= 0 ? "auto" : mode;
+  // At the title only the menu track is needed. Keep explicit sound generation intact.
+  if (id < 0) bank.length = 0;
+  await load(id >= 0 ? id : 8, mode, rev);
+  if (rev === revision) report();
+}
 
-  if (id >= 0) {
-    await load(id, mode, rev);
-  } else {
-    await Promise.all(titles.map((_, i) => load(i, mode, rev)));
-  }
+export async function prepareAudio(equipment: Equipment, progress: (part: number) => void) {
+  const rev = revision, ids = matchSounds(equipment);
+  const thrown = equipment.grenades.filter(type => type !== HOLE_CHARGE);
+  const total = ids.length + thrown.length;
+  const signal = AbortSignal.timeout(5000);
+  let done = 0;
+  const jobs = ids.map(async id => {
+    if (!bank[id]) await load(id, selectedMode, rev, signal);
+    progress(++done / total);
+  });
+  const wind = async () => {
+    for (const type of thrown) {
+      const key = keyFor(type, "flight");
+      if (!flightBuffers[type]) {
+        if (!decoded.has(key)) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          decoded.set(key, { buffer: flightBuffer(type) });
+        }
+        flightBuffers[type] = decoded.get(key)!.buffer;
+      }
+      progress(++done / total);
+    }
+  };
+  await Promise.allSettled([...jobs, wind()]);
+  if (revision === rev) report();
 }
 
 report();

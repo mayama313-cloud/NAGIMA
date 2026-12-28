@@ -122,6 +122,7 @@ export function showResult(result: Result) {
     : (penalty ? "中断データを復元できませんでした。離脱ペナルティ −30 RP（降格保護・下限適用）" :
       mapNames[mapId] + " " + ourScore + " − " + (state.t + state.ct - ourScore) +
       "  /  " + p.kills + " K " + p.deaths + " D " + Math.round(adr(p)) + " ADR") +
+      (result.roundBonus ? "  /  ラウンド差ボーナス +" + result.roundBonus + " RP" : "") +
       (protectedLoss ? " 降格保護を使用" : "");
   el("rankLoads").hidden = true;
   el("rankPlay").hidden = true;

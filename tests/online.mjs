@@ -322,6 +322,37 @@ console.log("Three CTs defuse after T elimination and can be spectated OK");
   console.log("Sapporo: T bots leave spawn around stationary teammates on both routes OK");
 }
 
+// A carrier should breach the snow south of A instead of looping through CT.
+// With little time left, a B order should also switch to the nearby A site.
+{
+  const { g, world } = engineFor("sapporo");
+  const { actors, state, p } = g;
+  g.setBotDifficulty(10);
+  for (const [site, late] of [[0, false], [1, false], [1, true]]) {
+    g.start(true, 2);
+    const carrier = actors[7];
+    for (const a of actors) {
+      if (a !== p && (a.team === 2 || (late && a !== carrier))) a.hp = 0;
+      a.nade = -1;
+    }
+    Object.assign(p, { x: 0, z: -28, safe: 6000 });
+    Object.assign(state, { carrier: carrier.id, site, buyTicks: 0 });
+    if (late) {
+      Object.assign(carrier, { x: -24, z: -1, y: 0 });
+      state.time = 15 * 128;
+    }
+    let equipped = false;
+    for (let i = 0; i < 36 * 128 && !state.planted && !state.winner; i++) {
+      g.tick();
+      if (carrier.bombEquipped && carrier.switchTicks > 0) equipped = true;
+    }
+    assert.ok(equipped && state.planted, `C4 stuck at ${carrier.x}, ${carrier.z}`);
+    const target = world.mapInfo.sites[late ? 0 : site];
+    assert.ok(Math.abs(state.bx - target.x) < target.half && Math.abs(state.bz - target.z) < target.half);
+  }
+  console.log("Sapporo: both plants and late reroute through A snow OK");
+}
+
 // Two CTs follow the one-metre lane between spawn snow and the building toward A.
 {
   const { g, world } = engineFor("sapporo");

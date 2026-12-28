@@ -1,6 +1,8 @@
+import type { Equipment } from "./equipment.ts";
+import { groundFinish, groundUV, wallFinish, wallUV } from "./surfaces.ts";
 ﻿import { paintEgyptWall, paintEgyptScenery, paintTunnel } from "./egyptview.ts";
-import { egyptCrypt, midStairs } from "./egypt.ts";
-import { schoolDoors, schoolStairs } from "./school.ts";
+import { egyptCrypt, midStairs } from "./mapData.ts";
+import { schoolDoors, schoolStairs } from "./mapData.ts";
 import { bombFloor, flashlight } from "./game.ts";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -42,7 +44,7 @@ world.add(cam);
 const beach = mapId === "okinawa"; // 沖縄・万座ビーチ
 const egypt = mapId === "egypt";
 const school = mapId === "school";
-world.fog = new T.FogExp2(beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xf8cfad, beach ? 0.007 : egypt ? 0.006 : 0.016);
+world.fog = new T.FogExp2(beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xdbdcd6, beach ? 0.007 : egypt ? 0.006 : 0.016);
 const sky = new T.Mesh(
   new T.SphereGeometry(145, 40, 24),
   new T.ShaderMaterial({
@@ -58,7 +60,7 @@ const sky = new T.Mesh(
   }),
 );
 world.add(sky);
-const light = new T.DirectionalLight(beach ? 0xfff4da : 0xffdfac, 2.65);
+const light = new T.DirectionalLight(beach ? 0xfff4da : 0xffefda, 2.1);
 light.position.set(22, 28, -19);
 light.castShadow = true;
 Object.assign(light.shadow.camera, {
@@ -77,12 +79,12 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
-world.add(light, new T.HemisphereLight(0xfff3eb, 0x98bcd4, 1.65));
+world.add(light, new T.HemisphereLight(0xfff8ef, 0xb2c9e2, 1.95));
 const steel = 0x253c46,
-  blue = 0x267580,
-  red = 0xca4929,
+  crane = 0xb19b62,
   white = 0xf2e9cc,
   gold = 0xffaa24;
+const groundMap = groundFinish();
 const parts: T.BufferGeometry[] = [],
   cube = new T.BoxGeometry(),
   mat = new Map<number, T.MeshStandardMaterial>();
@@ -103,6 +105,8 @@ function box(
       rgb = new Float32Array(72);
     for (let i = 0; i < 72; i += 3) c.toArray(rgb, i);
     geo.setAttribute("color", new T.BufferAttribute(rgb, 3));
+    if (y <= 0 && h <= 0.5 && w > 1 && d > 1) groundUV(geo);
+    else geo.getAttribute("uv").array.fill(0);
     parts.push(geo);
     return;
   }
@@ -195,7 +199,7 @@ if (egypt) {
     box(world, x, seals.y, c.z0 + 0.025, seals.size, seals.size, 0.05, 0x523727);
     box(mark, 0, 0, 0.055, seals.size - 0.08, seals.size - 0.08, 0.025, 0xe0b35c);
     for (const side of [-1, 1])
-      box(mark, 0, side * 0.45, 0.075, 1.12, 0.09, 0.02, side > 0 ? 0xb3472d : 0x2a9d8f);
+      box(mark, 0, side * 0.45, 0.075, 1.12, 0.09, 0.02, side > 0 ? 0x907340 : 0x2a9d8f);
     box(mark, 0, 0, 0.09, 0.48, 0.48, 0.025, 0x174354, Math.PI / 4);
     box(mark, 0, 0, 0.11, 0.25, 0.25, 0.025, 0xffde81, Math.PI / 4);
     sealMarks.push(mark);
@@ -219,7 +223,7 @@ if (egypt) {
   }
   world.add(lid);
 } else
-box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xa59c89);
+box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xada99f);
 for (let i = 4 - mapSize / 2; !school && !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
   box(world, 0, 0.002, i, mapSize, 0.004, 0.018, snowy ? 0xb4c0c8 : 0x756e61);
@@ -232,7 +236,8 @@ if (snowy) {
   for (let i = 0; i < position.count; i++)
     position.setY(i, groundAt(position.getX(i), position.getZ(i)) + 0.003);
   geometry.computeVertexNormals();
-  const snow = new T.Mesh(geometry, new T.MeshLambertMaterial({ color: 0xdde5ea }));
+  groundUV(geometry);
+  const snow = new T.Mesh(geometry, new T.MeshLambertMaterial({ color: 0xdde5ea, map: groundMap }));
   snow.receiveShadow = true;
   world.add(snow);
 }
@@ -242,8 +247,8 @@ if (beach) {
   for (const [x, z, w, d, y0, y1] of info.decks)
     box(world, x, (y0 + y1) / 2, z, w, y1 - y0, d, y1 - y0 > 0.5 ? 0xf2ead8 : 0x9a6b3f);
   for (const [x, z, w, d, , y1] of info.decks)
-    if (w > 4 && d > 1) sign("海の家", x, y1 + 3.3, z + d / 2 + 0.2, 2.2, "#c4512f", 0); // 視界を塞がない高さに小さく出す
-    else if (y1 > 3) box(world, x, y1, z, w + 0.04, 0.1, d + 0.04, 0xc4512f);
+    if (w > 4 && d > 1) sign("海の家", x, y1 + 3.3, z + d / 2 + 0.2, 2.2, "#82714e", 0); // 視界を塞がない高さに小さく出す
+    else if (y1 > 3) box(world, x, y1, z, w + 0.04, 0.1, d + 0.04, 0x82714e);
   // 階段：判定はなめらかな坂。段は細かくしてずれを小さくする
   for (const [foot, top, end, z0, z1, h] of info.stairs) {
     const n = 24, step = (top - foot) / n;
@@ -256,7 +261,7 @@ if (beach) {
   }
 }
 // 建物・遮蔽物・箱。高さで見た目を変える（world.ts の layout から作られる）
-const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true });
+const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true, map: wallFinish() });
 const wallParts = walls.map((b) => {
   const start = parts.length;
   const { x, z, w, d, h } = b;
@@ -268,7 +273,7 @@ const wallParts = walls.map((b) => {
   } else if (b.kind === "C" || b.kind === "c") {
     // 斜面では当たり判定が列ごとに分かれる。共有する頂点の高さを揃えて車体をつなぐ。
     const base = groundAt(x, z);
-    box(world, x, h / 2, z, w, h, d, 0xb83227);
+    box(world, x, h / 2, z, w, h, d, 0x697d87);
     if (b.kind === "C") {
       box(world, x, h - 0.3, z, w + 0.01, 0.4, d + 0.01, 0x22333d);
     } else if (w === 1) {
@@ -285,7 +290,7 @@ const wallParts = walls.map((b) => {
       parts[i].computeVertexNormals();
     }
   } else if (b.kind === "P") {
-    box(world, x, h / 2, z, w, h, d, 0xc2410c);
+    box(world, x, h / 2, z, w, h, d, 0x547278);
     box(world, x, h - 0.45, z, w + 0.01, 0.4, d + 0.01, 0xf2f2f2);
   } else if (b.kind === "|") {
     box(world, x, h / 2, z, w, h, d, 0xd5d9dc);
@@ -293,24 +298,25 @@ const wallParts = walls.map((b) => {
     // 建物：漆喰の壁、石の土台、瓦の縁
     const plaster = snowy ? (x < -7 ? 0x8fa3b0 : x > 7 ? 0x9b8f86 : 0xc7cdd1)
       : beach ? (x > 7 ? 0xf4efe2 : 0xd9cbae) // 白いホテルと琉球石灰岩
-      : x < -7 ? 0xc9975f : x > 7 ? 0xb9b0a0 : 0xd8c39a;
+      : x < -7 ? 0xbba88b : x > 7 ? 0xb9b0a0 : 0xc1baab;
     box(world, x, h / 2, z, w, h, d, plaster);
-    box(world, x, 0.25, z, w + 0.06, 0.5, d + 0.06, 0x6f665a);
-    box(world, x, h - 0.06, z, w + 0.16, 0.18, d + 0.16, snowy ? 0xf4f8fa : beach ? 0xc4512f : 0x8f4a35); // 沖縄は赤瓦 // 冬は屋根に雪
+    box(world, x, 0.25, z, w + 0.06, 0.5, d + 0.06, 0x787979);
+    box(world, x, h - 0.06, z, w + 0.16, 0.18, d + 0.16, snowy ? 0xf4f8fa : beach ? 0x82714e : 0x536473); // 冬は屋根に雪
   } else if (h - groundAt(x, z) >= 3) {
     // 高い遮蔽物：金属コンテナ
     // 本体は縁取りより少し低くして、上の面が重ならないようにする
-    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, beach ? 0x2f8f9d : 0x4f6b72);
+    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, beach ? 0x62939b : 0x71878c);
     for (const y of [0.08, h - 0.08])
       box(world, x, y, z, w + 0.06, 0.16, d + 0.06, steel);
   } else {
     // 乗れる低い箱：木箱
     // サッポロでは雪山として描く
-    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, snowy ? 0xe9f0f4 : 0xa9713d);
+    box(world, x, (h - 0.03) / 2, z, w, h - 0.03, d, snowy ? 0xe9f0f4 : 0xad9268);
     for (const y of [0.06, h - 0.06])
-      box(world, x, y, z, w + 0.04, 0.12, d + 0.04, snowy ? 0xc3d2dc : 0x6b4526);
+      box(world, x, y, z, w + 0.04, 0.12, d + 0.04, snowy ? 0xc3d2dc : 0x776347);
   }
   const original = parts.splice(start);
+  for (const g of original) wallUV(g, b);
   const colors = original.map(g => new T.Color().fromBufferAttribute(g.getAttribute("color"), 0));
   return { b, original, colors, damaged: undefined as T.Mesh | undefined, version: -1 };
 });
@@ -321,7 +327,7 @@ world.add(wallMesh);
 const cryptMarker = new T.Group();
 function siteMarker(site: { x: number; z: number; half: number }, i: number,
   parent: T.Object3D, floor = 0) {
-  const col = i === 0 ? red : blue,
+  const col = i === 0 ? 0xe4b14b : 0x527b93,
     label = i === 0 ? "A" : school ? "ABC"[i] : !egypt ? "B" : floor < 0 ? "B 地下" : "B 地上",
     size = site.half * 2;
   for (const j of [-site.half, site.half]) {
@@ -330,7 +336,7 @@ function siteMarker(site: { x: number; z: number; half: number }, i: number,
   }
   if (floor < 0) return;
   for (const angle of [0, Math.PI])
-    sign(label, site.x, floor + 5.4, site.z, label.length > 1 ? 4 : 2.6, i === 0 ? "#b52e15" : "#065a69", angle, parent);
+    sign(label, site.x, floor + 5.4, site.z, label.length > 1 ? 4 : 2.6, i === 0 ? "#8a661d" : "#065a69", angle, parent);
 }
 mapInfo.sites.forEach((site, i) => {
   if (egypt && i === 1) {
@@ -350,24 +356,24 @@ for (let i = 0; i < 42 && !snowy && !beach && !egypt && !school; i++) {
 for (const x of snowy || beach || egypt || school ? [] : [-21, 12, 32]) {
   const z = x === 12 ? -27 : -34;
   for (const j of [-1, 1]) {
-    box(world, x + j * 3, 8, z, 0.85, 17, 1.2, red, j * 0.19);
-    box(world, x + j * 2, 19, z, 0.3, 9, 0.38, red, j * 0.4);
+    box(world, x + j * 3, 8, z, 0.85, 17, 1.2, crane, j * 0.19);
+    box(world, x + j * 2, 19, z, 0.3, 9, 0.38, crane, j * 0.4);
     box(world, x + j * 5, 19.3, z, 0.085, 13, 0.085, steel, j * 0.97);
   }
-  box(world, x, 16, z, 25, 0.7, 1.2, red);
+  box(world, x, 16, z, 25, 0.7, 1.2, crane);
   box(world, x - 4, 16.8, z, 4, 1.6, 2.6, white);
   box(world, x + 8, 13, z, 0.07, 6, 0.07, steel);
   box(world, x + 8, 10, z, 0.7, 0.55, 0.8, gold);
   for (let i = -12; i < 12; i++)
-    box(world, x + i, 16.65, z, 0.09, 1.38, 0.1, red, i % 2 ? 0.8 : -0.8);
-  box(world, x, 17.1, z, 25, 0.11, 0.18, red);
+    box(world, x + i, 16.65, z, 0.09, 1.38, 0.1, crane, i % 2 ? 0.8 : -0.8);
+  box(world, x, 17.1, z, 25, 0.11, 0.18, crane);
 }
 if (snowy) {
   // 給油所の屋根看板と、周りの街並み
   const [cx, cz, cw, cd, y0, y1] = (mapInfo as { canopy?: number[] }).canopy!;
-  box(world, cx, (y0 + y1) / 2, cz, cw, y1 - y0, cd, 0xc2410c);
+  box(world, cx, (y0 + y1) / 2, cz, cw, y1 - y0, cd, 0x547278);
   box(world, cx, y1 - 0.02, cz, cw - 0.4, 0.08, cd - 0.4, 0xf4f8fa);
-  for (const angle of [0, Math.PI]) sign("GAS", cx, 6.2, cz, 8, "#c2410c", angle);
+  for (const angle of [0, Math.PI]) sign("GAS", cx, 6.2, cz, 8, "#547278", angle);
   for (let i = 0; i < 40; i++) {
     const at = ((i * 13) % 71) - 35,
       h = 5 + ((i * 31) % 12),
@@ -400,7 +406,7 @@ if (beach) {
 }
 const harbor = new T.Mesh(
   mergeGeometries(parts),
-  new T.MeshLambertMaterial({ vertexColors: true }),
+  new T.MeshLambertMaterial({ vertexColors: true, map: groundMap }),
 );
 harbor.castShadow = harbor.receiveShadow = true;
 world.add(harbor);
@@ -455,7 +461,11 @@ function part(
   m.rotation.x = rx;
   parent.add(m);
 }
+const gunGeometry = new Map<number, T.BufferGeometry>();
+const gunMaterial = new T.MeshStandardMaterial({ vertexColors: true });
 function gunModel(gun: number) {
+  const cached = gunGeometry.get(gun);
+  if (cached) return new T.Mesh(cached, gunMaterial);
   const g = new T.Group(),
     dark = 0x1b2228,
     black = 0x0d1114,
@@ -567,45 +577,105 @@ function gunModel(gun: number) {
     b(black, -0.085, 0, 0.02, 0.018, 0.09);
     b(black, 0.112, 0.11, 0.05, 0.025, 0.025);
   }
-  return g;
+  // All pieces move together. Share the same rigid mesh across hands, bots and drops.
+  const geometry = mergeGeometries(g.children.map(child => {
+    const mesh = child as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>;
+    mesh.updateMatrix();
+    const piece = mesh.geometry.clone().applyMatrix4(mesh.matrix);
+    const rgb = new Float32Array(piece.getAttribute("position").count * 3);
+    for (let i = 0; i < rgb.length; i += 3) mesh.material.color.toArray(rgb, i);
+    return piece.setAttribute("color", new T.BufferAttribute(rgb, 3));
+  }));
+  gunGeometry.set(gun, geometry);
+  return new T.Mesh(geometry, gunMaterial);
 }
+// Shared box faces use the same UVs for a one-pixel inner edge at any distance.
+// The edge is shaded with the suit, including the school's flashlight and fog.
+function uniformMaterial(enemy: boolean) {
+  const material = new T.MeshLambertMaterial({ vertexColors: true });
+  if (enemy) {
+    material.onBeforeCompile = shader => {
+      shader.defines = { ...shader.defines, USE_UV: 1 };
+      shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec2 width = max(fwidth(vUv), vec2(0.00001));
+        vec2 pixels = min(vUv, 1.0 - vUv) / width;
+        float edge = 1.0 - smoothstep(0.35, 1.25, min(pixels.x, pixels.y));
+        // Keep narrow, distant limbs red even when less than two pixels wide.
+        diffuseColor.rgb *= 1.0 - edge * mix(0.82, 0.32, smoothstep(0.2, 0.6, max(width.x, width.y)));
+      `);
+    };
+  }
+  return material;
+}
+// The rigid upper body is one draw per actor. Legs still use the animated joints.
+function uniform(enemy: boolean) {
+  const armor = enemy ? 0xff3340 : 0x19c4ed;
+  const suit = enemy ? 0xd5273c : 0x226485;
+  const trim = enemy ? 0x591f32 : 0x193649;
+  function panel(color: number, x: number, y: number, z: number, w: number, h: number, d: number) {
+    const geometry = cube.clone().scale(w, h, d);
+    const pos = geometry.getAttribute("position"), tint = new T.Color(color);
+    const rgb = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const shade = 0.58 + y * 0.32 + pos.getY(i) / h * 0.34;
+      tint.setHex(color).multiplyScalar(shade).toArray(rgb, i * 3);
+    }
+    geometry.setAttribute("color", new T.BufferAttribute(rgb, 3));
+    return geometry.translate(x, y, z);
+  }
+  return {
+    material: uniformMaterial(enemy),
+    torso: mergeGeometries([
+      panel(suit, 0, 1.14, 0, 0.38, 0.6, 0.26),
+      panel(trim, 0, 1.6, 0, 0.26, 0.28, 0.26),
+      panel(0xffdf93, 0, 1.62, -0.135, 0.22, 0.08, 0.035),
+      panel(armor, 0, 1.71, 0, 0.29, 0.09, 0.29),
+      panel(armor, 0, 1.22, 0, 0.42, 0.36, 0.3),
+      ...[-1, 1].map(j => panel(suit, j * 0.22, 1.2, -0.18, 0.11, 0.16, 0.54)),
+    ]),
+    thigh: panel(suit, 0, 0.63, 0, 0.16, legLength, 0.2).translate(0, -0.63, 0),
+    shin: panel(suit, 0, 0.21, 0, 0.15, legLength, 0.18).translate(0, -0.21, 0),
+    shoe: panel(trim, 0, 0.07, 0, 0.17, 0.14, 0.24).translate(0, -0.07, 0),
+  };
+}
+const friendly = uniform(false), hostile = uniform(true);
 const bots = actors.map(() => {
   const root = new T.Group(),
-    vest = new T.Group(),
     flash = new T.Group(),
     left = new T.Group(),
     right = new T.Group();
   // しゃがみで下がる部分（胴・頭・腕・武器）と、縮む脚を分ける
   const upper = new T.Group();
-  upper.add(vest, flash);
+  upper.add(flash);
   root.add(upper, left, right);
-  const guns = muzzleZ.map((_, g) => {
-    const model = gunModel(g);
-    model.position.set(0.17, 1.33, -0.48);
-    model.scale.setScalar(1.15);
-    upper.add(model);
-    return model;
-  });
-  // 胴体（細く・縦長に：幅 0.55→0.40、高さ 0.75→0.84、奥行 0.37→0.26）
-  // 胴体（y: 0.84〜1.44, 高さ0.60, 幅0.38, 奥行0.26）
-  box(upper, 0, 1.14, 0, 0.38, 0.6, 0.26, steel);
-  // 頭（y: 1.46〜1.74, 高さ0.28, 幅0.26, 奥行0.26 / 中心1.60 = eye）
-  box(upper, 0, 1.6, 0, 0.26, 0.28, 0.26, 0x182329);
-  box(upper, 0, 1.62, -0.135, 0.22, 0.08, 0.035, 0xf9a342);
-  box(vest, 0, 1.71, 0, 0.29, 0.09, 0.29, red);
-  box(vest, 0, 1.22, 0, 0.42, 0.36, 0.3, red);
-  for (const j of [-1, 1]) {
-    const leg = j < 0 ? left : right;
-    leg.position.set(j * 0.1, 0, 0);
-    // 太もも・すね・靴。位置と角度は毎フレーム pose.ts の姿勢に合わせる
-    box(leg, 0, 0.63, 0, 0.16, legLength, 0.2, steel);
-    box(leg, 0, 0.21, 0, 0.15, legLength, 0.18, steel);
-    box(leg, 0, 0.07, -0.02, 0.17, 0.14, 0.24, 0x142329);
-    box(upper, j * 0.22, 1.2, -0.18, 0.11, 0.16, 0.54, steel);
+  const guns: T.Mesh[] = [];
+  const clothing: { mesh: T.Mesh; part: "torso" | "thigh" | "shin" | "shoe" }[] = [];
+  function wear(parent: T.Group, part: typeof clothing[number]["part"]) {
+    const mesh = new T.Mesh(friendly[part], friendly.material);
+    parent.add(mesh);
+    clothing.push({ mesh, part });
   }
+  wear(upper, "torso");
+  for (const leg of [left, right]) {
+    wear(leg, "thigh");
+    wear(leg, "shin");
+    wear(leg, "shoe");
+  }
+  let current = friendly;
+  function dress(team: typeof friendly) {
+    if (current === team) return;
+    current = team;
+    for (const { mesh, part } of clothing) {
+      mesh.geometry = team[part];
+      mesh.material = team.material;
+    }
+  }
+  left.position.x = -0.1;
+  right.position.x = 0.1;
   box(flash, 0.17, 1.33, 0, 0.15, 0.15, 0.2, gold);
   world.add(root);
-  return { root, upper, vest, flash, left, right, guns };
+  return { root, upper, dress, flash, left, right, guns };
 });
 // 脚の骨1本を2点の間に置く
 function placeBone(mesh: T.Object3D, from: Point, to: Point) {
@@ -688,7 +758,17 @@ const equipMotions = [
   { x: 0.18, y: 0.26, z: 0.07, pitch: 0.2, yaw: 0.3, roll: 0.4 },
   { x: 0.09, y: 0.15, z: 0.04, pitch: -0.14, yaw: -0.2, roll: -0.27 },
 ];
-const weapons = muzzleZ.map((_, g) => {
+const weapons: { root: T.Mesh; flash: T.Group }[] = [];
+function ensureWeapon(g: number) {
+  if (weapons[g]) return;
+  for (const bot of bots) {
+    const model = gunModel(g);
+    model.position.set(0.17, 1.33, -0.48);
+    model.scale.setScalar(1.15);
+    model.visible = false;
+    bot.upper.add(model);
+    bot.guns[g] = model;
+  }
   const root = gunModel(g),
     skin = 0x493e36;
   // 右手
@@ -704,8 +784,9 @@ const weapons = muzzleZ.map((_, g) => {
   else box(flash, 0, 0.01, muzzleZ[g] - 0.07, 0.084, 0.075, 0.14, gold);
   root.add(flash);
   hands.add(root);
-  return { root, flash };
-});
+  root.visible = false;
+  weapons[g] = { root, flash };
+}
 const knife = new T.Group();
 box(knife, 0, 0.012, -0.22, 0.052, 0.025, 0.42, 0xd9e1d4);
 box(knife, 0, 0, 0.015, 0.16, 0.045, 0.045, gold);
@@ -803,41 +884,49 @@ function muzzlePosition(tracer: (typeof tracers)[number]) {
   return muzzle;
 }
 // 壁越しでも全員に同じ予告を表示。カメラの直近は薄くして視界を確保する。
-const warningTube = new T.CylinderGeometry(1, 1, 1, 16, 1, true).rotateX(Math.PI / 2);
-const warningRing = new T.TorusGeometry(0.115, 0.012, 6, 24);
-const chargeWarnings = actors.map(() => {
-  const root = new T.Group();
-  const material = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, depthTest: false, side: T.DoubleSide,
-    uniforms: { pulse: { value: 1 } },
-    vertexShader: `
-      varying float distanceToEye;
-      void main() {
-        vec4 pos = modelViewMatrix * vec4(position, 1.);
-        distanceToEye = -pos.z;
-        gl_Position = projectionMatrix * pos;
-      }`,
-    fragmentShader: `
-      uniform float pulse;
-      varying float distanceToEye;
-      void main() {
-        gl_FragColor = vec4(1., 0.38, 0.025, pulse * smoothstep(0.08, 0.65, distanceToEye));
-      }`,
+function makeChargeWarnings() {
+  const warningTube = new T.CylinderGeometry(1, 1, 1, 16, 1, true).rotateX(Math.PI / 2);
+  const warningRing = new T.TorusGeometry(0.115, 0.012, 6, 24);
+  return actors.map(() => {
+    const root = new T.Group();
+    const material = new T.ShaderMaterial({
+      transparent: true, depthWrite: false, depthTest: false, side: T.DoubleSide,
+      uniforms: { pulse: { value: 1 } },
+      vertexShader: `
+        varying float distanceToEye;
+        void main() {
+          vec4 pos = modelViewMatrix * vec4(position, 1.);
+          distanceToEye = -pos.z;
+          gl_Position = projectionMatrix * pos;
+        }`,
+      fragmentShader: `
+        uniform float pulse;
+        varying float distanceToEye;
+        void main() {
+          gl_FragColor = vec4(1., 0.38, 0.025, pulse * smoothstep(0.08, 0.65, distanceToEye));
+        }`,
+    });
+    const core = new T.Mesh(warningTube, material);
+    core.position.z = nadeTuning.chargeRange / 2;
+    core.scale.set(0.026, 0.026, nadeTuning.chargeRange);
+    root.add(core);
+    for (let i = 0; i <= nadeTuning.chargeRange; i++) {
+      const ring = new T.Mesh(warningRing, material);
+      ring.position.z = i;
+      root.add(ring);
+    }
+    root.renderOrder = 15;
+    world.add(root);
+    root.visible = false;
+    return { root, material };
   });
-  const core = new T.Mesh(warningTube, material);
-  core.position.z = nadeTuning.chargeRange / 2;
-  core.scale.set(0.026, 0.026, nadeTuning.chargeRange);
-  root.add(core);
-  for (let i = 0; i <= nadeTuning.chargeRange; i++) {
-    const ring = new T.Mesh(warningRing, material);
-    ring.position.z = i;
-    root.add(ring);
-  }
-  root.renderOrder = 15;
-  world.add(root);
-  return { root, material };
-});
+}
+let chargeWarnings: ReturnType<typeof makeChargeWarnings> | undefined;
 function syncChargeWarnings(title: boolean) {
+  if (!chargeWarnings) {
+    if (title || !actors.some(a => a.chargeTicks > 0)) return;
+    chargeWarnings = makeChargeWarnings();
+  }
   for (const a of actors) {
     const { root, material } = chargeWarnings[a.id];
     root.visible = !title && a.id < s.count && a.hp > 0 && a.chargeTicks > 0;
@@ -902,6 +991,7 @@ function syncDroppedWeapons(title: boolean) {
       let root = droppedModels.get(drop.id);
       if (!root) {
         if (drop.gun === -1) {
+          ensureGrenade(drop.nade);
           root = nadePool[drop.nade][0].clone();
           root.visible = true;
           root.rotation.set(0, 0, Math.PI / 2);
@@ -1124,20 +1214,29 @@ function nadeModel(type: number) {
   g.visible = false;
   return g;
 }
-const nadePool = [FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE].map((type) =>
-    Array.from({ length: 10 }, () => nadeModel(type))),
-  heldNades = [FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE].map((type) => {
-    const model = nadeModel(type);
-    box(model, 0.02, -0.08, 0.06, 0.12, 0.1, 0.13, 0x493e36);
-    box(model, 0.05, -0.16, 0.22, 0.14, 0.15, 0.32, steel);
-    hands.add(model);
-    model.position.set(0.24, -0.2, -0.5);
-    return model;
-  });
+const nadePool: T.Group[][] = [], heldNades: T.Group[] = [];
+function ensureGrenade(type: number) {
+  if (heldNades[type]) return;
+  nadePool[type] = Array.from({ length: 10 }, () => nadeModel(type));
+  const model = nadeModel(type);
+  box(model, 0.02, -0.08, 0.06, 0.12, 0.1, 0.13, 0x493e36);
+  box(model, 0.05, -0.16, 0.22, 0.14, 0.15, 0.32, steel);
+  hands.add(model);
+  model.position.set(0.24, -0.2, -0.5);
+  heldNades[type] = model;
+  if (type === HOLE_CHARGE) {
+    heldPulse = chargePulse(model, true);
+    chargeModels = makeChargeModels();
+    chargeWarnings ??= makeChargeWarnings();
+  }
+  if (type === SMOKE) smokePool = makeSmokePool();
+  if (type === MOLOTOV) firePool = makeFirePool();
+}
 // ビープに合わせて照準側と銃口側のリングを収束させる。
-const pulseGeometry = new T.TorusGeometry(1, 0.055, 6, 32);
+let pulseGeometry: T.TorusGeometry | undefined;
 function chargePulse(model: T.Group, rear: boolean) {
   const material = new T.MeshBasicMaterial({ color: 0x71fff2, transparent: true, depthWrite: false });
+  pulseGeometry ??= new T.TorusGeometry(1, 0.055, 6, 32);
   const ring = new T.Mesh(pulseGeometry, material);
   ring.position.z = rear ? 0.198 : -0.2;
   model.add(ring);
@@ -1151,8 +1250,9 @@ function chargePulse(model: T.Group, rear: boolean) {
     material.color.setHex(ticks <= beat ? 0xffbe49 : 0x71fff2);
   };
 }
-const heldPulse = chargePulse(heldNades[HOLE_CHARGE], true);
-const chargeModels = bots.map(b => {
+let heldPulse: ReturnType<typeof chargePulse> | undefined;
+let chargeModels: ReturnType<typeof makeChargeModels> | undefined;
+const makeChargeModels = () => bots.map(b => {
   const model = nadeModel(HOLE_CHARGE);
   model.position.set(0.17, 1.33, -0.48);
   b.upper.add(model);
@@ -1161,7 +1261,8 @@ const chargeModels = bots.map(b => {
 const smokeMaterial = new T.MeshLambertMaterial({ color: 0xaab2b4, side: T.DoubleSide }),
   fireMaterials = [0xff5a14, 0xffa21f, 0xffd95a].map((color) =>
     new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }));
-const smokePool = Array.from({ length: 10 }, () => {
+let smokePool: T.Group[] = [], firePool: T.Group[] = [];
+const makeSmokePool = () => Array.from({ length: 10 }, () => {
     const g = new T.Group();
     // 中心と、そのまわりに重ねた球で煙の塊を作る
     for (let i = 0; i < 22; i++) {
@@ -1175,8 +1276,8 @@ const smokePool = Array.from({ length: 10 }, () => {
     }
     world.add(g);
     return g;
-  }),
-  firePool = Array.from({ length: 10 }, () => {
+  });
+const makeFirePool = () => Array.from({ length: 10 }, () => {
     const g = new T.Group();
     for (let i = 0; i < 30; i++) {
       const flame = new T.Mesh(cone, fireMaterials[i % 3]),
@@ -1187,17 +1288,18 @@ const smokePool = Array.from({ length: 10 }, () => {
     }
     world.add(g);
     return g;
-  }),
-  blastPool = blasts.map(() => {
+  });
+const blastPool = blasts.map(() => {
     const mesh = new T.Mesh(ball, new T.MeshBasicMaterial({ transparent: true, depthWrite: false }));
     world.add(mesh);
     return mesh;
   });
 function syncNades(title: boolean) {
-  const used = nadePool.map(() => 0);
-  for (const pool of nadePool) for (const model of pool) model.visible = false;
+  const used = nadeColors.map(() => 0);
+  for (const pool of nadePool) if (pool) for (const model of pool) model.visible = false;
   if (!title)
     for (const n of nades) {
+      ensureGrenade(n.type);
       const model = nadePool[n.type][used[n.type]++];
       if (!model) continue;
       model.visible = true;
@@ -1211,6 +1313,7 @@ function syncNades(title: boolean) {
   for (const g of [...smokePool, ...firePool]) g.visible = false;
  if (!title)
     for (const zone of zones) {
+      ensureGrenade(zone.type);
       const fire = zone.type === MOLOTOV,
         g = fire ? firePool[fires++] : smokePool[smokes++];
       if (!g) continue;
@@ -1251,7 +1354,8 @@ function syncNades(title: boolean) {
     material.opacity = 1 - t;
   });
   const viewer = viewActor();
-  heldPulse(viewer.chargeTicks);
+  if (!title && viewer.nadeEquipped && viewer.nade >= 0) ensureGrenade(viewer.nade);
+  heldPulse?.(viewer.chargeTicks);
   heldNades.forEach((model, type) => (model.visible =
     !title && viewer.hp > 0 && viewer.nadeEquipped && viewer.nade === type));
 }
@@ -1301,6 +1405,7 @@ function carvedGeometry({ b, colors }: typeof wallParts[number]) {
   geometry.setAttribute("normal", new T.Float32BufferAttribute(normals, 3));
   geometry.setAttribute("color", new T.Float32BufferAttribute(rgb, 3));
   geometry.setIndex(indices);
+  wallUV(geometry, b);
   return geometry;
 }
 let wallVersion = -1;
@@ -1471,24 +1576,27 @@ export function draw(title: boolean, seconds: number) {
     heldItems[i].kit.visible = a.kitEquipped;
     b.flash.visible = !holdingItem(a) && !!a.flash && a.gun !== SMG;
     b.flash.position.z = -0.48 + (muzzleZ[a.gun] ?? 0) * 1.15;
-    const charge = chargeModels[a.id];
-    charge.model.visible = a.chargeTicks > 0 && a.hp > 0;
-    charge.model.rotation.x = a.pitch;
-    charge.pulse(a.chargeTicks);
-    b.guns.forEach((model, g) => (model.visible = !holdingItem(a) && !charge.model.visible && a.gun === g));
+    if (a.chargeTicks) ensureGrenade(HOLE_CHARGE);
+    const charge = chargeModels?.[a.id];
+    if (charge) {
+      charge.model.visible = a.chargeTicks > 0 && a.hp > 0;
+      charge.model.rotation.x = a.pitch;
+      charge.pulse(a.chargeTicks);
+    }
+    if (a.gun >= 0) ensureWeapon(a.gun);
+    b.guns.forEach((model, g) => (model.visible = !holdingItem(a) && !charge?.model.visible && a.gun === g));
+    b.dress(a.team === p.team ? friendly : hostile);
     legPose(drop, a.step, Math.hypot(a.vx, a.vz)).forEach((pose, side) => {
       const [thigh, shin, shoe] = (side ? b.right : b.left).children;
       placeBone(thigh, pose.hip, pose.knee);
       placeBone(shin, pose.knee, pose.foot);
       shoe.position.set(0, Math.max(0.07, pose.foot[0]), pose.foot[1] - 0.02);
     });
-    const color = a.team === p.team ? blue : red;
-    for (let j = 0; j < 2; j++)
-      (b.vest.children[j] as T.Mesh).material =
-        mat.get(color) ?? mat.get(steel)!;
   }
+  if (!title && viewer.gun >= 0) ensureWeapon(viewer.gun);
   for (let i = 0; i < weapons.length; i++) {
     const v = weapons[i];
+    if (!v) continue;
     v.root.visible =
       !title && viewer.hp > 0 && !viewer.knifeEquipped && !viewer.nadeEquipped &&
       !viewer.bombEquipped && !viewer.kitEquipped && viewer.gun === i && !s.zoom;
@@ -1526,4 +1634,61 @@ export function draw(title: boolean, seconds: number) {
     knife.rotation.set(0.08, -0.12 + swing * 0.2, 0.08 + Math.sin(swing * Math.PI) * 1.15);
   }
   renderer.render(world, cam);
+}
+
+// Compile only the selected variants. Submit them once to upload buffers and textures
+// with the same lights, fog and output color space as the actual match.
+const warmed = new Set<string>();
+renderer.domElement.addEventListener("webglcontextrestored", () => warmed.clear());
+export async function warmView(equipment: Equipment, active: () => boolean) {
+  const key = JSON.stringify(equipment);
+  if (warmed.has(key)) return;
+  const batch = new T.Group();
+  const seen = new Set<string>();
+  function include(geometry: T.BufferGeometry, material: T.Material) {
+    const id = geometry.uuid + "/" + material.uuid;
+    if (seen.has(id)) return;
+    seen.add(id);
+    const mesh = new T.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    batch.add(mesh);
+  }
+  function add(root: T.Object3D) {
+    root.traverse(part => {
+      if (part instanceof T.Mesh) include(part.geometry, part.material);
+    });
+  }
+  for (const gun of equipment.guns) {
+    ensureWeapon(gun);
+    add(weapons[gun].root);
+  }
+  for (const type of equipment.grenades) {
+    ensureGrenade(type);
+    add(heldNades[type]);
+    if (type === SMOKE) add(smokePool[0]);
+    if (type === MOLOTOV) add(firePool[0]);
+    if (type === HOLE_CHARGE) {
+      add(chargeWarnings![0].root);
+      include(tracerGeometry, chargeMaterial);
+    }
+  }
+  for (const team of [friendly, hostile])
+    for (const part of [team.torso, team.thigh, team.shin, team.shoe]) include(part, team.material);
+  for (const material of impactMaterials) include(impactPlane, material);
+  for (const material of tracerMaterials) include(tracerGeometry, material);
+  for (const item of [knife, grabArm, cutArm, slash, blastPool[0]]) add(item);
+  if (equipment.bomb) for (const item of [bomb, c4Hand, kitHand, wave]) add(item);
+  await renderer.compileAsync(batch, cam, world);
+  if (!active()) return;
+  batch.position.z = -2;
+  cam.add(batch);
+  try {
+    renderer.setScissor(0, 0, 1, 1);
+    renderer.setScissorTest(true);
+    renderer.render(world, cam);
+  } finally {
+    cam.remove(batch);
+    renderer.setScissorTest(false);
+  }
+  warmed.add(key);
 }

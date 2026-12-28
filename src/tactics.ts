@@ -204,20 +204,26 @@ export function attackPlan(index: number) {
   return plans.get(index)!;
 }
 
-// 初回の索敵やサイト突入でフレームが止まらないよう、メニュー表示中に分割して準備する。
-let patrolIndex = 0;
-export function prepareTactics(budgetMs: number) {
+// 戦術データはこのマップ内で再利用する。オンラインのBOTはサーバー側で動く。
+let patrolIndex = 0, siteIndex = 0;
+export function prepareTactics(budgetMs: number, bomb: boolean) {
   const deadline = performance.now() + budgetMs;
-  if (!prepareCtAngles(budgetMs)) return;
-  for (let i = 0; i < mapInfo.sites.length; i++) {
-    if (!preparePlan(i, deadline)) return;
+  if (!prepareCtAngles(budgetMs)) return 0;
+  if (bomb) {
+    while (siteIndex < mapInfo.sites.length && performance.now() < deadline) {
+      if (!preparePlan(siteIndex, deadline)) break;
+      ambushSpots(mapInfo.sites[siteIndex], mapInfo.tSpawn);
+      siteIndex++;
+    }
+    return siteIndex / mapInfo.sites.length;
   }
   const patrol = mapInfo.patrol;
-  if (patrolIndex < patrol.length && performance.now() < deadline) {
+  while (patrolIndex < patrol.length && performance.now() < deadline) {
     const [x, z] = patrol[patrolIndex], [fx, fz] = patrol[(patrolIndex + 3) % patrol.length];
     ambushSpots({ x, z }, { x: fx, z: fz });
     patrolIndex++;
   }
+  return patrolIndex / patrol.length;
 }
 // 設置後の守り位置：爆弾が見え、隠れやすく、互いに離れた場所
 export function postPlantSpots(bomb: Pt) {

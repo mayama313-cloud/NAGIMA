@@ -46,7 +46,8 @@ import {
   type MapPingKind,
 } from "./game.ts";
 import { nadeNames, nadePrices, nadeTuning, nades, REMOTE, HOLE_CHARGE, zones, SMOKE, isSmokeCleared } from "./grenade.ts";
-import { draw, resize } from "./view.ts";
+import { draw, resize, warmView } from "./view.ts";
+import { equipmentFor } from "./equipment.ts";
 import {
   cross,
   initSettings,
@@ -59,10 +60,10 @@ import {
   toxicEnabled,
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
-import { midStairs, tunnelRooms } from "./egypt.ts";
+import { midStairs, tunnelRooms } from "./mapData.ts";
 import { walls, area, trace, mapLayer, mapFloor, upperDecks, mapInfo, mapSize, mapId, mapNames, mapStorageKey, plantSites } from "./world.ts";
 import { prepareTactics } from "./tactics.ts";
-import { listen, music, selectAudio, titles, unlock, stopReloadSound } from "./audio.ts";
+import { listen, music, selectAudio, titles, unlock, stopReloadSound, prepareAudio } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
 const el = (id: string) => document.getElementById(id)!;
 const menu = document.querySelector("main")!,
@@ -170,6 +171,7 @@ for (const mode of ["auto", "free", "synth", "generate", "redo"]) {
     )
       return;
     source(paid ? "auto" : mode);
+    prepared = false;
     button.disabled = true;
     const label = button.textContent;
     button.textContent = "処理中…";
@@ -827,7 +829,68 @@ function syncShortcutLock() {
   });
 }
 document.addEventListener("fullscreenchange", syncShortcutLock);
-document.addEventListener("pointerlockchange", () => {
+const preflight = el("preflight");
+const progress = el("loadProgress") as HTMLProgressElement;
+preflight.hidden = true;
+let preparing = false, prepared = false, attempt = 0;
+const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+async function prepareMatch(active: () => boolean) {
+  const equipment = equipmentFor(!!online || s.bomb, ranked ? actors.slice(0, s.count) : undefined);
+  function step(label: string, value: number) {
+    if (!active()) return;
+    progress.value = Math.round(value);
+    el("loadStep").textContent = mapNames[mapId] + "　" + label + "　" + progress.value + "%";
+  }
+  async function optional(work: (current: () => boolean) => Promise<void>) {
+    let pending = true;
+    let timer: number | undefined;
+    try {
+      await Promise.race([work(() => pending && active()), new Promise<void>((_, reject) => {
+        timer = window.setTimeout(() => reject(Error("Preparation timed out")), 8000);
+      })]);
+    } catch (err) {
+      console.warn("事前ロードを一部省略します", err);
+    } finally {
+      pending = false;
+      clearTimeout(timer);
+    }
+  }
+  step("地形・当たり判定", 10);
+  await nextFrame();
+  if (!online) await optional(async current => {
+    let fraction = 0;
+    while (current() && fraction < 1) {
+      fraction = prepareTactics(6, equipment.bomb);
+      step("ボットの経路", 12 + fraction * 23);
+      await nextFrame();
+    }
+  });
+  if (!active()) return;
+  step("音声", 35);
+  await optional(current => prepareAudio(equipment, part => {
+    if (current()) step("音声", 35 + part * 35);
+  }));
+  if (!active()) return;
+  step("装備・シェーダー", 75);
+  await nextFrame();
+  if (!active()) return;
+  await optional(current => warmView(equipment, current));
+  if (!active()) return;
+  step("描画の準備", 95);
+  await optional(async current => {
+    draw(false, 0);
+    await nextFrame();
+    if (current()) draw(false, 0);
+  });
+  step("準備完了", 100);
+  await nextFrame();
+}
+
+document.addEventListener("pointerlockchange", async () => {
+  const token = ++attempt;
+  preparing = false;
+  preflight.hidden = true;
   running = document.pointerLockElement === document.body;
   resetInput();
   menu.hidden = running;
@@ -844,18 +907,15 @@ document.addEventListener("pointerlockchange", () => {
     const first = primaryGuns[primary.selectedIndex],
       second = side.selectedIndex + 2;
     const replace = first !== s.primary || second !== s.side;
-    if (online) {
-      online.ready = true;
-      el("ready").textContent = "戦闘に戻る";
-      started = true;
-    } else if (!started || changed) {
+    if (!online && (!started || changed)) {
       s.primary = first;
       s.side = second;
       start(bomb, team);
       chat.reset();
       started = true;
+      prepared = false;
       changed = false;
-    } else if (!s.bomb && replace) {
+    } else if (!online && !s.bomb && replace) {
       s.primary = first;
       s.side = second;
       p.primaryGun = first;
@@ -865,6 +925,28 @@ document.addEventListener("pointerlockchange", () => {
       p.cool = 32;
     }
     shop = false;
+    if (!prepared && !online?.ready) {
+      const active = () => token === attempt && preparing && document.pointerLockElement === document.body;
+      running = false;
+      preparing = true;
+      preflight.hidden = false;
+      try {
+        await prepareMatch(active);
+      } catch (err) {
+        console.warn("通常起動に切り替えます", err);
+      }
+      if (!active()) return;
+      preparing = false;
+      prepared = true;
+      preflight.hidden = true;
+      running = true;
+      resetInput();
+    }
+    if (online) {
+      online.ready = true;
+      el("ready").textContent = "戦闘に戻る";
+      started = true;
+    }
     last = performance.now();
     acc = 0;
   } else {
@@ -1631,11 +1713,10 @@ function dmrScope() {
   c.restore();
 }
 function frame(now: number) {
-  if (inArena()) {
+  if (inArena() || preparing) {
     requestAnimationFrame(frame);
     return;
   }
-  if (!started && !online && mapId === "okinawa") prepareTactics(4);
   const live = running || shopOpen();
   if (live) {
     online?.sample();
@@ -1671,7 +1752,7 @@ function frame(now: number) {
       count = steps = 0;
     }
   }
-  draw(!started, live ? (online ? online.renderSeconds() : acc / 1000) : 0);
+  draw(!started || (ranked && !prepared), live ? (online ? online.renderSeconds() : acc / 1000) : 0);
   if (running) latency?.drawn();
   requestAnimationFrame(frame);
 }

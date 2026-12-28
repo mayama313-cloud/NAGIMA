@@ -11,7 +11,7 @@ registerHooks({
       spec === "virtual:audio-files"
         ? manifest
         : spec === "./view.ts"
-          ? "export function draw(){}export function resize(){}"
+          ? "export function draw(){}export function resize(){}export async function warmView(){}"
           : null;
     return source
       ? {

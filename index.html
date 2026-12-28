@@ -7,6 +7,12 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <div id="preflight" role="status" aria-live="polite">
+      <div><strong>凪 間　 /　 LOADING</strong>
+        <p id="loadStep">マップ・地形・経路を準備中</p>
+        <progress id="loadProgress" max="100"></progress>
+      </div>
+    </div>
     <canvas id="hud"></canvas>
     <div id="scope"></div>
     <output id="netStatus" hidden></output>

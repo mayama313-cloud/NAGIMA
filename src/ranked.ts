@@ -51,13 +51,21 @@ export function strengthGap(bots: BotLevels[]) {
   return mean(bots.slice(4)) - mean(bots.slice(0, 4));
 }
 
-export function points(won: boolean, gap: number, kills: number, deaths: number, damage: number) {
+function roundBonus(won: boolean, t: number, ct: number) {
+  return won ? Math.min(6, Math.max(0, Math.abs(t - ct) - 2)) : 0;
+}
+
+export function points(won: boolean, gap: number, kills: number, deaths: number, damage: number,
+  t: number, ct: number) {
   const clamp = (n: number) => Math.max(-1, Math.min(1, n));
-  const performance = 6 * clamp((kills - 12) / 12)
-    + 3 * clamp(kills / Math.max(1, deaths) - 1)
+  // Preserve the old 12-kill baseline over a 20-round match.
+  const killsPerRound = kills / Math.max(1, t + ct);
+  const kd = deaths ? kills / deaths : (kills ? 2 : 0);
+  const performance = 6 * clamp(killsPerRound / 0.6 - 1)
+    + 3 * clamp(kd - 1)
     + 1 * clamp((damage - 80) / 80);
   const bonus = Math.round(8 * clamp(gap * 2) + performance);
-  return won ? 22 + bonus : Math.max(-30, -20 + bonus);
+  return won ? 22 + bonus + roundBonus(won, t, ct) : Math.max(-30, -20 + bonus);
 }
 
 type Ticket = { id: string; map: keyof typeof mapNames };
@@ -69,6 +77,7 @@ export type Result = {
   penalty: boolean;
   protectedLoss: boolean;
   canceled?: boolean;
+  roundBonus?: number;
 };
 const key = "nagima.ranked";
 const slot = key + ".match";
@@ -194,7 +203,8 @@ export class RankedMatch {
   finish(penalty = false): Result {
     const data = this.current();
     const won = !penalty && state.matchWinner === p.team;
-    const delta = penalty ? -30 : points(won, strengthGap(this.bots), p.kills, p.deaths, adr(p));
+    const delta = penalty ? -30 : points(won, strengthGap(this.bots), p.kills, p.deaths, adr(p),
+      state.t, state.ct);
     const rating = applyChange(data, delta);
     // Consume the ticket and update RP in a single write, before deleting the snapshot.
     localStorage.setItem(key, JSON.stringify(rating));
@@ -205,6 +215,7 @@ export class RankedMatch {
       after: rating.rp,
       won,
       penalty,
+      roundBonus: roundBonus(won, state.t, state.ct),
       protectedLoss: rating.protectedLoss,
       canceled: false,
     };

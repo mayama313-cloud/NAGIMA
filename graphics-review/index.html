@@ -1,0 +1,28 @@
+﻿<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>凪間 ｜ 描画比較</title>
+<style>
+body{background:#10171e;color:#eff5fa;margin:3vw auto;padding:0 3vw;max-width:1280px;font:16px/1.6 system-ui,sans-serif}h1{font-size:24px}p{color:#c3d0db}button{font:inherit;background:#253341;color:white;border:0;border-radius:6px;padding:8px 16px;cursor:pointer}button[aria-pressed=true]{background:#f1c263;color:#141c22}section{display:grid;grid-template-columns:1fr 1fr;gap:12px}figure{margin:0;min-width:0}figcaption{margin:14px 0 6px}a{color:#bce9ff}img{width:100%;display:block}div{overflow:hidden;margin-top:10px;aspect-ratio:16/9}div img{width:500%;transform:translate(-40%,-38%);image-rendering:pixelated}
+</style>
+<h1>凪間　描画比較 ｜ 汐見埠頭</h1>
+<button aria-pressed="true" data-mode="peek">壁から一部だけ見える敵</button>
+<button aria-pressed="false" data-mode="full">敵と味方の全身</button>
+<p id="note"></p>
+<section></section>
+<p>上段の画像をクリックすると原寸で開きます。下段は同じ画像の中央付近を5倍に拡大しています。</p>
+<script>
+const buttons=document.querySelectorAll('button')
+for(const button of buttons)button.onclick=()=>{
+ for(const item of buttons)item.setAttribute('aria-pressed',item===button)
+ const mode=button.dataset.mode
+ document.querySelector('#note').textContent=mode==='peek'?'中央の壁の右端に敵がいます。その右側に立っているのが味方です。':'左が敵、右が味方です。'
+ document.querySelector('section').innerHTML=['before','after'].map((v,i)=>{
+ const path=v+'-'+mode+'.png', label=i?'変更後':'変更前'
+ return '<figure><figcaption>'+label+'</figcaption><a href="'+path+'"><img alt="'+label+'" src="'+path+'"></a><div><img alt="'+label+'の拡大図" src="'+path+'"></div></figure>'
+ }).join('')
+}
+buttons[0].click()
+</script>
+</html>

@@ -244,8 +244,12 @@ function install(server) {
   });
 }
 import ts from "typescript";
+import { fileURLToPath } from "node:url";
 export default {
-  resolve: { preserveSymlinks: true },
+  resolve: {
+    preserveSymlinks: true,
+    alias: { "./mapData.ts": fileURLToPath(new URL("./src/browserMaps.ts", import.meta.url)) },
+  },
   esbuild: false,
   optimizeDeps: { noDiscovery: true, include: [] },
   build: { target: "esnext", minify: false },

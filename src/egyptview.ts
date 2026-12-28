@@ -1,14 +1,14 @@
-import { egyptCrypt, inTunnel, midStairs, tunnelRooms } from "./egypt.ts";
+import { egyptCrypt, inTunnel, midStairs, tunnelRooms } from "./mapData.ts";
 // 古代エジプトの見た目。当たり判定の箱の中に描き、はみ出す飾りは表面と頭上だけにする
 type Box = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, rz?: number) => void;
 type Wall = { x: number; z: number; w: number; d: number; h: number; kind?: string };
 
 const sand = 0xd8b878, dark = 0xb08d57, light = 0xe9d3a0, gold = 0xe8b53a,
-  blue = 0x1f5f8b, teal = 0x2a9d8f, red = 0xb3472d, black = 0x23262b, clay = 0xb5673c;
+  blue = 0x1f5f8b, teal = 0x2a9d8f, ochre = 0x977131, black = 0x23262b, clay = 0xa47b52;
 
 // 壁の4面に、ヒエログリフ風の小さな模様を並べる
 function glyphs(box: Box, b: Wall, y: number) {
-  const colors = [blue, red, teal, black, gold];
+  const colors = [blue, ochre, teal, black, gold];
   for (const side of [-1, 1])
     for (const along of [0, 1]) {
       const length = along ? b.d : b.w;
@@ -45,7 +45,7 @@ export function paintEgyptWall(box: Box, b: Wall) {
       break;
     case "p": // 列柱：蓮の柱頭
       body(box, b, light);
-      for (const [y, c] of [[0.2, dark], [1.3, blue], [1.55, gold], [3.4, red], [3.65, teal]])
+      for (const [y, c] of [[0.2, dark], [1.3, blue], [1.55, gold], [3.4, ochre], [3.65, teal]])
         band(box, b, y, 0.18, c);
       box(x, h - 0.3, z, w + 0.3, 0.45, d + 0.3, teal);
       box(x, h + 0.05, z, w + 0.5, 0.2, d + 0.5, gold);
@@ -82,7 +82,7 @@ export function paintEgyptWall(box: Box, b: Wall) {
         box(x + s * 0.3, h + 0.13, z + 0.1, 0.26, 0.3, 0.18, black, s * -0.25); // 耳
         box(x + s * 0.3, h + 0.11, z + 0.2, 0.12, 0.18, 0.02, gold, s * -0.25);
       }
-      box(x, 2.4, z + d / 2 + 0.04, 0.16, 0.1, 0.08, red); // 鼻
+      box(x, 2.4, z + d / 2 + 0.04, 0.16, 0.1, 0.08, ochre); // 鼻
       box(x, 1.55, z + d / 2 + 0.02, 0.2, 0.3, 0.03, gold); // 胸飾り
       break;
     case "b": case "q": // 前足
@@ -106,14 +106,14 @@ export function paintEgyptWall(box: Box, b: Wall) {
         box(x + s * 0.4, 3.56, z + d / 2 + 0.11, 0.5, 0.07, 0.02, blue);
       }
       box(x, 3.0, z + d / 2 + 0.16, 0.26, 0.5, 0.14, dark); // 鼻
-      box(x, 2.45, z + d / 2 + 0.11, 0.7, 0.12, 0.02, red); // 口
+      box(x, 2.45, z + d / 2 + 0.11, 0.7, 0.12, 0.02, ochre); // 口
       box(x, 1.75, z + d / 2 + 0.08, 0.36, 0.55, 0.1, blue); // あごひげ
       box(x, h + 0.15, z + d / 2 - 0.2, 0.25, 0.4, 0.25, gold); // 蛇の飾り
       break;
     case "Q": // 砂の封印：撃つと崩れる
       body(box, b, 0xe0b35c);
       band(box, b, 0.5, 0.12, teal);
-      band(box, b, 1.15, 0.12, red);
+      band(box, b, 1.15, 0.12, ochre);
       break;
     default: // 神殿の壁と外周
       body(box, b, sand);
@@ -158,7 +158,7 @@ export function paintEgyptScenery(box: Box, size: number) {
   box(0, 0.016, -14, 6.2, 0.014, 5.2, 0x2f9fc4);
   for (const [x, z] of [[-2, -15], [1.5, -13], [0, -16], [2.2, -15.5], [-1.4, -12.4]]) {
     box(x, 0.03, z, 0.55, 0.012, 0.55, 0x4f8f4a);
-    box(x, 0.05, z, 0.18, 0.04, 0.18, 0xf2a7c3);
+    box(x, 0.05, z, 0.18, 0.04, 0.18, 0xd5c8e3);
   }
 }
 // 部屋の共有辺を除いて外周だけを石積みにする。墓室との接続部も同じ判定。
