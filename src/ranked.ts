@@ -62,7 +62,14 @@ export function points(won: boolean, gap: number, kills: number, deaths: number,
 
 type Ticket = { id: string; map: keyof typeof mapNames };
 type RecordData = Rating & { active?: Ticket };
-export type Result = { before: number; after: number; won: boolean; penalty: boolean; protectedLoss: boolean };
+export type Result = {
+  before: number;
+  after: number;
+  won: boolean;
+  penalty: boolean;
+  protectedLoss: boolean;
+  canceled?: boolean;
+};
 const key = "nagima.ranked";
 const slot = key + ".match";
 export function readRank(): RecordData {
@@ -158,6 +165,32 @@ export class RankedMatch {
     this.current();
     this.writeSnapshot();
   }
+  canCancel() {
+    return (
+      !this.finished &&
+      Boolean(state.bomb) &&
+      state.round === 1 &&
+      !state.end &&
+      !state.winner &&
+      !state.matchWinner
+    );
+  }
+  cancel(): Result {
+    const data = this.current();
+    if (!this.canCancel()) throw Error("Cancel is only allowed during the first round");
+    const rating: Rating = { rp: data.rp, protectedLoss: data.protectedLoss };
+    localStorage.setItem(key, JSON.stringify(rating));
+    this.finished = true;
+    localStorage.removeItem(slot);
+    return {
+      before: data.rp,
+      after: rating.rp,
+      won: false,
+      penalty: false,
+      protectedLoss: rating.protectedLoss,
+      canceled: true,
+    };
+  }
   finish(penalty = false): Result {
     const data = this.current();
     const won = !penalty && state.matchWinner === p.team;
@@ -167,6 +200,13 @@ export class RankedMatch {
     localStorage.setItem(key, JSON.stringify(rating));
     this.finished = true;
     localStorage.removeItem(slot);
-    return { before: data.rp, after: rating.rp, won, penalty, protectedLoss: rating.protectedLoss };
+    return {
+      before: data.rp,
+      after: rating.rp,
+      won,
+      penalty,
+      protectedLoss: rating.protectedLoss,
+      canceled: false,
+    };
   }
 }

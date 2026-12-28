@@ -85,7 +85,7 @@ function showBotDifficulty(level: number) {
     button.setAttribute("aria-pressed", String(i === level));
   }
   el("bot-level-label").textContent =
-    "LEVEL " + level + "　" + botLevelNames[level - 1];
+    "LEVEL " + level + " " + botLevelNames[level - 1];
 }
 let savedDifficulty = 3;
 try {
@@ -204,7 +204,7 @@ function lobby() {
   home.hidden = settings.hidden = true;
   el("lobby").hidden = false;
   el("ranked").hidden = el("online").hidden = el("preferences").hidden = true;
-  document.querySelector(".tech")!.textContent = "ONLINE　 /　60 HZ";
+  document.querySelector(".tech")!.textContent = "ONLINE  / 60 HZ";
 }
 function enter(code: string, create = false) {
   if (!/^[0-9A-F]{12}$/.test(code)) {
@@ -294,7 +294,7 @@ const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
   const load = findLoad(p.loadId);
-  el("shopBalance").textContent = (load ? load.name + "　/　" : "") + "所持金 " + dollars(p.cash);
+  el("shopBalance").textContent = (load ? load.name + " / " : "") + "所持金 " + dollars(p.cash);
   for (const [id, value] of [["buy-armor", 50], ["buy-brute", 100], ["buy-crack", 125]] as const)
     el(id).hidden = !loadAllows(p, "armor", value);
   el("shopStatus").textContent = message;
@@ -534,7 +534,7 @@ function drawBigMap() {
     now = s.tick * dt;
   drawMap(left, top, size, selectedLayer);
   if (layeredMap) {
-    text(layerName(selectedLayer) + "　ホイール上下・中クリックで階を切替", cx, top - 11, gold, small, "center");
+    text(layerName(selectedLayer) + " ホイール上下・中クリックで階を切替", cx, top - 11, gold, small, "center");
   }
 
   // 味方（自分以外の生存メンバー）
@@ -789,6 +789,22 @@ function pause(buy: boolean) {
   resetInput();
   document.exitPointerLock();
 }
+function handleCancelMatch() {
+  if (!match || !match.canCancel()) return;
+  running = shop = backgroundSimulation = false;
+  resetInput();
+  chat.reset();
+  scope.style.display = "none";
+  c.clearRect(0, 0, hud.width, hud.height);
+  if (document.pointerLockElement) document.exitPointerLock();
+  menu.hidden = false;
+  options(false);
+  try {
+    showResult(match.cancel());
+  } catch {
+    saveError();
+  }
+}
 // Ctrl+W は keydown が届く前に処理されることがある。全画面のプレイ中だけ W を要求する。
 type KeyboardLock = { lock(keys: string[]): Promise<void>; unlock(): void };
 let shortcutLock: (() => void) | undefined;
@@ -863,7 +879,7 @@ document.addEventListener("pointerlockchange", () => {
       shopPanel.hidden = true;
       if (ranked) {
         checkpoint();
-        showReady(true);
+        showReady(true, !!match?.canCancel(), handleCancelMatch);
         options(false);
       } else {
         choose(s.bomb, p.team);
@@ -1135,10 +1151,9 @@ function drawMap(left: number, top: number, size: number, layer = mapLayer(viewA
   c.restore();
 }
 function radar() {
-  const layer = mapLayer(viewActor());
   const x = 91 + p.x * mk,
     y = 118 + p.z * mk;
-  drawMap(19, 46, 144, layer);
+  drawMap(19, 46, 144);
   // The normal-sound hearing radius is half the minimap's 48-unit width.
   // Clip the translucent circle to the minimap viewport.
   c.save();
@@ -1160,7 +1175,7 @@ function radar() {
   c.fillStyle = "#4fd8ff";
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
-    if (a === p || a.hp <= 0 || a.team !== p.team || mapLayer(a) !== layer) continue;
+    if (a === p || a.hp <= 0 || a.team !== p.team || mapLayer(a) !== mapLayer(viewActor())) continue;
     c.fillRect(88.5 + a.x * mk, 115.5 + a.z * mk, 5, 5);
   }
 
@@ -1171,7 +1186,7 @@ function radar() {
     for (let i = 0; i < s.count; i++) {
       if (actors[i].team === p.team || actors[i].hp <= 0) continue;
       const sighting = sightings[i];
-      if (mapLayer(sighting) !== layer) continue;
+      if (mapLayer(sighting) !== mapLayer(viewActor())) continue;
       if (sighting.visible) {
         c.globalAlpha = 1;
         c.fillRect(89 + sighting.x * mk, 116 + sighting.z * mk, 4, 4);
@@ -1186,7 +1201,7 @@ function radar() {
     }
   }
   c.globalAlpha = 1;
-  if (p.hp > 0 && mapLayer(p) === layer) {
+  if (p.hp > 0 && mapLayer(p) === mapLayer(viewActor())) {
     c.fillStyle = white;
     c.fillRect(x - 3, y - 3, 6, 6);
     c.strokeStyle = white;
@@ -1196,7 +1211,7 @@ function radar() {
     c.lineTo(x + Math.sin(p.yaw) * 11, y - Math.cos(p.yaw) * 11);
     c.stroke();
   }
-  drawPins(91, 118, mk, 4, layer);
+  drawPins(91, 118, mk, 4);
   c.restore();
 }
 function drawSkull(x: number, y: number) {
@@ -1294,7 +1309,7 @@ function overlay() {
   else if (v.nade >= 0 && !v.nadeEquipped)
     text(keyName("Digit4") + ": " + nadeNames[v.nade], w - 220, h - 94, white);
   if (v.bombEquipped || v.kitEquipped)
-    text(v.bombEquipped ? "左長押し: 設置　" + keyName("KeyG") + ": 落とす" : "左長押し: 解除",
+    text(v.bombEquipped ? "左長押し: 設置 " + keyName("KeyG") + ": 落とす" : "左長押し: 解除",
       w - 20, h - 70, white, small, "right");
   else if (v.nadeEquipped)
     text(v.chargeTicks ? "充填中" : v.nade === HOLE_CHARGE ? "発射  " + nadeTuning.chargeRange + "m" : "左:遠投 右:近く", w - 126,
@@ -1379,7 +1394,7 @@ function overlay() {
       c4Age() >= 0
         ? escapingC4() && p.hp ? "C4 爆発！ 爆風から逃げろ" : "C4 爆発"
         : s.planted
-        ? "C4 設置済み　" + keyName("KeyE") + " で解除装置を持ち、近くで左クリック長押し"
+        ? "C4 設置済み " + keyName("KeyE") + " で解除装置を持ち、近くで左クリック長押し"
         : s.carrier < 0
           ? "C4 回収"
           : carriers[s.carrier],
@@ -1685,7 +1700,7 @@ if (ranked) {
     if (p.loadId === "") {
       try {
         if (!match.selectLoad(selection)) return;
-        showReady(true);
+        showReady(true, match.canCancel(), handleCancelMatch);
       } catch {
         saveError();
         return;
@@ -1711,7 +1726,7 @@ if (ranked) {
     else {
       started = true;
       chat.reset();
-      showReady(!!data.active && p.loadId !== "");
+      showReady(!!data.active && p.loadId !== "", session.canCancel(), handleCancelMatch);
       if (p.loadId === "") showLoadChoices(id => { selection = id; });
     }
   } catch {

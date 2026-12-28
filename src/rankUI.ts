@@ -8,12 +8,24 @@ const el = (id: string) => document.getElementById(id)!;
 let arena: HTMLIFrameElement | undefined;
 export const inArena = () => !!arena;
 
+let cancelButton: HTMLButtonElement | undefined;
+function ensureCancelButton(onCancel?: () => void) {
+  if (!cancelButton) {
+    cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.id = "rankCancel";
+    el("rankBack").before(cancelButton);
+  }
+  cancelButton.onclick = onCancel ?? null;
+  return cancelButton;
+}
+
 export function setupTitle(music: (on: boolean) => void) {
   const button = el("ranked");
   function refresh() {
     try {
       const data = readRank();
-      el("rating").textContent = (data.active ? "再開　" : "") + rankAt(data.rp).name + "　" + data.rp + " RP";
+      el("rating").textContent = (data.active ? "再開 " : "") + rankAt(data.rp).name + " " + data.rp + " RP";
     } catch {
       el("rating").textContent = "保存データを確認できません";
     }
@@ -78,36 +90,44 @@ export function showLoadChoices(onSelect: (id: string) => void) {
     };
     list.append(button);
   }
-  el("teamLoads").textContent = "味方　" + actors.filter(a => a !== p && a.team === p.team)
-    .map(a => findLoad(a.loadId)?.name).join("　/　");
+  el("teamLoads").textContent = "味方 " + actors.filter(a => a !== p && a.team === p.team)
+    .map(a => findLoad(a.loadId)?.name).join(" / ");
 }
 
-export function showReady(resume: boolean) {
+export function showReady(resume: boolean, canCancel = false, onCancel?: () => void) {
   el("rankLoads").hidden = true;
   const data = readRank();
   el("rankTitle").textContent = mapNames[mapId];
-  el("rankDetail").textContent = rankAt(data.rp).name + "　" + data.rp + " RP　 /　" +
-    (resume ? "ROUND " + state.round + "　T " + state.t + " − " + state.ct + " CT" : "ランダムマップ　·　ボット戦");
+  el("rankDetail").textContent = rankAt(data.rp).name + " " + data.rp + " RP  / " +
+    (resume ? "ROUND " + state.round + " T " + state.t + " − " + state.ct + " CT" : "ランダムマップ · ボット戦");
   const load = findLoad(p.loadId);
-  if (load) el("rankDetail").textContent += "　/　" + load.name;
+  if (load) el("rankDetail").textContent += " / " + load.name;
   el("rankPlay").textContent = resume ? "戦闘に戻る" : "出撃する";
   el("rankBack").textContent = "中断してタイトルに戻る";
+  const btn = ensureCancelButton(onCancel);
+  btn.hidden = !canCancel;
+  btn.textContent = "キャンセル（RP変動なし）";
 }
 
 export function showResult(result: Result) {
-  const { before, after, won, penalty, protectedLoss } = result;
+  const { before, after, won, penalty, protectedLoss, canceled } = result;
   const ourScore = p.team === 1 ? state.t : state.ct;
   const delta = after - before;
-  el("rankTitle").textContent = (won ? "勝利" : "敗北") + "　" + (delta > 0 ? "+" : "") + delta + " RP";
-  el("rankDetail").textContent = (penalty ? "中断データを復元できませんでした。離脱ペナルティ −30 RP（降格保護・下限適用）" :
-    mapNames[mapId] + "　" + ourScore + " − " + (state.t + state.ct - ourScore) +
-    "　 /　 " + p.kills + " K　" + p.deaths + " D　" + Math.round(adr(p)) + " ADR") +
-    (protectedLoss ? "　降格保護を使用" : "");
+  if (cancelButton) cancelButton.hidden = true;
+  el("rankTitle").textContent = canceled
+    ? "キャンセル ±0 RP"
+    : (won ? "勝利" : "敗北") + " " + (delta > 0 ? "+" : "") + delta + " RP";
+  el("rankDetail").textContent = canceled
+    ? mapNames[mapId] + " 1ラウンド目のためRPは減りません"
+    : (penalty ? "中断データを復元できませんでした。離脱ペナルティ −30 RP（降格保護・下限適用）" :
+      mapNames[mapId] + " " + ourScore + " − " + (state.t + state.ct - ourScore) +
+      "  /  " + p.kills + " K " + p.deaths + " D " + Math.round(adr(p)) + " ADR") +
+      (protectedLoss ? " 降格保護を使用" : "");
   el("rankLoads").hidden = true;
   el("rankPlay").hidden = true;
   el("rankBack").textContent = "タイトルに戻る";
   el("rankGauge").hidden = false;
-  el("rankScore").textContent = rankAt(after).name + "　" + after + " RP";
+  el("rankScore").textContent = rankAt(after).name + " " + after + " RP";
   // Interpolate absolute RP so promotion fills the old tier, then starts the new one.
   const start = performance.now() + 300;
   function animate(now: number) {
@@ -115,7 +135,7 @@ export function showResult(result: Result) {
     const rp = before + delta * t;
     const rank = rankAt(rp);
     el("rankFill").style.width = rank.progress * 100 + "%";
-    el("rankNext").textContent = rank.name + "　 /　 " + (rank.next
+    el("rankNext").textContent = rank.name + "  /  " + (rank.next
       ? rank.next.name + "まで あと " + Math.ceil(rank.next.min - rp) + " RP" : "最高ランク");
     if (t < 1) requestAnimationFrame(animate);
   }
