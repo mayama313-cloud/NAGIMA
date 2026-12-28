@@ -31,10 +31,10 @@ const materialList = {
   wood: { depth: 4, keep: 0.9, chip: 0xc99a5b, soft: 0.9, blast: 2.7 }, // もろい：低い箱
   metal: { depth: 1.6, keep: 0.7, chip: 0xaab7bb, soft: 0.55, blast: 2.1 }, // 普通：高い遮蔽物
   concrete: { depth: 0.35, keep: 0.5, chip: 0xd8cfc0, soft: 0.35, blast: 1.8 }, // 固い：建物の壁（角だけ抜ける）
-  solid: { depth: 0, keep: 0, chip: 0xd8cfc0, soft: 0, blast: 0 }, // 抜けない：外周
+  solid: { depth: 0.2, keep: 0.2, chip: 0xd8cfc0, soft: 0.1, blast: 0 }, // 抜けない：外周
   // 車と給油所：弾は抜けず削れない。爆風で表面が少しだけ欠ける
   // soft を 0 にすると爆風でも削れなくなるので、実質 0 の値にする
-  armor: { depth: 0, keep: 0, chip: 0xaab7bb, soft: 1e-9, blast: 0.6, armored: true },
+  armor: { depth: 0.2, keep: 0.2, chip: 0xaab7bb, soft: 1e-9, blast: 0.6, armored: true },
 } satisfies Record<string, Material>;
 type MaterialName = keyof typeof materialList;
 // どの素材も Material 型にそろえる（armored などの省略できる項目を読めるようにする）
@@ -926,10 +926,13 @@ export function touchesLowCrate(x: number, z: number, r = actorRadius) {
 export const px = (i: number) => (i % N) - half + 0.5;
 export const pz = (i: number) => Math.floor(i / N) - half + 0.5;
 
+// 地上の経路探索では、壁のない地下階段も横断不可。階の移動は verandaStep が扱う。
+const surfaceCell = (i: number) => mapId !== "egypt" || !onMidStairs(px(i), pz(i));
+
 for (let i = 0; i < L; i++) {
   const kind = layout[Math.floor(i / N)][i % N];
   jumpCells[i] = +(mapId === "egypt" ? "oMH^sJbqS".includes(kind) : mapId === "okinawa" && kind === "o");
-  open[i] = +(!(mapId === "egypt" && onMidStairs(px(i), pz(i))) && (jumpCells[i] || !blocked(px(i), pz(i))));
+  open[i] = +(surfaceCell(i) && (jumpCells[i] || !blocked(px(i), pz(i))));
 }
 
 const heights = Array.from(open, (_, i) =>
@@ -1064,14 +1067,19 @@ function updateStepCosts() {
   stepVersion = wallDamage.version;
   stepTime = performance.now();
   for (let i = 0; i < L; i++) {
+    if (!surfaceCell(i)) {
+      stepCost[i] = 0;
+      continue;
+    }
     if (open[i] || !blocked(px(i), pz(i), groundAt(px(i), pz(i)))) {
       stepCost[i] = 1;
       continue;
     }
     // 階段や手すりのマスは壁ではないので、素材がない
-    const material = materials[materialAt(i % N, Math.floor(i / N))];
+    const kind = materialAt(i % N, Math.floor(i / N));
+    const material = materials[kind];
     // 硬い建物を人が通れるまで削るには何度も斬る必要がある。
-    stepCost[i] = !material?.soft || material.armored ? 0 : materialAt(i % N, Math.floor(i / N)) === "concrete" ? 36 : 5;
+    stepCost[i] = !material?.soft || material.armored || kind === "solid" ? 0 : kind === "concrete" ? 36 : 5;
   }
 }
 

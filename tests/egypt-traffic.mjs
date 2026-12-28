@@ -66,3 +66,23 @@ pass("near contact", [[4, 0, 9, 0], [4.69, 0, 0, 0]]);
 pass("group", [[1, 0, 9, 0], [0, 0, 8, 0], [8, 0, 0, 0]]);
 pass("door", [[15, -5.75, 20, -5.75], [20, -5.75, 15, -5.75]]);
 pass("door near wall, reversed", [[17.8, -6.1, 15, -6.1], [17.1, -6.1, 20, -6.1]]);
+
+// Dropped C4 uses a separate route planner. Run the round until pickup, including
+// collision resolution, stair transitions and the queue of trailing teammates.
+function recover(starts, bx, bz, seconds = 8) {
+  start(true, 1);
+  Object.assign(state, { buyTicks: 0, carrier: -1, bx, bz, bombY: floorAt(bx, bz), time: seconds * 128 });
+  for (const a of actors) a.hp = 0;
+  Object.assign(actors[5], { hp: 100, safe: 9999, x: 23, z: -25 });
+  for (const [i, [x, z]] of starts.entries())
+    Object.assign(actors[i + 1], { x, z, y: floorAt(x, z), vy: 0, hp: 100, nade: -1, safe: 0 });
+  for (let i = 0; i < seconds * 128 && state.carrier < 0 && !state.end; i++) tick();
+  assert.ok(state.carrier > 0 && actors[state.carrier].recoveredBomb,
+    `C4 at ${bx},${bz} not recovered from ${JSON.stringify(starts)}`);
+}
+
+recover([[-4.5, 14.4]], -21, 14);
+recover([[-4.48, 14.42], [-3.3, 14.39], [-5.64, 14.02]], -21, 14);
+recover([[-4.5, 10], [-4.5, 11], [-4.5, 12]], -21, 14);
+recover([[-9.5, 10.5], [-10.5, 10.5], [-11.5, 10.5]], 3.5, 9.5);
+recover([[-1, 15], [0, 15], [1, 15]], -21, 17, 15);

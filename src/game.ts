@@ -105,7 +105,7 @@ export const footstepTuning = { stepDistance: 2.15, quietSeconds: 0.75, quietLea
 export const shotgunPellets = 20;
 export const isPrimary = (gun: number) => gun === 0 || gun === 1 || gun === 4 || gun === 5 || gun === 6 || gun === SMG;
 // BirdStoneの散弾が収まる円の半径（ラジアン）
-export const shotgunCone = (a: Actor) => 0.055 + (spread(a) - 0.001) * 0.5;
+export const shotgunCone = (a: Actor) => 0.1 + (spread(a) - 0.001) * 0.5;
 export type DroppedWeapon = {
   id: number;
   gun: number; // 投げものの場合は -1
@@ -2464,19 +2464,38 @@ function updateFootsteps(a: Actor, running: boolean, floor: number, seconds: num
   const walk = walkSpeed * (a.knifeEquipped ? knifeSpeedMultiplier : 1);
   const excess = pace - walk;
 
-  // 走り始めの猶予と、歩きより速く進んだ距離は別々に測る。
-  // 切り返しで減速した分は、移動キーを押したままでも距離から差し引く。
-  const rate = running && pace > 0 ? 1 : excess / ((runSpeed - walkSpeed) * knifeSpeedMultiplier);
-  a.runSeconds = clamp(a.runSeconds + rate * seconds, 0, quietSeconds);
-  a.runLead = clamp(a.runLead + excess * seconds, 0, quietLead);
+  // 走っている間は蓄積を増やし、止まっている間（pace <= 1e-8）だけ回復させる。
+  // 歩いている間（pace > 1e-8 かつ !running）は rate = 0 にして回復しない。
+  let rate = 0;
+  if (pace > 1e-1) {
+    rate = 1;
+  } else if (pace <= 1e-1) {
+    rate = -8;
+  }
 
-  // 無音中も脚の位相を進める。短い停止で発音条件をまたいでも一歩分の間隔を守る。
+  a.runSeconds = clamp(a.runSeconds + rate * seconds, 0, quietSeconds);
+  if (excess > 0) {
+    a.runLead = clamp(a.runLead + excess * seconds, 0, quietLead);
+  }
+
+  // 無音中も脚の位相を進める。
   a.step += pace * seconds;
   if (a.step >= 2 * stepDistance) a.step -= stepDistance;
-  if (excess > 1e-8 && a.runSeconds + 1e-8 >= quietSeconds &&
-      a.runLead >= quietLead && a.step >= stepDistance) {
+
+  if (
+    a.runSeconds + 1e-8 >= quietSeconds &&
+    a.runLead >= quietLead &&
+    a.step >= stepDistance &&
+    running
+  ) {
     sound(a, floor > 0 ? 15 : 4);
     a.step = 0;
+
+    // 走り→歩き（減速中）で鳴った場合は、その1回で打ち切る
+    if (!running || excess <= 1e-8) {
+      a.runSeconds = 0;
+      a.runLead = 0;
+    }
   }
 }
 function resolveActorCollisions() {
