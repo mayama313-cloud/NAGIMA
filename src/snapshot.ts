@@ -1,10 +1,11 @@
 import * as g from "./game.ts";
+import { loads } from "./loads.ts";
 import * as grenades from "./grenade.ts";
 import * as world from "./world.ts";
 export { g, grenades, world };
 
 const actorFields =
-  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor cash dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step runSeconds runLead safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil bombEquipped kitEquipped hasKit".split(
+  "team x y z vx vy vz bufferedJump yaw pitch eye hp armor dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step runSeconds runLead safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil bombEquipped kitEquipped hasKit".split(
     " ",
   );
 const chargeFields = "x y z dx dy dz".split(" ");
@@ -57,6 +58,25 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
     for (let i = 1; i <= 25; i++) {
       const v = num(a.roundDamage[i]);
       if (source) a.roundDamage[i] = v;
+    }
+  }
+  // 全員の所属を復元してから読む。陣営交代時も送信先の味方だけに現在額とロードを送る。
+  for (const a of g.actors) {
+    if (a.team === g.actors[id].team) {
+      const cash = num(a.cash);
+      const load = num(loads.findIndex(item => item.name === a.loadId));
+      if (source) {
+        a.cash = cash;
+        a.loadId = loads[load]?.name ?? null;
+        a.roundStartCash = null;
+      }
+    } else {
+      const initial = num(a.roundStartCash ?? -1);
+      if (source) {
+        a.cash = 0;
+        a.loadId = null;
+        a.roundStartCash = initial < 0 ? null : initial;
+      }
     }
   }
   for (let k = 0; k < effects.length; k++) {

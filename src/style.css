@@ -403,12 +403,47 @@ output {
 }
 #shopPanel {
   z-index: 4;
-  width: min(560px, 90vw);
+  width: min(864px, 90vw);
   max-height: 76vh;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   margin: auto;
   padding: 22px 28px;
   background: #0c1c23f7;
+}
+#shopTeam {
+  flex: none;
+  padding: 6px 12px;
+  margin-bottom: 14px;
+  background: #06141bcc;
+  border-top: 2px solid #4fd8ff;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#shopTeam > div {
+  display: grid;
+  grid-template-columns: 1fr 1.7fr 64px;
+  gap: 6px;
+  padding: 7px 0;
+}
+#shopTeam > div + div { border-top: 1px solid #ffffff1c; }
+#shopTeam b { color: #9cdbea; font-size: 12px; }
+#shopTeam span:last-child { color: #ffca66; }
+#shopTeam > div > :last-child { text-align: right; }
+@media (min-width: 920px) and (min-height: 480px) {
+  #shopPanel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 274px;
+    grid-template-rows: auto auto auto minmax(120px, 1fr) auto auto;
+    column-gap: 22px;
+  }
+  #shopPanel > :not(#shopTeam) { grid-column: 1; }
+  #shopTeam {
+    grid-column: 2;
+    grid-row: 1 / 7;
+    align-self: start;
+  }
 }
 #shopPanel h2 {
   margin: 8px 0 4px;
@@ -423,6 +458,8 @@ output {
 #shopItems {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 120px;
+  overflow: auto;
   gap: 8px;
 }
 .shopItem {

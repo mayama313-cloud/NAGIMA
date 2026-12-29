@@ -299,11 +299,35 @@ for (const name of nadeNames) nadeSelect.add(new Option("投げもの: " + name)
 nadeSelect.selectedIndex = s.nade;
 side.after(nadeSelect);
 nadeSelect.onchange = () => (s.nade = nadeSelect.selectedIndex);
-const dollars = (amount: number) => "$" + amount.toLocaleString("en-US");
+const money = new Intl.NumberFormat("en-US");
+const dollars = (amount: number) => "$" + money.format(amount);
+function loadLabel(a: typeof p) {
+  return a.team === p.team ? findLoad(a.loadId)?.name ?? "制限なし" : "";
+}
+const shopRows = Array.from({ length: 4 }, () => {
+  const row = document.createElement("div");
+  const cells = Array.from({ length: 3 }, () => document.createElement("span"));
+  row.append(...cells);
+  el("shopTeam").append(row);
+  return { row, cells };
+});
+function refreshShopTeam() {
+  let i = 0;
+  for (const a of actors) {
+    if (a.id >= s.count || a === p || a.team !== p.team) continue;
+    const { row, cells } = shopRows[i++];
+    if (row.hidden) row.hidden = false;
+    const values = [names[a.id], loadLabel(a), dollars(a.cash)];
+    cells.forEach((cell, index) => {
+      if (cell.textContent !== values[index]) cell.textContent = values[index];
+    });
+  }
+  for (; i < shopRows.length; i++) shopRows[i].row.hidden = true;
+}
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
-  const load = findLoad(p.loadId);
-  el("shopBalance").textContent = (load ? load.name + " / " : "") + "所持金 " + dollars(p.cash);
+  el("shopBalance").textContent = loadLabel(p) + " / 所持金 " + dollars(p.cash);
+  refreshShopTeam();
   for (const [id, value] of [["buy-armor", 50], ["buy-brute", 100], ["buy-crack", 125]] as const)
     el(id).hidden = !loadAllows(p, "armor", value);
   el("shopStatus").textContent = message;
@@ -628,7 +652,7 @@ function drawTeamTable(
   width: number,
   isAlly: boolean,
 ) {
-  const rowH = 38,
+  const rowH = s.bomb ? 52 : 38,
     headerH = 34,
     height = headerH + Math.max(1, rows.length) * rowH + 10;
   c.fillStyle = "#07161ee8";
@@ -638,17 +662,18 @@ function drawTeamTable(
   c.strokeRect(left, top, width, height);
 
   text(title, left + 14, top + 22, accent, small, "left");
-  const colK = left + width * 0.44,
-    colD = left + width * 0.54,
-    colKd = left + width * 0.66,
-    colAdr = left + width * 0.79,
-    colGun = left + width - 14;
+  const colK = left + width * (s.bomb ? 0.34 : 0.44),
+    colD = left + width * (s.bomb ? 0.44 : 0.54),
+    colKd = left + width * (s.bomb ? 0.56 : 0.66),
+    colAdr = left + width * (s.bomb ? 0.70 : 0.79),
+    right = left + width - 14;
 
   text("K", colK, top + 22, "#b8cbd4", small, "center");
   text("D", colD, top + 22, "#b8cbd4", small, "center");
   text("K/D", colKd, top + 22, "#b8cbd4", small, "center");
   text("ADR", colAdr, top + 22, "#b8cbd4", small, "center");
-  if (isAlly) text("武器", colGun, top + 22, "#b8cbd4", small, "right");
+  if (s.bomb) text(isAlly ? "所持金" : "開始時残高", right, top + 22, "#b8cbd4", small, "right");
+  else if (isAlly) text("武器", right, top + 22, "#b8cbd4", small, "right");
 
   c.strokeStyle = "#ffffff24";
   c.lineWidth = 1;
@@ -674,8 +699,17 @@ function drawTeamTable(
     text(String(a.deaths), colD, y + 24, alive ? white : "#9cb0ba", small, "center");
     text(formatKd(a.kills, a.deaths), colKd, y + 24, alive ? white : "#9cb0ba", small, "center");
     text(adr(a).toFixed(1), colAdr, y + 24, alive ? gold : "#cfa556", small, "center");
-    if (isAlly) {
-      text(formatWeapon(a), colGun, y + 24, alive ? "#7dffb3" : "#7fa38e", small, "right");
+    if (s.bomb) {
+      const cash = isAlly ? a.cash : a.roundStartCash;
+      text(cash === null ? "—" : dollars(cash), right, y + 24, gold, small, "right");
+      if (isAlly) {
+        text(loadLabel(a), left + 14, y + 43, "#9cdbea", "bold 13px Arial");
+        text(formatWeapon(a), right, y + 43, "#a4dfbf", "bold 13px Arial", "right");
+      }
+      c.fillStyle = "#ffffff18";
+      c.fillRect(left + 10, y + rowH - 1, width - 20, 1);
+    } else if (isAlly) {
+      text(formatWeapon(a), right, y + 24, alive ? "#7dffb3" : "#7fa38e", small, "right");
     }
   });
 }
@@ -691,9 +725,11 @@ function sortByKills(list: (typeof actors)[number][]) {
   });
 }
 function drawStatsOverlay() {
-  const w = hud.width,
-    h = hud.height;
+  const scale = s.bomb ? Math.min(1, hud.width / 880, hud.height / 440) : 1;
+  const w = hud.width / scale,
+    h = hud.height / scale;
   c.save();
+  c.scale(scale, scale);
   c.fillStyle = "#040d139c";
   c.fillRect(0, 0, w, h);
 
@@ -703,7 +739,7 @@ function drawStatsOverlay() {
     gap = 24,
     totalW = panelW * 2 + gap,
     startX = (w - totalW) / 2,
-    startY = Math.max(96, h * 0.22);
+    startY = s.bomb ? Math.max(75, Math.min(h - 354, h / 2 - 135)) : Math.max(96, h * 0.22);
 
   text(
     s.bomb ? `MATCH STATS  ·  ROUND ${s.round}` : "MATCH STATS  ·  DEATHMATCH",
@@ -1397,7 +1433,7 @@ function overlay() {
   text("AR", 142, h - 46, gold);
   text(nums[v.armor], 172, h - 45, white, large);
   if (s.bomb)
-    text((p.team === 1 ? "T" : "CT") + " " + dollars(p.cash), 22, h - 96, gold);
+    text((p.team === 1 ? "T" : "CT") + "  " + loadLabel(p) + "  " + dollars(p.cash), 22, h - 96, gold);
   text(v.bombEquipped ? "C4" : v.kitEquipped ? "解除装置" : v.nadeEquipped ? nadeNames[v.nade] : v.knifeEquipped ? "KNIFE" : guns[v.gun],
     w - 220, h - 46, gold);
   const remote = nades.find(n => n.type === REMOTE && n.owner === v.id && !n.dud);
@@ -1737,6 +1773,7 @@ function frame(now: number) {
     online?.sample();
     simulate();
     online?.display();
+    if (shopOpen()) refreshShopTeam();
     listen();
     if (!online) updateChat();
   }

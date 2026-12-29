@@ -129,7 +129,7 @@ function brokenShare(b: (typeof walls)[number]) {
   return gone / total;
 }
 const rowGround = (r: number) => (mapId === "sapporo" ? groundAt(0, r - half + 0.5) : 0);
-// 段差は o・M・H の順に1.1mずつ（頂点しゃがみで登れる高さは約1.19m、なしだと約1.05m）。
+// 段差は o・M・H の順に1.1mずつ。通常ジャンプでは届かず、しゃがみジャンプで登れる。
 // H から # は1.7mあるので登れない
 
 // 同じ文字が並ぶ部分を、できるだけ大きな長方形にまとめて壁にする
@@ -1111,6 +1111,9 @@ function planRecovery(goal: number) {
         if (j < 0 || j >= L || Math.abs(px(i) - px(j)) > 1 || total >= costs[j]) continue;
         // Reverse search: the bot climbs from j to i.
         if (mapId === "egypt" && jumpCells[i] && heights[i] - heights[j] > botMaxRise) continue;
+        // 海の家の階段は東西に上る。南北から側面を横切る経路は使えない。
+        if (mapId === "okinawa" && Math.abs(offset) === N &&
+            groundAt(px(i), pz(i)) !== groundAt(px(j), pz(j))) continue;
         costs[j] = total;
         recoveryHop[j] = i;
         (buckets[total] ??= []).push(j);

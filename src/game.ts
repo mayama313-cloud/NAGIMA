@@ -297,6 +297,7 @@ class Actor {
   defuseDrop?: DroppedWeapon;
   detourFinished = false;
   cash = 0;
+  roundStartCash: number | null = null;
   // null outside ranked, empty until the player confirms a selection.
   loadId: string | null = null;
   dead = 0;
@@ -496,8 +497,11 @@ export let input = {
   darkness: 1, // 夜の学校の暗さ（設定から変更）
 };
 export const jumpBufferTicks = 12;
-const jumpSpeed = 6.2,
-  apexCrouchImpulse = 1.05;
+function jumpSpeed(a: Actor) {
+  // 連続ジャンプで脚が既に縮んでいる分だけ、踏み切り時に補う。
+  const tucked = clamp((1.6 - a.eye) / (1.6 - crouchEye), 0, 1);
+  return 6.2 + 0.4 * tucked;
+}
 let jumpUntil = -1, jumpDeadline = Infinity;
 // Seat state is switched synchronously inside the room's simulation.
 const controls = [input, { ...input, keys: new Set<string>(), taps: new Set<string>() }];
@@ -878,7 +882,7 @@ export function equip(slot: number) {
   if (!changedGun && !wasKnife) return;
   if (wasKnife) p.knifeEquipped = p.nadeEquipped = false;
   if (wasKnife) {
-    const speed = playerSpeed(),
+    const { speed } = playerPace(isGrounded(p)),
       current = Math.hypot(p.vx, p.vz);
     if (current > speed) {
       p.vx *= speed / current;
@@ -1433,6 +1437,7 @@ function round() {
     const income = roundIncome(s.round);
     for (let i = 0; i < s.count; i++) {
       actors[i].cash += income;
+      actors[i].roundStartCash = actors[i].cash;
       actors[i].roundDamage[s.round] = 0;
     }
   } else {
@@ -1473,6 +1478,7 @@ export function start(bomb: boolean, team: number, rolls?: BotLevels[], botLoads
     a.roundDamage = [];
     a.diedLastRound = false;
     a.cash = bomb ? 500 : 0;
+    a.roundStartCash = null;
     a.armorCost = 0;
     a.armor = bomb ? 0 : 50;
     a.primaryGun = bomb ? -1 : s.primary;
@@ -1551,18 +1557,19 @@ function maxSpreadForBotShot(a: Actor) {
   return base + (limit - base) * (1 - (level - 6) * 0.1);
 }
 
-function playerSpeed() {
+function playerPace(ground: boolean) {
   const k = input.keys,
-    slow = k.has("ShiftLeft") || k.has("ShiftRight"),
-    low = k.has("ControlLeft") || k.has("ControlRight"),
-    speed = low
+    slow = ground && (k.has("ShiftLeft") || k.has("ShiftRight")),
+    low = ground && (k.has("ControlLeft") || k.has("ControlRight")),
+    base = low
       ? movementTuning.crouchSpeed
       : slow
         ? movementTuning.walkSpeed
         : movementTuning.runSpeed;
-  return speed * (s.zoom === 3 ? 0.76 : s.zoom ? 0.46 : 1) *
+  const speed = base * (s.zoom === 3 ? 0.76 : s.zoom ? 0.46 : 1) *
     (1 - 0.48 * Math.min(1, p.tag / 28)) *
     (p.knifeEquipped ? movementTuning.knifeSpeedMultiplier : 1);
+  return { speed, running: !slow && !low };
 }
 function damageTarget(
   a: Actor,
@@ -2300,15 +2307,15 @@ function axis(
   return { v, dir };
 }
 const physicsDt = dt;
+function isGrounded(a: Actor, floor = floorAt(a.x, a.z, a.y)) {
+  return a.y <= floor + 0.001 && a.vy <= 0;
+}
 function playerVelocity(yaw: number, ground: boolean, commit: boolean, dt = physicsDt) {
-  const k = input.keys,
-    slow = k.has("ShiftLeft") || k.has("ShiftRight"),
-    low = k.has("ControlLeft") || k.has("ControlRight"),
-    c = Math.cos(yaw), d = Math.sin(yaw),
+  const c = Math.cos(yaw), d = Math.sin(yaw),
     side = axis(p.vx * c + p.vz * d, "KeyD", "KeyA"),
     front = axis(p.vx * d - p.vz * c, "KeyW", "KeyS");
   if (commit) input.taps.clear();
-  const speed = playerSpeed(),
+  const { speed, running } = playerPace(ground),
     scale = speed / (Math.hypot(side.dir, front.dir) || 1);
   function accelerate({ v, dir }: typeof side) {
     const target = dir * scale;
@@ -2335,7 +2342,7 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean, dt = phys
   return {
     vx: (x * c + z * d) * factor,
     vz: (x * d - z * c) * factor,
-    running: !slow && !low && !!(side.dir || front.dir),
+    running: running && !!(side.dir || front.dir),
   };
 }
 
@@ -2346,6 +2353,15 @@ function botCrouching(a: Actor) {
 }
 function updateEye(a: Actor, low: boolean, rate: number) {
   const next = a.eye + ((low ? crouchEye : 1.6) - a.eye) * rate;
+  if (next === a.eye) return;
+  const floor = floorAt(a.x, a.z, a.y);
+  if (!isGrounded(a, floor)) {
+    // 空中では頭を基準に脚を曲げ伸ばしし、足が床に届いたらそこで止める。
+    const head = a.y + a.eye;
+    a.y = Math.max(floor, head - next);
+    a.eye = head - a.y;
+    return;
+  }
   const ceiling = next > a.eye ? ceilingAt(a.x, a.z, actorRadius, a.y + bodyHeight(a)) : Infinity;
   a.eye = Math.min(next, ceiling - a.y - 0.15);
 }
@@ -2370,13 +2386,13 @@ export function cameraPosition(seconds: number, yaw: number) {
   const floor = floorAt(p.x, p.z, p.y);
   const launching = input.jump && p.y === floor && p.vy === 0 &&
     (jumpDeadline === Infinity || performance.now() <= jumpDeadline);
-  const grounded = !launching && p.y <= floor + 0.001 && p.vy <= 0;
+  const grounded = !launching && isGrounded(p, floor);
   const dt = network.active ? tickMs / 2000 : physicsDt;
   const { vx, vz } = playerVelocity(yaw, grounded, false, dt);
   let x = p.x, z = p.z;
   if (actorCanMoveTo(p, x + vx * dt, z)) x += vx * seconds;
   if (actorCanMoveTo(p, x, z + vz * dt)) z += vz * seconds;
-  const vy = launching ? jumpSpeed : p.vy;
+  const vy = launching ? jumpSpeed(p) : p.vy;
   const headroom = vy > 0 ? ceilingAt(x, z, actorRadius, p.y + bodyHeight(p)) - bodyHeight(p) : Infinity;
   // 斜面では移動先の地面に合わせる（段差から落ちる時はそのまま）
   const under = grounded ? floorAt(x, z, p.y) : p.y;
@@ -2385,7 +2401,7 @@ export function cameraPosition(seconds: number, yaw: number) {
 }
 function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
   const ground = floorAt(a.x, a.z, a.y),
-    grounded = a.y <= ground + 0.001 && a.vy <= 0;
+    grounded = isGrounded(a, ground);
   let running = false;
   if (a === p) {
     ({ vx: a.vx, vz: a.vz, running } = playerVelocity(a.yaw, grounded, true, dt));
@@ -2435,11 +2451,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
     a.apexCrouchUsed = false;
   }
   else {
-    const crouching = a === p
-      ? input.keys.has("ControlLeft") || input.keys.has("ControlRight")
-      : a.apexCrouch;
-    if (crouching && !a.apexCrouchUsed && a.vy >= 0.8 && a.vy <= 1.55) {
-      a.vy += apexCrouchImpulse;
+    if (a.apexCrouch && a.vy >= 0.8 && a.vy <= 1.55) {
       a.apexCrouch = false;
       a.apexCrouchUsed = true;
     }
@@ -2586,7 +2598,8 @@ function moveBotJump(a: Actor, speed: number) {
     a.botJumpUntil = 0;
     a.botJumpBlocked = 0;
     a.apexCrouch = false;
-    return false;
+    // 目標の段に着地したら、縁から目的地までの移動を続ける。
+    return a.vy === 0 && a.y === floorAt(a.botJumpTargetX, a.botJumpTargetZ);
   }
   return true;
 }
@@ -2604,7 +2617,7 @@ function crossJumpStep(a: Actor, dx: number, dz: number, speed: number) {
   const floor = floorAt(a.x, a.z, a.y);
   if (top - floor > botJumpTuning.maxRise || !canMoveTo(x, z, top, crouchEye + 0.15)) return false;
   if (rise > 0.22 && a.vy === 0 && a.y === floor) {
-    a.vy = jumpSpeed;
+    a.vy = jumpSpeed(a);
     a.apexCrouch = true;
     a.apexCrouchUsed = false;
     sound(a, 11);
@@ -2830,7 +2843,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
           a.botJumpUntil = s.tick + botJumpTuning.probeTicks;
           a.botJumpCooldown = s.tick + 200;
           a.botJumpBlocked = 0;
-          a.vy = jumpSpeed;
+          a.vy = jumpSpeed(a);
           a.apexCrouch = true;
           a.apexCrouchUsed = false;
           sound(a, 11);
@@ -2918,10 +2931,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
     probeZ = a.z + (moveZ / stepLength) * 0.05;
   if (mapId === "sapporo" && a.navStuckTicks >= 12 && !canMoveTo(probeX, probeZ, a.y)) {
     const snow = blockingPiece(probeX, a.y, probeZ);
-    if (snow?.fragile) {
-      knifeObstacle(a, snow);
-      return true;
-    }
+    if (snow?.fragile && knifeObstacle(a, snow)) return true;
   }
   if (!canMoveTo(a.x, probeZ, a.y, bodyHeight(a)) && Math.abs(moveX) > 0.02)
     moveZ = 0;
@@ -2995,7 +3005,7 @@ function planting(a: Actor) {
 function takeOff() {
   if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z, p.y)) return;
   discardJump();
-  p.vy = jumpSpeed;
+  p.vy = jumpSpeed(p);
   p.apexCrouch = false;
   p.apexCrouchUsed = false;
   latency?.jump(s.tick);
@@ -3011,12 +3021,12 @@ const canShootNow = (a: Actor) => !a.reload || a.gun === 4;
 function onlineMovement() {
   if (input.jump) p.bufferedJump = Math.ceil(jumpBufferTicks * dt * 60);
   for (let i = 0; i < 2; i++) {
-    updateEye(p, input.keys.has("ControlLeft") || input.keys.has("ControlRight"), 0.24);
     if (p.bufferedJump) {
       jumpUntil = s.tick;
       takeOff();
       if (jumpUntil < 0) p.bufferedJump = 0;
     }
+    updateEye(p, input.keys.has("ControlLeft") || input.keys.has("ControlRight"), 0.24);
     move(p, 0, 0, 0, tickMs / 2000);
   }
   if (p.bufferedJump) p.bufferedJump--;
@@ -3068,7 +3078,6 @@ function player(locked: boolean, now?: number) {
 }
 function localMovement(k: Set<string>, now?: number) {
   const low = k.has("ControlLeft") || k.has("ControlRight");
-  updateEye(p, low, 0.24);
   latency?.read(s.tick);
   if (input.jump) jumpUntil = s.tick + jumpBufferTicks - 1;
   if (jumpUntil >= 0) {
@@ -3077,6 +3086,7 @@ function localMovement(k: Set<string>, now?: number) {
       latency?.jump(s.tick, true);
     } else takeOff();
   }
+  updateEye(p, low, 0.24);
   const oldX = p.vx, oldZ = p.vz;
   move(p);
   latency?.motion(s.tick, p.yaw, p.vx - oldX, p.vz - oldZ);
@@ -3145,7 +3155,7 @@ function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence
   a.jumpPeekCooldown = now + 1024 + Math.round((1 - profileOf(a).awareness) * 512);
 
   a.y = ground;
-  a.vy = jumpSpeed;
+  a.vy = jumpSpeed(a);
   a.apexCrouch = false;
   a.apexCrouchUsed = false;
   sound(a, 11);
@@ -3624,25 +3634,31 @@ function followRecoveryRoute(a: Actor, goal: Pt, faceRoute = true) {
       return;
     }
   }
-  const reach = Math.min(distance + 0.35, actorRadius + 0.55, knifeStats.range);
-  // 正面の同じ点ではなく、進む先で体に引っかかっている破片を狙う
-  const piece = blockingPiece(a.x + ux * step, a.y, a.z + uz * step) ??
-    { x: a.x + ux * reach, y: a.y + 0.9, z: a.z + uz * reach };
-  knifeObstacle(a, piece);
+  const piece = blockingPiece(a.x + ux * step, a.y, a.z + uz * step, actorRadius, bodyHeight(a));
+  if (piece && !jumpCellAt(piece.x, piece.z) && knifeObstacle(a, piece)) return;
+  // 階段の側面や手すりは壊せない。通常経路で通れる側へ回る。
+  if (mapId === "okinawa") moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed);
+  else moveAlongRoute(a, dx, dz, movementTuning.runSpeed);
 }
 
 function knifeObstacle(a: Actor, piece: Pt & { y: number }) {
+  const dx = piece.x - a.x, dy = piece.y - (a.y + a.eye), dz = piece.z - a.z;
+  const distance = Math.hypot(dx, dy, dz);
+  const hit = trace(a.x, a.y + a.eye, a.z, dx, dy, dz);
+  if (hit > 1 || hit * distance > knifeStats.range) return false;
   move(a, 0, 0, 0);
   a.yaw = a.aimYaw = Math.atan2(piece.x - a.x, -(piece.z - a.z));
   a.pitch = a.aimPitch = Math.atan2(piece.y - (a.y + a.eye),
     Math.hypot(piece.x - a.x, piece.z - a.z));
-  if (a.knifeCooldown) return;
+  if (a.knifeCooldown) return true;
   if (a.reload) cancelReload(a);
   a.knifeEquipped = true;
   a.nadeEquipped = false;
   a.knifeCooldown = knifeStats.cooldownTicks;
   a.knifeSwing = knifeStats.swingTicks;
-  cutWall(a, piece.x, piece.y, piece.z);
+  const reach = Math.min(1, knifeStats.range / distance);
+  cutWall(a, a.x + dx * reach, a.y + a.eye + dy * reach, a.z + dz * reach);
+  return true;
 }
 
 function isRecoveringBomb(a: Actor) {
@@ -3751,7 +3767,7 @@ function pursueObjective(a: Actor) {
   return true;
 }
 export function updateBot(a: Actor) {
-  updateEye(a, botCrouching(a), 0.22);
+  updateEye(a, botCrouching(a) || a.apexCrouch || a.apexCrouchUsed, 0.22);
   if (a.chargeTicks) {
     const rate = profileOf(a).aimRate * dt;
     a.yaw = approachAngle(a.yaw, a.aimYaw, rate);
@@ -4971,6 +4987,8 @@ export function restoreMatch(save: ReturnType<typeof matchSnapshot>, rolls: BotL
       if (leader?.ids[1] === a.id) a.duo = leader;
     }
     Object.assign(actors[a.id], a);
+    // 旧セーブには購入前の記録がないため、現在額で代用しない。
+    actors[a.id].roundStartCash = a.roundStartCash ?? null;
     // 旧セーブで解除装置を落としていたCTにも戻す。
     actors[a.id].hasKit = a.team === 2;
   }

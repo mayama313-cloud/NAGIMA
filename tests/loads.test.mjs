@@ -34,6 +34,8 @@ test("ranked load selection, duplicate choices, purchase checks and resume", t =
     return match;
   }
   const session = begin();
+  assert.ok(actors.every(a => a.roundStartCash === 1500));
+  assert.ok(actors.slice(1).every(a => a.cash < a.roundStartCash));
   assert.equal(p.loadId, "");
   assert.equal(buyNade(0), false);
   assert.ok(actors.slice(1).every(a => a.loadId === "a"));
@@ -56,6 +58,7 @@ test("ranked load selection, duplicate choices, purchase checks and resume", t =
   session.save();
   start(false, 1);
   const resumed = begin();
+  assert.ok(actors.every(a => a.roundStartCash === 1500));
   assert.ok(actors.every(a => a.loadId === "a"));
   assert.equal(resumed.selectLoad("b"), false);
   assert.equal(state.round, 1);

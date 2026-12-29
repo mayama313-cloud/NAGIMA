@@ -51,39 +51,86 @@ function walk(code, n) {
   }
 }
 
+test("air steering works at the same speed with walk or crouch held", () => {
+  function steer(modifier) {
+    solo();
+    place(0.42, 4, 0, 0);
+    p.vz = 2;
+    input.jump = true;
+    tick();
+    input.jump = false;
+    input.keys.add("KeyD");
+    if (modifier) input.keys.add(modifier);
+    const frames = [];
+    for (let i = 0; i < 30; i++) {
+      if (i === 15) {
+        input.keys.delete("KeyD");
+        input.keys.add("KeyA");
+      }
+      tick();
+      assert.ok(p.y > 0);
+      frames.push([p.vx, p.vz]);
+    }
+    input.keys.clear();
+    return frames;
+  }
+  const normal = steer();
+  assert.ok(normal[14][0] > 0 && normal[29][0] < 0);
+  for (const key of ["ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight"])
+    assert.deepEqual(steer(key), normal);
+});
+
+test("air crouch and release move the feet without changing the jump arc", () => {
+  function jump(crouchAt) {
+    solo();
+    place(0.42, 4, 0, 0);
+    const frames = [];
+    for (let i = 0; i < 70; i++) {
+      input.jump = i === 0;
+      if (i === crouchAt) input.keys.add("ControlLeft");
+      if (i === 50) input.keys.delete("ControlLeft");
+      tick();
+      frames.push({ head: p.y + p.eye, feet: p.y, vy: p.vy });
+    }
+    return frames;
+  }
+  const standing = jump(-1);
+  for (const startTick of [0, 30]) {
+    const crouched = jump(startTick);
+    for (const [i, frame] of crouched.entries()) {
+      assert.ok(Math.abs(frame.head - standing[i].head) < 1e-9, `head at tick ${i}`);
+      assert.equal(frame.vy, standing[i].vy);
+    }
+    assert.ok(crouched[49].feet - standing[49].feet > 0.5);
+    assert.ok(Math.abs(crouched[69].feet - standing[69].feet) < 0.01);
+  }
+});
+
 function reachesLowCrate(crouchTiming) {
   solo();
-  place(0.42, 4, 0, 0);
-  input.keys.add("KeyD");
+  place(3, -1, 0, 0);
+  if (crouchTiming === "held") {
+    input.keys.add("ControlLeft");
+    for (let i = 0; i < 30; i++) tick();
+  }
+  input.keys.add("KeyW");
   input.jump = true;
   tick();
   input.jump = false;
-  let peak = 0,
-    peakX = p.x;
-  for (let i = 0; i < 120; i++) {
-    const inWindow = p.vy >= 0.8 && p.vy <= 1.55,
-      tooLate = p.vy >= 0 && p.vy <= 0.45;
-    if ((crouchTiming === "apex" && inWindow) ||
-        (crouchTiming === "late" && tooLate))
-      input.keys.add("ControlLeft");
-    else input.keys.delete("ControlLeft");
+  assert.ok(p.vy > 0);
+  for (let i = 0; i < 120 && p.vy !== 0; i++) {
+    if (crouchTiming === "apex" && p.vy <= 1.55) input.keys.add("ControlLeft");
     tick();
-    if (p.y > peak) {
-      peak = p.y;
-      peakX = p.x;
-    }
-    if (p.y === 1.15 && p.vy === 0) return { landed: true, peak, peakX };
   }
-  return { landed: false, peak, peakX };
+  input.keys.clear();
+  assert.equal(p.vy, 0);
+  return p.y;
 }
 
-test("apex crouch barely reaches the 1.15m crate and timing matters", () => {
-  const normal = reachesLowCrate("none"),
-    apex = reachesLowCrate("apex"),
-    late = reachesLowCrate("late");
-  assert.equal(normal.landed, false, JSON.stringify(normal));
-  assert.equal(apex.landed, true, JSON.stringify(apex));
-  assert.equal(late.landed, false, JSON.stringify(late));
+test("the 1.1m crate requires crouching in flight or jumping from a crouch", () => {
+  assert.equal(reachesLowCrate("none"), 0);
+  assert.equal(reachesLowCrate("apex"), 1.1);
+  assert.equal(reachesLowCrate("held"), 1.1);
 });
 
 test("jump from both Heaven decks onto rear 3m crates, then walk back off", () => {

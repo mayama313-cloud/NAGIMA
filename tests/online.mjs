@@ -420,6 +420,29 @@ console.log("Three CTs defuse after T elimination and can be spectated OK");
   console.log("Sapporo: 4v2 snow breach and defuse interruption OK");
 }
 
+// Recovery must go around the sides of both beach house staircases.
+{
+  const { g, world } = engineFor("okinawa");
+  const { actors, state } = g;
+  for (const x of [-15.5, 15.5]) {
+    for (const [z, bz] of [[-21.5, -18.5], [-18.5, -21.5]]) {
+      g.start(true, 2);
+      for (const other of actors.slice(2)) other.hp = 0;
+      Object.assign(g.p, { x: 0, y: 0, z: 25, safe: 5000 });
+      Object.assign(state, { count: 2, buyTicks: 0, carrier: -1, bx: x, bz });
+      const bot = actors[1];
+      Object.assign(bot, { team: 1, x, y: 0, z, gun: 2, nade: -1 });
+      for (let i = 0; i < 600 && state.carrier < 0; i++) {
+        g.tick();
+        assert.equal(bot.knifeSwing, 0);
+      }
+      assert.equal(state.carrier, bot.id);
+      assert.equal(world.brokenList.length, 0);
+    }
+  }
+  console.log("Okinawa: recovery walks around both staircases without slashing OK");
+}
+
 // Exercise the actual Okinawa geometry and bot decisions with a single defender.
 {
   const { g, world } = engineFor("okinawa");
