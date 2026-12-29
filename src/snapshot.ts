@@ -46,6 +46,16 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
   const s = g.state;
   const round = s.round;
   fields(s, matchFields);
+  if (world.mapId === "school") {
+    const lights = num(g.actors.reduce((bits, a) => bits | (+a.lightOn << a.id), 0));
+    if (source) for (const a of g.actors) a.lightOn = !!(lights & (1 << a.id));
+    const mask = num(s.doors);
+    const positions = world.doorPos.map(pos => num(pos));
+    if (source) {
+      s.doors = mask;
+      world.setDoors(mask, positions);
+    }
+  }
   fields(source || !id ? s : g.screens[1], uiFields);
   for (const a of g.actors) {
     fields(a, actorFields);

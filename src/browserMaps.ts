@@ -32,6 +32,8 @@ const selected = await loaders[id]().catch(error => {
 try { sessionStorage.removeItem(retryKey); } catch {}
 export const {
   ascentLayout, ascentInfo, sapporoLayout, sapporoInfo, okinawaLayout, okinawaInfo,
-  schoolLayout, schoolInfo, schoolDoors = [], schoolStairs = [],
+  schoolLayout, schoolInfo, schoolDoors = [], schoolSlices, slabs, stairGround, covered, nearBand,
+  lift, bandOfZ, doorBoxes, navLinks, navBlocked, stairCells, FLOOR, CEILING, BAND, DOOR_HEIGHT,
+  climb, inStair, doorKinds, surfaceAt, rooms, bandRow,
   egyptLayout, egyptInfo, egyptHeights, egyptCrypt, inTunnel, onMidStairs, midStairs, tunnelRooms,
 } = selected;

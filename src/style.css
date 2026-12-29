@@ -31,6 +31,16 @@ main,
   display: none;
   z-index: 1;
 }
+#scope::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 97vmin;
+  height: 97vmin;
+  border-radius: 50%;
+  backdrop-filter: var(--focus, none);
+}
 #flash {
   position: fixed;
   inset: 0;
@@ -336,11 +346,20 @@ output {
 #settings select {
   margin-bottom: 8px;
 }
-@media (max-height: 690px) {
+/* マップ選択と出撃ボタンが下部の操作説明に重ならないようにする。 */
+@media (max-height: 980px) {
   #home {
-    transform: scale(0.82);
+    transform: scale(0.87);
     transform-origin: left center;
   }
+  #home h1 { font-size: min(8.3vw, 10vh); }
+  #home .line { margin-top: 1.5vh; }
+}
+@media (max-height: 780px) {
+  #home { transform: scale(0.78); }
+}
+@media (max-height: 690px) {
+  #home { transform: scale(0.66); }
   footer {
     font-size: 10px;
   }

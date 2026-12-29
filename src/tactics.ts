@@ -1,8 +1,10 @@
 // Tの戦術用の地形計算。壁の形と mapInfo だけから求めるので、マップが変わっても使える。
 import {
-  mapInfo, mapSize, botMaxRise, groundAt, next, px, pz, floorAt, blocked, clearSight, getCtAngles, prepareCtAngles,
+  mapInfo, mapSize, mapId, near, botMaxRise, groundAt, next, px, pz, floorAt, blocked, clearSight, getCtAngles, prepareCtAngles,
   type CtAngle,
 } from "./world.ts";
+
+import { stairCells } from "./mapData.ts";
 
 export type Pt = { x: number; z: number };
 type Spot = Pt & { sees: number[]; value: number };
@@ -16,7 +18,9 @@ export type AttackPlan = {
 
 const cells: Pt[] = [];
 for (let i = 0; i < mapSize * mapSize; i++)
-  if (!blocked(px(i), pz(i))) cells.push({ x: px(i), z: pz(i) });
+  // 階段とその出入口は移動にのみ使い、待機・防衛で塞がない。
+  if (!(mapId === "school" && stairCells.has(i)) && !blocked(px(i), pz(i)))
+    cells.push({ x: px(i), z: pz(i) });
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -25,10 +29,11 @@ export function pathLength(from: Pt, to: Pt) {
   let { x, z } = from,
     total = 0;
   for (let i = 0; i < 300; i++) {
-    const hop = next(x, z, to.x, to.z);
+    const hop = next(x, z, to.x, to.z, "route");
     if (hop === -1) return total + Math.hypot(to.x - x, to.z - z);
     if (hop < 0) break;
-    total += Math.hypot(px(hop) - x, pz(hop) - z);
+    const stepZ = mapId === "school" ? near({ z }, { x: px(hop), y: 0, z: pz(hop) }).z : pz(hop);
+    total += Math.hypot(px(hop) - x, stepZ - z);
     x = px(hop);
     z = pz(hop);
   }
@@ -97,7 +102,7 @@ function* attackRoutes(site: Pt, entry: Pt): Generator<void, AttackRoute[]> {
     let { x, z } = route.via;
     for (let i = 0; i < 300; i++) {
       if (Math.hypot(x - point.x, z - point.z) < 1.2) return true;
-      const hop = next(x, z, route.angle.x, route.angle.z);
+      const hop = next(x, z, route.angle.x, route.angle.z, "route");
       if (hop < 0) return false;
       x = px(hop);
       z = pz(hop);

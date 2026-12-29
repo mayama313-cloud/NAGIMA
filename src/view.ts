@@ -2,12 +2,12 @@
 import { groundFinish, groundUV, wallFinish, wallUV } from "./surfaces.ts";
 ﻿import { paintEgyptWall, paintEgyptScenery, paintTunnel } from "./egyptview.ts";
 import { egyptCrypt, midStairs } from "./mapData.ts";
-import { schoolDoors, schoolStairs } from "./mapData.ts";
-import { bombFloor, flashlight } from "./game.ts";
+import { lift } from "./mapData.ts";
+import { bombFloor, flashlight, schoolLit } from "./game.ts";
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
-  walls, doorOpen, groundAt, cryptOpen, sealProgress, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, impactWall, impactSize, VOXEL,
+  walls, groundAt, cryptOpen, sealProgress, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, impactWall, impactSize, VOXEL,
 } from "./world.ts";
 import {
   cameraPosition,
@@ -44,6 +44,8 @@ world.add(cam);
 const beach = mapId === "okinawa"; // 沖縄・万座ビーチ
 const egypt = mapId === "egypt";
 const school = mapId === "school";
+const schoolScene = school ? await import("./schoolview.ts") : undefined;
+schoolScene?.installSchoolShader();
 world.fog = new T.FogExp2(beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xdbdcd6, beach ? 0.007 : egypt ? 0.006 : 0.016);
 const sky = new T.Mesh(
   new T.SphereGeometry(145, 40, 24),
@@ -222,7 +224,7 @@ if (egypt) {
     box(lid, c.x0 + i * 2, 0.005, cz, 0.07, 0.008, d - 1.2, stone);
   }
   world.add(lid);
-} else
+} else if (!school)
 box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xada99f);
 for (let i = 4 - mapSize / 2; !school && !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
@@ -265,7 +267,9 @@ const wallMaterial = new T.MeshLambertMaterial({ vertexColors: true, map: wallFi
 const wallParts = walls.map((b) => {
   const start = parts.length;
   const { x, z, w, d, h } = b;
-  if (egypt) {
+  if (school) {
+    schoolScene!.paintSchoolWall(b, (...args) => box(world, ...args));
+  } else if (egypt) {
     paintEgyptWall((...args) => box(world, ...args), b);
   } else if (b.low) {
     // 西の海側は低い岩場だけ描いて、海を見渡せるようにする
@@ -343,7 +347,7 @@ mapInfo.sites.forEach((site, i) => {
     siteMarker(egyptCrypt.surfaceSite, i, world);
     siteMarker(egyptCrypt.cryptSite, i, cryptMarker, -egyptCrypt.depth);
     world.add(cryptMarker);
-  } else siteMarker(site, i, world);
+  } else if (!school) siteMarker(site, i, world);
 });
 // 背景はマップの外にだけ置く
 if (egypt) paintEgyptScenery((...args) => box(world, ...args), mapSize);
@@ -404,12 +408,14 @@ if (beach) {
     palm(x + 2, 0.5, z + 1);
   }
 }
-const harbor = new T.Mesh(
-  mergeGeometries(parts),
-  new T.MeshLambertMaterial({ vertexColors: true, map: groundMap }),
-);
-harbor.castShadow = harbor.receiveShadow = true;
-world.add(harbor);
+if (parts.length) {
+  const harbor = new T.Mesh(
+    mergeGeometries(parts),
+    new T.MeshLambertMaterial({ vertexColors: true, map: groundMap }),
+  );
+  harbor.castShadow = harbor.receiveShadow = true;
+  world.add(harbor);
+}
 for (const g of parts) g.dispose();
 parts.length = 0;
 // 海。沖は深い青、近くはエメラルドグリーン。shallow はマップ内の浅瀬
@@ -593,6 +599,10 @@ function gunModel(gun: number) {
 // The edge is shaded with the suit, including the school's flashlight and fog.
 function uniformMaterial(enemy: boolean) {
   const material = new T.MeshLambertMaterial({ vertexColors: true });
+  if (school) {
+    // 点灯中の手元からの反射で、逆光でも服の色が読み取れるようにする。
+    material.emissive.setHex(enemy ? 0x54141a : 0x123745);
+  }
   if (enemy) {
     material.onBeforeCompile = shader => {
       shader.defines = { ...shader.defines, USE_UV: 1 };
@@ -674,8 +684,15 @@ const bots = actors.map(() => {
   left.position.x = -0.1;
   right.position.x = 0.1;
   box(flash, 0.17, 1.33, 0, 0.15, 0.15, 0.2, gold);
+  const lens = school ? new T.Mesh(new T.SphereGeometry(0.05, 8, 6),
+    new T.MeshBasicMaterial({ color: 0xfff1d0 })) : undefined;
+  if (lens) {
+    lens.position.set(-0.22, 1.32, -0.47);
+    upper.add(lens);
+    for (const { mesh } of clothing) mesh.receiveShadow = true;
+  }
   world.add(root);
-  return { root, upper, dress, flash, left, right, guns };
+  return { root, upper, dress, flash, left, right, guns, lens };
 });
 // 脚の骨1本を2点の間に置く
 function placeBone(mesh: T.Object3D, from: Point, to: Point) {
@@ -732,6 +749,10 @@ function syncC4(title: boolean) {
   const radius = c4Radius(age);
   wave.position.copy(bomb.position);
   wave.position.y += 0.2;
+  if (school) {
+    const at = lift(wave.position.x, wave.position.y, wave.position.z);
+    wave.position.set(at.x, at.y, at.z);
+  }
   wave.scale.setScalar(radius);
   const inside = cam.position.distanceTo(wave.position) <= radius;
   const side = inside ? T.BackSide : T.FrontSide;
@@ -783,6 +804,7 @@ function ensureWeapon(g: number) {
   if (g === SMG) box(flash, 0, 0.012, muzzleZ[g] - 0.012, 0.025, 0.025, 0.025, gold);
   else box(flash, 0, 0.01, muzzleZ[g] - 0.07, 0.084, 0.075, 0.14, gold);
   root.add(flash);
+  schoolScene?.noLift(root);
   hands.add(root);
   root.visible = false;
   weapons[g] = { root, flash };
@@ -933,6 +955,10 @@ function syncChargeWarnings(title: boolean) {
     if (!root.visible) continue;
     const { x, y, z, dx, dy, dz } = a.chargeRay;
     root.position.set(x, y, z);
+    if (school) {
+      const at = lift(x, y, z);
+      root.position.set(at.x, at.y, at.z);
+    }
     root.quaternion.setFromUnitVectors(tracerAxis, tracerDirection.set(dx, dy, dz).normalize());
     const beat = nadeTuning.chargeBeatTicks;
     material.uniforms.pulse.value = 0.45 + 0.5 * ((a.chargeTicks - 1) % beat + 1) / beat;
@@ -1231,6 +1257,7 @@ function ensureGrenade(type: number) {
   }
   if (type === SMOKE) smokePool = makeSmokePool();
   if (type === MOLOTOV) firePool = makeFirePool();
+  schoolScene?.noLift(model);
 }
 // ビープに合わせて照準側と銃口側のリングを収束させる。
 let pulseGeometry: T.TorusGeometry | undefined;
@@ -1459,62 +1486,49 @@ export function resize() {
   cam.updateProjectionMatrix();
 }
 resize();
-// 夜の学校：左手の懐中電灯だけで照らす。範囲外は暗さ1で完全に見えない
-const doorMeshes: T.Object3D[] = [];
-const ambient = new T.AmbientLight(0x6a7896, 0);
-const torch = new T.SpotLight(0xfff1d0, 0, flashlight.range, (flashlight.angle * Math.PI) / 180, 0.35, 1);
+// 夜の学校：左手の懐中電灯だけで照らす。見える距離は固定で、暗さの設定は明るさだけを変える
+let lens: T.Mesh<T.BoxGeometry, T.MeshBasicMaterial>;
+const torch = new T.SpotLight(0xfff1d0, 0, flashlight.range, (flashlight.angle * Math.PI) / 180, 0.35, 1.2);
 if (school) {
   world.traverse((o) => {
     if ((o as T.Light).isLight) o.visible = false;
   });
   sky.visible = false;
+  renderer.shadowMap.type = T.BasicShadowMap;
+  renderer.shadowMap.autoUpdate = true;
+  schoolScene!.setupShadow(torch);
   world.background = new T.Color(0x000000);
-  world.fog = new T.FogExp2(0x000000, 0.03);
-  torch.position.set(-0.32, -0.28, -0.15); // 左手
+  // 懐中電灯の届く距離より先は、どの設定でも完全な闇
+  world.fog = new T.Fog(0x000000, 8, flashlight.range);
+  torch.position.set(-0.32, -flashlight.drop, -0.15); // 左手
   torch.target.position.set(-0.05, -0.08, -6);
-  cam.add(torch, torch.target);
   // 左手と懐中電灯
   const hand = new T.Mesh(new T.BoxGeometry(0.09, 0.09, 0.24), new T.MeshBasicMaterial({ color: 0x14161a }));
   hand.position.set(-0.27, -0.23, -0.5);
-  const lens = new T.Mesh(new T.BoxGeometry(0.07, 0.07, 0.02), new T.MeshBasicMaterial({ color: 0xfff1d0 }));
+  lens = new T.Mesh(new T.BoxGeometry(0.07, 0.07, 0.02), new T.MeshBasicMaterial({ color: 0xfff1d0 }));
   lens.position.set(0, 0, -0.13);
   hand.add(lens);
   cam.add(hand);
-  world.add(ambient);
-  for (const [x, z, w, d] of schoolDoors) {
-    const door = new T.Group();
-    const wood = new T.Mesh(new T.BoxGeometry(w, 2.4, d), new T.MeshLambertMaterial({ color: 0xb58a55 }));
-    wood.position.set(x, 1.2, z);
-    const glass = new T.Mesh(
-      new T.BoxGeometry(w > d ? w * 0.6 : d + 0.02, 0.6, w > d ? d + 0.02 : d * 0.6),
-      new T.MeshLambertMaterial({ color: 0x35505e }));
-    glass.position.set(x, 1.7, z);
-    door.add(wood, glass);
-    doorMeshes.push(door);
-    world.add(door);
-  }
-  // 階段の段
-  for (const s of schoolStairs)
-    for (let i = 0; i < 6; i++) {
-      const step = new T.Mesh(new T.BoxGeometry(3, 0.05 + i * 0.05, 0.3),
-        new T.MeshLambertMaterial({ color: i % 2 ? 0xd9d2bc : 0x8d8778 }));
-      step.position.set((s.x0 + s.x1) / 2, (0.05 + i * 0.05) / 2, s.z1 - 0.15 - i * 0.33);
-      world.add(step);
-    }
+  schoolScene!.noLift(cam);
+  cam.add(torch, torch.target, schoolScene!.closeLight);
+  schoolScene!.buildSchool(world);
 }
-function updateSchool() {
+let lastSchoolFrame = 0;
+function updateSchool(title: boolean) {
   if (!school) return;
-  // 暗さを下げると、遠くの減衰が弱まり、範囲外もうっすら見える。照らす範囲の広さは同じ
   const dark = Math.max(0, Math.min(1, input.darkness));
-  torch.decay = 0.4 + dark * 1.1;
-  torch.intensity = 3 * Math.pow(5, torch.decay);
-  ambient.intensity = (1 - dark) * 0.7;
-  (world.fog as T.FogExp2).density = 0.008 + dark * 0.035;
-  doorMeshes.forEach((m, i) => (m.visible = !doorOpen(i)));
+  const intensity = 2.2 * Math.pow(5, torch.decay) * (0.75 + (1 - dark) * 0.75);
+  const lit = schoolScene!.updateLights(title, intensity);
+  torch.intensity = lit ? intensity : 0;
+  torch.shadow.needsUpdate = lit;
+  lens.material.color.setHex(lit ? 0xfff1d0 : 0x191d24);
+  const now = performance.now() / 1000, delta = Math.min(0.05, now - lastSchoolFrame);
+  lastSchoolFrame = now;
+  schoolScene!.updateSchool(delta, lit);
 }
 
 export function draw(title: boolean, seconds: number) {
-  updateSchool();
+  updateSchool(title);
   seaTime.value = seconds;
   syncDroppedWeapons(title);
   syncTracers(title);
@@ -1532,7 +1546,7 @@ export function draw(title: boolean, seconds: number) {
     cam.updateProjectionMatrix();
   }
   if (title && school) {
-    cam.position.set(-20, 1.6, 27.5); // 1階の廊下
+    cam.position.set(-6, 1.6, 27.6); // 1階の廊下
     cam.rotation.set(-0.05, -Math.PI / 2, 0);
   } else if (title && beach) {
     cam.position.set(-12, 15, 30); // 屋根越しに海を見渡す
@@ -1561,6 +1575,12 @@ export function draw(title: boolean, seconds: number) {
       0,
     );
   }
+  if (school) {
+    const at = lift(cam.position.x, cam.position.y, cam.position.z);
+    cam.position.set(at.x, at.y, at.z);
+    // 途中で作られる物も、積み重ねる前の位置で消されないようにする
+    world.traverse((o) => (o.frustumCulled = false));
+  }
   sky.position.copy(cam.position);
   syncC4(title);
   // 0番（プレイヤー自身）も含める。飛ばすと、モデルが原点に表示されたまま残る
@@ -1570,7 +1590,9 @@ export function draw(title: boolean, seconds: number) {
     // 演出中の相手は、切った後も崩れ落ちるまで表示する
     const finishing = viewer.finisher > 0 && viewer.finisherTarget === i;
     b.root.visible = !title && i < s.count && (a.hp > 0 || finishing) && a !== viewer;
+    if (school && b.root.visible && !finishing) b.root.visible = schoolLit(a);
     if (!b.root.visible) continue;
+    if (b.lens) b.lens.visible = a.lightOn && a.hp > 0;
     const slump = finishing && !a.hp ? 1 - viewer.finisher / finisherCutAt : 0;
     b.root.position.set(a.x, a.y - slump * slump * 1.1, a.z);
     b.root.rotation.order = "YXZ";

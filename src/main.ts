@@ -22,7 +22,7 @@ import {
   clear,
   mouse,
   tick,
-  spread,
+  spread, scopeBlur,
   guns, SMG,
   cap,
   names,
@@ -61,7 +61,7 @@ import {
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
 import { midStairs, tunnelRooms } from "./mapData.ts";
-import { walls, area, trace, mapLayer, mapFloor, upperDecks, mapInfo, mapSize, mapId, mapNames, mapStorageKey, plantSites } from "./world.ts";
+import { walls, area, trace, near, mapLayer, mapFloor, upperDecks, mapInfo, mapSize, mapId, mapNames, mapStorageKey, plantSites } from "./world.ts";
 import { prepareTactics } from "./tactics.ts";
 import { listen, music, selectAudio, titles, unlock, stopReloadSound, prepareAudio } from "./audio.ts";
 s.stopReloadSound = stopReloadSound;
@@ -533,10 +533,11 @@ function drawWorldPins() {
     margin = 36;
   for (const pin of mapPings) {
     if (pin.team !== p.team || pin.until <= s.tick) continue;
-    const py = pin.y,
-      dx = pin.x - v.x,
+    // 学校では、別の階のピンも実際にある方向に出す
+    const at = near(v, pin), py = at.y,
+      dx = at.x - v.x,
       dy = py - (v.y + v.eye),
-      dz = pin.z - v.z,
+      dz = at.z - v.z,
       depth = dx * sy * cp + dy * sp - dz * cy * cp,
       right = dx * cy + dz * sy,
       up = -dx * sy * sp + dy * cp + dz * cy * sp;
@@ -1097,6 +1098,9 @@ function press(code: string, event: Event) {
     case "KeyF":
       input.pickup = true;
       break;
+    case "KeyL":
+      if (mapId === "school") input.toggleLight = true;
+      break;
     case "KeyG":
       input.drop = true;
       break;
@@ -1279,8 +1283,15 @@ function drawMap(left: number, top: number, size: number, layer = mapLayer(viewA
     const fontSize = Math.min(egyptB ? 10 : 15, 20 * 144 / size);
     c.font = "bold " + fontSize + "px sans-serif";
     c.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
-    c.fillText(i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk - (below && size > 144 ? 13 : 0));
+    c.fillText(mapId === "school" ? "ABC"[i] : i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk - (below && size > 144 ? 13 : 0));
   });
+  // 学校の地図は上から 屋上・3階・2階・1階 の順
+  if (mapId === "school") {
+    c.font = "bold 8px sans-serif";
+    c.fillStyle = "#ffffffcc";
+    c.textAlign = "left";
+    ["屋上", "3F", "2F", "1F"].forEach((label, i) => c.fillText(label, -64, (16 * i - 30) * mk));
+  }
   c.restore();
 }
 function radar() {
@@ -1428,6 +1439,9 @@ function overlay() {
   c.fillRect(x - 152, 14, 304, 64);
   c.fillRect(22, h - 85, 218, 60);
   c.fillRect(w - 238, h - 85, 216, 60);
+  if (mapId === "school" && v.hp > 0)
+    text((v === p ? "[" + keyName("KeyL") + "] " : "") + "ライト " + (v.lightOn ? "ON" : "OFF"),
+      22, h - (s.bomb ? 120 : 96), v.lightOn ? gold : white, small);
   text("HP", 40, h - 46, gold);
   text(nums[v.hp], 70, h - 45, white, large);
   text("AR", 142, h - 46, gold);
@@ -1793,6 +1807,9 @@ function frame(now: number) {
     count++;
     // Quartenののぞき込み(3)では、AWPのスコープは出さない
     const scopeOn = s.zoom === 1 || s.zoom === 2;
+    const blur = scopeOn ? scopeBlur(viewActor()) : 0;
+    if (blur) scope.style.setProperty("--focus", `blur(${(1 + 4 * blur).toFixed(2)}px)`);
+    else if (scope.style.getPropertyValue("--focus")) scope.style.removeProperty("--focus");
     if (scoped !== scopeOn || (scopeOn && scope.style.display !== "block")) {
       scoped = scopeOn;
       scope.style.display = scoped ? "block" : "none";

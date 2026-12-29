@@ -21,7 +21,7 @@ import { MapBanUI } from "./mapBanUI.ts";
 const el = (id: string) => document.getElementById(id)!;
 const axes = ["x", "y", "z"] as const;
 const pose = ({ x, y, z, yaw, pitch }: typeof p) => ({ x, y, z, yaw, pitch });
-const buttons = ["shot", "zoom", "jump", "reload", "pickup", "drop"] as const;
+const buttons = ["shot", "zoom", "jump", "reload", "pickup", "drop", "toggleLight"] as const;
 const time = () => performance.timeOrigin + performance.now();
 export class Online {
   ready = false;

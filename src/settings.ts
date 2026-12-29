@@ -22,6 +22,7 @@ const labels: Record<string, string> = {
   Digit4: "投げもの",
   Digit5: "スコアボード",
   KeyE: "設置 / 解除",
+  KeyL: "懐中電灯（中学校）",
   KeyM: "全体マップ",
   KeyB: "装備",
   KeyP: "設定",

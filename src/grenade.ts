@@ -1,5 +1,6 @@
 // 投げものの種類・飛び方・煙と炎の範囲。効果（ダメージなど）は game.ts
-import { topAt, blocked, ceilingAt, mapSize } from "./world.ts";
+import { topAt, blocked, ceilingAt, mapSize, mapId } from "./world.ts";
+import { climb, lift } from "./mapData.ts";
 const limit = mapSize / 2 - 0.2;
 
 export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ", "リモコン爆弾", "ホールチャージ"] as const,
@@ -115,6 +116,7 @@ export function stepNade(n: Nade, dt: number) {
       n.vz *= 0.985;
     }
   }
+  if (mapId === "school") climb(n); // 階段や吹き抜けから隣の階へ
   if (n.type === REMOTE) return false;
   if (n.type === MOLOTOV) return floorHit || n.age >= 320; // 床に当たると割れる
   if (n.type === SMOKE) // 止まってから開く
@@ -130,15 +132,21 @@ export function predictNade(n: Nade, dt: number) {
 }
 // 2点の間を煙が遮っているか
 export function smokeBlocks(ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
+  const school = mapId === "school";
+  if (school) {
+    ({ x: ax, y: ay, z: az } = lift(ax, ay, az));
+    ({ x: bx, y: by, z: bz } = lift(bx, by, bz));
+  }
   const dx = bx - ax, dy = by - ay, dz = bz - az,
     length = dx * dx + dy * dy + dz * dz;
   if (length < 1.44) return false; // ごく近距離は煙の中でも見える
   for (const zone of zones) {
     if (zone.type !== SMOKE || isSmokeCleared(zone)) continue;
-    const cy = zone.y + 1,
-      t = Math.max(0, Math.min(1, ((zone.x - ax) * dx + (cy - ay) * dy + (zone.z - az) * dz) / length)),
+    const at = school ? lift(zone.x, zone.y, zone.z) : zone;
+    const cy = at.y + 1,
+      t = Math.max(0, Math.min(1, ((at.x - ax) * dx + (cy - ay) * dy + (at.z - az) * dz) / length)),
       r = zone.r * Math.min(1, zone.age / 80);
-    if (Math.hypot(ax + dx * t - zone.x, ay + dy * t - cy, az + dz * t - zone.z) < r) return true;
+    if (Math.hypot(ax + dx * t - at.x, ay + dy * t - cy, az + dz * t - at.z) < r) return true;
   }
   return false;
 }

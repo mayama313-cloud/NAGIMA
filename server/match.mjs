@@ -103,6 +103,7 @@ export function createMatch(map) {
     if (k === 4) input.reload = true;
     if (k === 5) input.pickup = true;
     if (k === 6) input.drop = true;
+    if (k === 7) input.toggleLight = true;
     if (k >= 11 && k <= 14) input.slot = k - 10;
     if (k >= 20 && k < 20 + g.guns.length) g.buyWeapon(k - 20);
     if (k >= 30 && k < 30 + grenades.nadeNames.length) g.buyNade(k - 30);

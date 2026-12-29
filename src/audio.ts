@@ -1,7 +1,9 @@
 import { matchSounds, type Equipment } from "./equipment.ts";
 import audioFiles, { local } from "virtual:audio-files";
 import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound } from "./game.ts";
-import { trace } from "./world.ts";
+import { trace, mapId } from "./world.ts";
+import { lift, surfaceAt, rooms, bandRow, bandOfZ } from "./mapData.ts";
+import { schoolSounds } from "./schoolsound.ts";
 import { nades, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, smokeBlocks } from "./grenade.ts";
 
 export const titles = [
@@ -41,6 +43,10 @@ limiter.release.value = 0.13;
 
 main.connect(limiter).connect(ctx.destination);
 main.gain.value = 0.45;
+
+const school = mapId === "school" ? schoolSounds(ctx) : undefined;
+// 音の位置は、学校では階を積み重ねた場所になる
+const place = (x: number, y: number, z: number) => (school ? lift(x, y, z) : { x, y, z });
 
 export function volume(value: number) {
   main.gain.value = value;
@@ -271,25 +277,28 @@ s.sound = (
   const gun = id < 4 || suppressed > 0;
   const step = id === 4 || id === 15;
   // 銃声と、設置・解除の開始音はマップ全体に届く
-  const far = id < 4 || (id >= 16 && !suppressed);
-  const range = suppressed || 24;
+  const door = !!school && id >= 30;
+  const far = id < 4 || (id >= 16 && !suppressed && !door);
+  const range = suppressed || (door ? 22 : 24);
 
-  const listenerX = ear.x;
-  const listenerY = ear.y + ear.eye;
-  const listenerZ = ear.z;
+  const at = place(x, y, z), heard = place(ear.x, ear.y + ear.eye, ear.z);
+  const listenerX = heard.x;
+  const listenerY = heard.y;
+  const listenerZ = heard.z;
+  const otherFloor = !!school && !self && bandOfZ(z) !== bandOfZ(ear.z);
 
   // スモーク越しでは命中効果音を鳴らさない
-  if (id === 5 && smokeBlocks(x, y, z, listenerX, listenerY, listenerZ)) {
+  if (id === 5 && smokeBlocks(x, y, z, ear.x, ear.y + ear.eye, ear.z)) {
     return;
   }
 
-  const dx = x - listenerX;
-  const dy = y - listenerY;
-  const dz = z - listenerZ;
+  const dx = at.x - listenerX;
+  const dy = at.y - listenerY;
+  const dz = at.z - listenerZ;
 
   const horizontalDistance = self
     ? 0
-    : Math.hypot(dx, dz);
+    : Math.hypot(dx, dz, otherFloor ? dy : 0);
 
   // 遠くまで届く音以外は、24m以内でのみ再生する。
   if (!self && !far && horizontalDistance > range) return;
@@ -306,7 +315,7 @@ s.sound = (
       step ? y + 0.45 : y,
       z,
       -dx,
-      step ? listenerY - (y + 0.45) : -dy,
+      step ? -dy - 0.45 : -dy,
       -dz,
     ) < 0.96;
 
@@ -354,7 +363,9 @@ s.sound = (
   };
 
   const track = id === smgSound ? m4Sound : id;
-  src.buffer = bank[track] ?? synthesized(track);
+  src.buffer = door ? school!.events[id]
+    : school && step ? school.step(surfaceAt(x, z))
+    : bank[track] ?? synthesized(track);
 
   // 距離による音量減衰。
   const distanceGain = far
@@ -379,6 +390,8 @@ s.sound = (
     ? self
       ? 0.26
       : 0.34
+    : door
+    ? 0.9
     : gun
     ? self
       ? 0.44
@@ -406,7 +419,8 @@ s.sound = (
     : 1 + frontness * (step ? 0.14 : 0.08);
 
   // 壁越しの場合は音量を22%にする。
-  const occlusionGain = occluded ? 0.22 : 1;
+  // 上の階や下の階の足音と扉は、床を伝わる低い音としてもう少し残す
+  const occlusionGain = occluded ? (otherFloor && (step || door) ? 0.42 : 0.22) : 1;
 
   n.gain.gain.value =
     baseGain * distanceGain * directionalGain * occlusionGain;
@@ -424,7 +438,7 @@ s.sound = (
 
   // 壁越しの場合はさらに高音をカットしてこもらせる。
   n.filter.frequency.value = occluded
-    ? Math.min(distanceFilter, 1100)
+    ? Math.min(distanceFilter, otherFloor ? 650 : 1100)
     : Math.max(1200, distanceFilter * frontFilterScale);
 
   if (self) {
@@ -543,7 +557,8 @@ function updateFlights(ear?: ReturnType<typeof viewActor>) {
   for (const n of nades) {
     if (!ear || ctx.state !== "running" || document.hidden) break;
     if (n.stuck || n.dud || (n.age > 0 && n.vy === 0)) continue;
-    const dx = ear.x - n.x, dy = ear.y + ear.eye - n.y, dz = ear.z - n.z;
+    const at = place(n.x, n.y, n.z), heard = place(ear.x, ear.y + ear.eye, ear.z);
+    const dx = heard.x - at.x, dy = heard.y - at.y, dz = heard.z - at.z;
     const distance = Math.hypot(dx, dy, dz);
     if (distance >= 16) continue;
     const speed = Math.hypot(n.vx, n.vy, n.vz);
@@ -551,9 +566,9 @@ function updateFlights(ear?: ReturnType<typeof viewActor>) {
     flights.set(n.id, sound);
     sound.active = true;
     const { pan, filter, gain, source } = sound;
-    pan.positionX.value = n.x;
-    pan.positionY.value = n.y;
-    pan.positionZ.value = n.z;
+    pan.positionX.value = at.x;
+    pan.positionY.value = at.y;
+    pan.positionZ.value = at.z;
     const blocked = trace(n.x, n.y, n.z, dx, dy, dz) < 0.96;
     const approach = (dx * n.vx + dy * n.vy + dz * n.vz) / Math.max(1, distance);
     source.playbackRate.setTargetAtTime(0.88 + Math.min(speed, 24) * 0.008 + approach * 0.004, now, 0.025);
@@ -573,13 +588,63 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) updateFlights();
 });
 
+// チャイム、教室の時計、屋上の風
+let lastRound = -1, lastTick = 0, ticks = 0, wind: GainNode | undefined;
+function play(buffer: AudioBuffer, level: number) {
+  const source = ctx.createBufferSource(), gain = ctx.createGain();
+  source.buffer = buffer;
+  gain.gain.value = level;
+  source.connect(gain).connect(main);
+  source.start();
+  return source;
+}
+function ambience(v: ReturnType<typeof viewActor>) {
+  if (!school || ctx.state !== "running") return;
+  if (s.round !== lastRound) {
+    lastRound = s.round;
+    play(school.chime, 0.22);
+  }
+  if (!wind) {
+    const source = ctx.createBufferSource();
+    source.buffer = school.wind;
+    source.loop = true;
+    wind = ctx.createGain();
+    wind.gain.value = 0;
+    source.connect(wind).connect(main);
+    source.start();
+  }
+  wind.gain.setTargetAtTime(bandOfZ(v.z) === 3 ? 0.3 : 0.015, ctx.currentTime, 0.4);
+  if (ctx.currentTime - lastTick < 1) return;
+  lastTick = ctx.currentTime;
+  ticks++;
+  const ear = lift(v.x, v.y + v.eye, v.z);
+  for (const room of rooms) {
+    const clock = lift(room.c2 - 31.2, 2.55, bandRow(room.k) - 28);
+    const distance = Math.hypot(clock.x - ear.x, clock.y - ear.y, clock.z - ear.z);
+    if (distance > 9) continue;
+    const chain = makeChain(), source = ctx.createBufferSource();
+    source.buffer = ticks % 2 ? school.tick : school.tock;
+    chain.pan.positionX.value = clock.x;
+    chain.pan.positionY.value = clock.y;
+    chain.pan.positionZ.value = clock.z;
+    chain.gain.gain.value = 0.16 * (1 - distance / 9) * (trace(room.c2 - 31.2, 2.55, bandRow(room.k) - 28,
+      ear.x - clock.x, ear.y - clock.y, ear.z - clock.z) < 0.96 ? 0.2 : 1);
+    chain.filter.frequency.value = 9000;
+    source.connect(chain.pan);
+    source.onended = () => chain.gain.disconnect();
+    source.start();
+  }
+}
+
 export function listen() {
   const l = ctx.listener,
-    v = viewActor();
+    v = viewActor(),
+    ear = place(v.x, v.y + v.eye, v.z);
 
-  l.positionX.value = v.x;
-  l.positionY.value = v.y + v.eye;
-  l.positionZ.value = v.z;
+  l.positionX.value = ear.x;
+  l.positionY.value = ear.y;
+  l.positionZ.value = ear.z;
+  ambience(v);
 
   l.forwardX.value = Math.sin(v.yaw) * Math.cos(v.pitch);
   l.forwardY.value = Math.sin(v.pitch);
@@ -598,6 +663,7 @@ let bg: AudioBufferSourceNode | undefined,
 export function music(on: boolean) {
   menu = on;
   if (on) updateFlights();
+  if (on) wind?.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
 
   if (bg) {
     const old = bg;
