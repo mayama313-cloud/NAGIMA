@@ -11,6 +11,7 @@ export const nadeTuning = {
   gravity: 14,
   throwSpeed: 17,
   lobSpeed: 8,
+  fragRadius: 6,
   smokeRadius: 3,
   smokeTicks: 18 * 128,
   fireRadius: 3.0,

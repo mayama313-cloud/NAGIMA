@@ -1,5 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   actors,
   p,
@@ -11,6 +13,11 @@ import {
   updateBot,
 } from "../src/game.ts";
 import { blocked, floorAt, next, trace } from "../src/world.ts";
+
+test("Sapporo attackers clear spawn and defenders cover both approaches before the plant", () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL("./sapporo-deployment.mjs", import.meta.url))]);
+});
+
 const run = (n) => {
   while (n--) tick();
 };

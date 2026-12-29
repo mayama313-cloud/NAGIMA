@@ -1,5 +1,7 @@
 import { mapId, mapNames } from "./world.ts";
 import { rankAt, readRank, selectMap, type Result } from "./ranked.ts";
+import { drawMap, rubyRP } from "./mapBan.ts";
+import { MapBanUI } from "./mapBanUI.ts";
 import { loads, findLoad } from "./loads.ts";
 import { nadeNames } from "./grenade.ts";
 import { state, p, adr, actors, guns } from "./game.ts";
@@ -32,18 +34,29 @@ export function setupTitle(music: (on: boolean) => void) {
   }
   refresh();
   window.addEventListener("storage", refresh);
+  function openArena(map: keyof typeof mapNames) {
+    arena = document.createElement("iframe");
+    arena.id = "rankArena";
+    arena.title = "ランクマッチ";
+    arena.allowFullscreen = true;
+    arena.src = location.pathname + "?ranked=1&arena=" + map;
+    music(false);
+    document.querySelector("main")!.inert = true;
+    document.body.append(arena);
+  }
   button.onclick = () => {
     if (arena) return;
     try {
-      const map = selectMap(readRank());
-      arena = document.createElement("iframe");
-      arena.id = "rankArena";
-      arena.title = "ランクマッチ";
-      arena.allowFullscreen = true;
-      arena.src = location.pathname + "?ranked=1&arena=" + map;
-      music(false);
-      document.querySelector("main")!.inert = true;
-      document.body.append(arena);
+      const data = readRank();
+      if (data.active || data.rp < rubyRP) return openArena(selectMap(data));
+      const ui = new MapBanUI(mine => {
+        const theirs = drawMap([]);
+        const map = drawMap([mine, theirs]);
+        ui.reveal({ mine, theirs, map }, () => {
+          ui.dialog.close();
+          openArena(map);
+        });
+      }, () => ui.dialog.close(), false);
     } catch {
       el("hint").textContent = "ランクマッチにはブラウザの保存領域が必要です。";
     }
@@ -99,7 +112,8 @@ export function showReady(resume: boolean, canCancel = false, onCancel?: () => v
   const data = readRank();
   el("rankTitle").textContent = mapNames[mapId];
   el("rankDetail").textContent = rankAt(data.rp).name + " " + data.rp + " RP  / " +
-    (resume ? "ROUND " + state.round + " T " + state.t + " − " + state.ct + " CT" : "ランダムマップ · ボット戦");
+    (resume ? "ROUND " + state.round + " T " + state.t + " − " + state.ct + " CT" :
+      data.rp >= rubyRP ? "マップBAN · ボット戦" : "ランダムマップ · ボット戦");
   const load = findLoad(p.loadId);
   if (load) el("rankDetail").textContent += " / " + load.name;
   el("rankPlay").textContent = resume ? "戦闘に戻る" : "出撃する";

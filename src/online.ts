@@ -16,6 +16,7 @@ import {
 import { mapId, mapNames } from "./world.ts";
 import { Delta, keys, encode, tickMs, type Action } from "./wire.ts";
 import { snapshot } from "./snapshot.ts";
+import { MapBanUI } from "./mapBanUI.ts";
 
 const el = (id: string) => document.getElementById(id)!;
 const axes = ["x", "y", "z"] as const;
@@ -61,7 +62,10 @@ export class Online {
   token: string;
   creating: boolean;
   toxic: boolean;
-  constructor(code: string, token: string, creating: boolean, toxic = false) {
+  private draft?: MapBanUI;
+  private rp: number;
+  constructor(code: string, token: string, creating: boolean, toxic = false, rp = 0) {
+    this.rp = rp;
     this.toxic = toxic;
     this.code = code;
     this.token = token;
@@ -89,7 +93,10 @@ export class Online {
     const url = new URL("/rooms/" + this.code, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("token", this.token);
-    if (this.creating) url.searchParams.set("create", "1");
+    if (this.creating) {
+      url.searchParams.set("create", "1");
+      url.searchParams.set("rp", String(this.rp));
+    }
     url.searchParams.set("map", mapId);
     if (this.toxic) url.searchParams.set("toxic", "1");
     const ws = (this.socket = new WebSocket(url));
@@ -149,6 +156,20 @@ export class Online {
           return;
         }
         this.creating = false;
+        if (info.draft) {
+          this.deadline = 0;
+          el("seat").textContent = "ルビー以上 · 両チームが入室するとマップBANを開始します";
+          if (!info.draft.paired) return;
+          const ui = this.draft ??= new MapBanUI(
+            map => ws.send(JSON.stringify({ type: "ban", map })),
+            () => el("leaveRoom").click(), true);
+          if (info.draft.map) {
+            ui.reveal(info.draft, () => ws.send(JSON.stringify({ type: "confirmMap" })));
+          } else if (info.draft.mine) ui.wait(info.draft.mine);
+          return;
+        }
+        this.draft?.dialog.close();
+        this.draft = undefined;
         if (info.map !== mapId) {
           const page = new URL(location.href);
           page.searchParams.set("arena", info.map);
@@ -241,6 +262,8 @@ export class Online {
     };
     ws.onclose = (e) => {
       clearTimeout(timer);
+      this.draft?.dialog.close();
+      this.draft = undefined;
       this.live = false;
       if (e.code === 4004) {
         this.closed = true;

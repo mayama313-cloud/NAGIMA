@@ -1,11 +1,12 @@
 import { chooseBotLoad, findLoad, loads } from "./loads.ts";
 import { maxBotLevel, botStats, type BotLevels, matchSnapshot, restoreMatch, start, state, p, adr } from "./game.ts";
 import { mapId, mapNames } from "./world.ts";
+import { drawMap, rankedMaps, rubyRP } from "./mapBan.ts";
 
 export const ranks = [
   { name: "ブロンズ", min: 0 }, { name: "シルバー", min: 100 },
   { name: "ゴールド", min: 200 }, { name: "エメラルド", min: 300 },
-  { name: "アクアマリン", min: 450 }, { name: "ルビー", min: 600 },
+  { name: "アクアマリン", min: 450 }, { name: "ルビー", min: rubyRP },
   { name: "カナ", min: 700 },
 ];
 export function rankAt(rp: number) {
@@ -23,16 +24,29 @@ export function applyChange(before: Rating, delta: number): Rating {
   return { rp, protectedLoss: delta < 0 && rp === floor && floor > 0 };
 }
 
+// 各能力のLv.1〜10の抽選率（%）。基準RPの間は線形補間する。
+const botDistributions = [
+  { rp: 0,   weights: [37, 36, 20, 5, 1, 1, 0, 0, 0, 0] },
+  { rp: 300, weights: [5, 11, 27, 27, 13, 8, 4, 3, 1, 1] },
+  { rp: 500, weights: [1, 2, 5, 8, 15, 18, 18, 16, 9, 8] },
+  { rp: 600, weights: [0, 1, 1, 2, 4, 12, 14, 20, 23, 23] },
+  { rp: 700, weights: [0, 0, 0, 0, 1, 2, 6, 14, 41, 36] },
+];
+
 export function rollBots(rp: number, random = Math.random): BotLevels[] {
-  // Percentages for Lv.1–10 at 0, 350 and 700 RP, interpolated between rows.
-  const distributions = [
-    [40, 34, 20, 4, 1, 1, 0, 0, 0, 0],
-    [6, 12, 30, 26, 12, 6, 4, 2, 1, 1],
-    [1, 1, 2, 4, 6, 10, 13, 17, 21, 25],
-  ];
-  const row = rp < 350 ? 0 : 1;
-  const t = Math.min(1, rp / 350 - row);
-  const weights = distributions[row].map((w, i) => w * (1 - t) + distributions[row + 1][i] * t);
+  let row = 1;
+  while (row < botDistributions.length - 1 && rp > botDistributions[row].rp) row++;
+  const low = botDistributions[row - 1], high = botDistributions[row];
+  const t = Math.max(0, Math.min(1, (rp - low.rp) / (high.rp - low.rp)));
+  const weights = low.weights.map((w, i) => w * (1 - t) + high.weights[i] * t);
+  // RP700を超えると、他のレベルの確率を徐々にLv.10へ移す。
+  if (rp > high.rp) {
+    const remaining = 100 / (100 + rp - high.rp);
+    for (let i = 0; i < maxBotLevel - 1; i++) {
+      weights[maxBotLevel - 1] += weights[i] * (1 - remaining);
+      weights[i] *= remaining;
+    }
+  }
   return Array.from({ length: 9 }, () => {
     const levels = {} as BotLevels;
     for (const key of botStats) {
@@ -88,11 +102,10 @@ export function readRank(): RecordData {
   if (!Number.isSafeInteger(data.rp) || data.rp < 0) throw Error("Invalid rating");
   return data;
 }
-const rankedMaps: Ticket["map"][] = ["ascent", "sapporo", "okinawa", "egypt"];
 export function selectMap(data: RecordData, random = Math.random) {
   // プール変更前に開始した試合は、保存時のマップで再開する。
   if (data.active) return Object.hasOwn(mapNames, data.active.map) ? data.active.map : rankedMaps[0];
-  return rankedMaps[Math.floor(random() * rankedMaps.length)];
+  return drawMap([], random);
 }
 
 // Preserve collections, ammo arrays and non-finite AI sentinels across JSON.

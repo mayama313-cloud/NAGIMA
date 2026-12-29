@@ -1,4 +1,4 @@
-import type { Equipment } from "./equipment.ts";
+﻿import type { Equipment } from "./equipment.ts";
 import { groundFinish, groundUV, wallFinish, wallUV } from "./surfaces.ts";
 ﻿import { paintEgyptWall, paintEgyptScenery, paintTunnel } from "./egyptview.ts";
 import { egyptCrypt, midStairs } from "./mapData.ts";
@@ -1348,8 +1348,15 @@ function syncNades(title: boolean) {
     if (!live) return;
     const t = age / 40,
       material = mesh.material as T.MeshBasicMaterial;
+    const fragScale = nadeTuning.fragRadius / 5;
     mesh.position.set(blast.x, blast.y, blast.z);
-    mesh.scale.setScalar(blast.type === REMOTE ? 0.5 + t * 4 : blast.type === FRAG ? 0.4 + t * 2.6 : 0.3 + t * 1.2);
+    mesh.scale.setScalar(
+      blast.type === REMOTE
+        ? 0.5 + t * 4
+        : blast.type === FRAG
+          ? (0.4 + t * 2.6) * fragScale
+          : 0.3 + t * 1.2,
+    );
     material.color.setHex(blast.type !== FLASH ? 0xff8a1e : 0xffffff);
     material.opacity = 1 - t;
   });

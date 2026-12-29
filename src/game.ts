@@ -1481,7 +1481,7 @@ export function start(bomb: boolean, team: number, rolls?: BotLevels[], botLoads
   }
   round();
 }
-const baseSpread = [0.002, 0.0, 0.02, 0.0045, 0.13, 0.001, 0.0006, 0.004];
+const baseSpread = [0.002, 0.0, 0.02, 0.0045, 0.001, 0.001, 0.0006, 0.004];
 
 function clearBotScope(a: Actor) {
   a.sniperScopeTarget = -1;
@@ -1544,7 +1544,7 @@ export function spread(a: Actor) {
 
 function maxSpreadForBotShot(a: Actor) {
   const level = levelOf(a, "spread");
-  const limit = a.gun === 1 ? 0.0022 : a.gun === 4 ? 0.038 : a.gun === 2 ? 0.028 : 0.013;
+  const limit = a.gun === 1 ? 0.0022 : a.gun === 2 ? 0.028 : 0.013;
   if (level <= 6) return limit * (1 + (6 - level) * 0.2);
   // 武器固有の拡散は静止しても消えない。上位レベルでは追加のブレの許容幅だけを絞る。
   const base = baseSpread[a.gun];
@@ -1949,12 +1949,16 @@ function detonate(n: Nade) {
         z.life = Math.max(z.life, z.clearedUntil + 120);
       }
     }
+    const fragRadius = nadeTuning.fragRadius;
     for (const b of alive) {
       const dx = b.x - n.x, dy = b.y + 0.9 - n.y, dz = b.z - n.z,
         d = Math.hypot(dx, dy, dz);
-      if (d >= 5 || (trace(n.x, n.y + 0.1, n.z, dx, dy - 0.1, dz) < 1 &&
+      if (n.type === FRAG && d >= fragRadius) continue;
+      if (n.type === REMOTE && d >= 5) continue;
+      if ((trace(n.x, n.y + 0.1, n.z, dx, dy - 0.1, dz) < 1 &&
           trace(n.x, n.y + 0.1, n.z, dx, b.y + b.eye - n.y - 0.1, dz) < 1)) continue;
-      const amount = Math.round(d <= 1 || n.carrier?.id === b.id ? peak : (peak * (8 - d)) / 7);
+      const falloffDenom = n.type === FRAG ? Math.max(fragRadius, 1) : 7;
+      const amount = Math.round(d <= 1 || n.carrier?.id === b.id ? peak : (peak * (fragRadius - d)) / falloffDenom);
       if (amount) damageTarget(owner, b, amount, false, nadeNames[n.type], amount, false, true);
     }
     // ダメージを与えた後で、壁を大きく吹き飛ばす
@@ -2852,7 +2856,15 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
   // T出発地点の左右へ向かう隊列を分け、中央の雪山と建物沿いの狭い通路を避ける。
   if (deployment === "tSpawn" && route >= 0 && !a.navDetourUntil &&
       a.z >= mapInfo.tSpawn.z - 1 + actorRadius && Math.abs(a.x) < 20) {
-    const direction = goalX < 0 ? -1 : 1;
+    // 目標が左でも、建物の配置によっては右の出口が近い。
+    // 通常経路が南壁を抜ける位置をたどり、隊列の誘導と同じ出口を使う。
+    let exit = route;
+    for (let i = 0; i < mapSize && pz(exit) >= 21; i++) {
+      const hop = next(px(exit), pz(exit), goalX, goalZ);
+      if (hop < 0) break;
+      exit = hop;
+    }
+    const direction = px(exit) < 0 ? -1 : 1;
     let lane = mapInfo.tSpawn.z + (direction < 0 ? 1 : -0.5);
     for (const mate of actors) {
       const ahead = (mate.x - a.x) * direction;
@@ -3966,15 +3978,12 @@ function thinkBot(a: Actor, order?: Point3) {
       movingError = personallyVisible && b
         ? Math.hypot(b.vx, b.vz) * (1 - profile.tracking) * 0.014
         : a.heardError * 0.008,
-      crouchError = personallyVisible && b && b.eye < 1.3
-        ? (1 - profile.awareness) * 0.075
-        : 0,
       trueYaw = Math.atan2(aimDx, -aimDz),
       desiredYaw = trueYaw + a.errorYaw,
       desiredPitch = Math.atan2(
         targetHeight - a.y - a.eye,
         Math.hypot(aimDx, aimDz),
-      ) + movingError * (Math.random() * 2 - 1) + crouchError + a.errorPitch;
+      ) + movingError * (Math.random() * 2 - 1) + a.errorPitch;
     a.aimYaw = approachAngle(
       a.aimYaw,
       desiredYaw,
@@ -4040,7 +4049,8 @@ function thinkBot(a: Actor, order?: Point3) {
       const settled = !a.strafeUntil || now >= a.strafeUntil + 10;
       if (!a.knifeEquipped && settled && aimReady && sniperStable && (!crouching || a.eye < 1.16) &&
           !a.reaction && !a.cool && !a.switchTicks &&
-          canShootNow(a) && a.ammo[a.gun] && spread(a) <= maxSpreadForBotShot(a)) {
+          canShootNow(a) && a.ammo[a.gun] &&
+          (a.gun === 4 || spread(a) <= maxSpreadForBotShot(a))) {
         shoot(a, obscured * (0.012 + profile.initialError * 0.4));
         if (a.crouchShots > 0 && --a.crouchShots > 0 && a.ammo[a.gun]) return;
         a.crouchShots = 0;
@@ -4294,9 +4304,11 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
   const angles = getCtAngles();
   if (!angles.length) return undefined;
 
-  const focusX = s.bomb && s.planted ? s.bx : a.x;
-  const focusZ = s.bomb && s.planted ? s.bz : a.z;
   const alert = alertPoint(a);
+  // 北側の建物裏には射線の長い候補が多い。出発位置の並びで左右のサイトを分担する。
+  const guardSite = s.bomb && mapId === "sapporo" && !s.planted
+    ? mapInfo.sites[a.id % 5 < 3 ? 0 : 1] : undefined;
+  const focus = guardSite ?? (s.bomb && s.planted ? { x: s.bx, z: s.bz } : undefined);
 
   // まだ移動中の味方の持ち場も予約済みとして扱う。同じ座標に複数の射線がある。
   const reserved = actors.flatMap(b =>
@@ -4308,6 +4320,7 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
   for (let i = 0; i < angles.length; i++) {
     if (i === a.ctAngleIdx) continue;
     const cand = angles[i];
+    if (guardSite && Math.hypot(cand.x - guardSite.x, cand.z - guardSite.z) > 11) continue;
     if (reserved.some(p => Math.hypot(p.x - cand.x, p.z - cand.z) < 1.5)) continue;
     if (next(a.x, a.z, cand.x, cand.z) === -2) continue;
 
@@ -4323,8 +4336,8 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
     if (crowded) continue;
 
     const travelDist = Math.hypot(cand.x - a.x, cand.z - a.z);
-    const siteRelevance = s.bomb && s.planted
-      ? Math.max(0, 14 - Math.hypot(cand.lookX - focusX, cand.lookZ - focusZ)) * 0.25
+    const siteRelevance = focus
+      ? Math.max(0, 14 - Math.hypot(cand.lookX - focus.x, cand.lookZ - focus.z)) * 0.25
       : Math.max(0, 18 - travelDist) * 0.08;
 
     const weight = 0.5 + (levelOf(a, "position") / 5) * 0.8;
@@ -4344,7 +4357,8 @@ function pickCtAngle(a: Actor, now: number): CtAngle | undefined {
   }
 
   if (!best) return undefined;
-  a.ctHoldUntil = now + Math.round((2.5 + Math.random() * 2.5) * 128);
+  const travel = guardSite ? pathLength(a, best) / 3.5 : 0;
+  a.ctHoldUntil = now + Math.round((travel + 2.5 + Math.random() * 2.5) * 128);
   return best;
 }
 

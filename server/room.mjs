@@ -1,15 +1,17 @@
 import { createRoomChat } from "./chat.mjs";
 import { Delta, decode, tickMs } from "../src/wire.ts";
+import { drawMap, rankedMaps, rubyRP } from "../src/mapBan.ts";
 export class Room {
   seats = [];
   constructor(create) {
     this.create = create;
   }
-  join(ws, token, map, toxic = false) {
+  join(ws, token, map, toxic = false, rp = 0) {
     let seat = this.seats.find((s) => s.token === token);
     if (seat && !seat.ws && Date.now() >= seat.until) return false;
     if (!seat) {
       if (this.seats.length === 2 || this.game) return false;
+      if (!this.seats.length) this.banning = Number.isSafeInteger(rp) && rp >= rubyRP;
       seat = { token, id: this.seats.length * 5, ack: 0 };
       this.seats.push(seat);
     }
@@ -28,14 +30,32 @@ export class Room {
       command: { seq: 0, time: 0, mask: 0, events: [], yaw: 0, pitch: 0 },
     });
     old?.close(4001, "replaced");
-    this.map ??= map;
+    if (!this.banning) this.map ??= map;
     ws.binaryType = "arraybuffer";
     ws.accept?.();
-    ws.send(JSON.stringify({ id: seat.id, map: this.map, ack: seat.ack }));
+    this.sendLobby(seat);
+    if (this.banning && this.seats.length === 2 && !this.map)
+      this.sendLobby(this.seats.find(s => s !== seat));
     ws.addEventListener("message", ({ data }) => {
       if (seat.ws !== ws) return;
       try {
         if (typeof data === "string") {
+          if (this.banning && !seat.confirmed) {
+            if (this.seats.length !== 2 || data.length > 128) return;
+            const message = JSON.parse(data);
+            if (message.type === "ban" && !seat.ban && rankedMaps.includes(message.map)) {
+              seat.ban = message.map;
+              if (this.seats.every(s => s.ban)) {
+                this.map = drawMap(this.seats.map(s => s.ban));
+                for (const s of this.seats) this.sendLobby(s);
+              } else this.sendLobby(seat);
+            } else if (message.type === "confirmMap" && this.map) {
+              seat.confirmed = true;
+              this.sendLobby(seat);
+              this.prepare();
+            }
+            return;
+          }
           if (this.playing && this.seats.every((s) => s.ws?.readyState === 1))
             this.chat?.receive(seat, data, Date.now());
           return;
@@ -60,7 +80,7 @@ export class Room {
             seat.pending.splice(at, 0, c);
           if (seat.pending.length > 120) ws.close(4002, "input overflow");
         }
-        if (c.mask & 1024) seat.ready = true;
+        if (c.mask & 1024 && (!this.banning || seat.confirmed)) seat.ready = true;
       } catch {
         ws.close(4002, "invalid input");
       }
@@ -71,13 +91,30 @@ export class Room {
         seat.until = Date.now() + 30000;
       }
     });
-    if (this.seats.length === 2) this.game ??= this.create(this.map);
-    if (this.game?.g) this.chat ??= createRoomChat(this.game, this.seats);
+    this.prepare();
     if (!this.timer) {
       this.next = Date.now();
       this.run();
     }
     return true;
+  }
+  sendLobby(seat) {
+    if (seat.ws?.readyState !== 1) return;
+    const info = { id: seat.id, ack: seat.ack };
+    if (this.banning && !seat.confirmed) {
+      // Never serialize the other seat's choice before the draw.
+      info.draft = { paired: this.seats.length === 2, mine: seat.ban };
+      if (this.map) {
+        info.draft.map = this.map;
+        info.draft.theirs = this.seats.find(s => s !== seat).ban;
+      }
+    } else info.map = this.map;
+    seat.ws.send(JSON.stringify(info));
+  }
+  prepare() {
+    if (this.seats.length !== 2 || (this.banning && !this.seats.every(s => s.confirmed))) return;
+    this.game ??= this.create(this.map);
+    if (this.game?.g) this.chat ??= createRoomChat(this.game, this.seats);
   }
   run = () => {
     const now = Date.now();
@@ -88,7 +125,7 @@ export class Room {
       return;
     }
     const connected = this.seats.length === 2 && this.seats.every((s) => s.ws);
-    const playing = connected && this.seats.every((s) => s.ready);
+    const playing = !!this.game && connected && this.seats.every((s) => s.ready);
     if (playing) {
       const interval = this.playing ? now - this.previous : 0;
       this.previous = now;

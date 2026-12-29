@@ -80,6 +80,16 @@ function encounter(t, gun, roll, spectate = false) {
   return { bot, enemy };
 }
 
+test("a low-level bot hits a crouched bot at 12 metres with zero spread", t => {
+  const { bot, enemy } = encounter(t, 0, 0.5, true);
+  setBotDifficulty(1);
+  Object.assign(enemy, { z: 7, eye: 1.07, crouchUntil: s.tick + 200 });
+  const ammo = bot.ammo[0], hp = enemy.hp;
+  for (let i = 0; i < 160 && bot.ammo[0] === ammo; i++) tick();
+  assert.equal(bot.ammo[0], ammo - 1);
+  assert.ok(enemy.hp < hp);
+});
+
 test("spectating a defender releases zoom after losing sight or firing", t => {
   const { bot, enemy } = encounter(t, 1, 0.7, true);
   bot.ammo[1] = 5;

@@ -32,6 +32,18 @@ test("rank boundaries, protection, promotion and floor", () => {
   assert.equal(rankAt(750).progress, 1);
 });
 
+test("ranked bot levels interpolate between RP targets and keep rising above 700", () => {
+  for (const [rp, expected] of [
+    [0, 2], [150, 3], [300, 4], [400, 5.25], [500, 6.5],
+    [550, 7.25], [600, 8], [650, 8.5], [700, 9], [800, 9.5], [1000, 9.75],
+  ]) {
+    let sum = 0;
+    for (let i = 0; i < 400; i++)
+      sum += rollBots(rp, () => (i + 0.5) / 400)[0].tracking;
+    assert.equal(sum / 400, expected, `RP ${rp}`);
+  }
+});
+
 test("nine independent profiles, mirrored team correction and performance priorities", () => {
   let count = 0;
   const bots = rollBots(350, () => (count++ % 100) / 100);

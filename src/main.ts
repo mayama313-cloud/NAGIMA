@@ -225,7 +225,11 @@ function enter(code: string, create = false) {
   page.searchParams.set("room", code);
   history.replaceState(null, "", page);
   chat.joinOnline();
-  online = new Online(code, token, create, toxicEnabled());
+  let rp = 0;
+  if (create) {
+    try { rp = readRank().rp; } catch { /* 保存データがなくても通常の部屋は作成できる。 */ }
+  }
+  online = new Online(code, token, create, toxicEnabled(), rp);
   online.onChat = chat.receive;
   online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
   el("ready").onclick = lockGame;
