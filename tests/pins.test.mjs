@@ -37,7 +37,8 @@ for (const level of [1, 10]) {
     }
     assert.equal(bot.target, 3);
     actors[3].hp = 0;
-    for (let i = 0; i < 300 && go.bot !== undefined; i++) {
+    // The recipient slows down within five metres of the stationary caller.
+    for (let i = 0; i < 4 * 128 && go.bot !== undefined; i++) {
       state.tick++;
       updateBot(bot);
     }

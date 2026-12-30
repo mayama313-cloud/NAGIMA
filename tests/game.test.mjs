@@ -665,12 +665,14 @@ test("step shooting alternates stationary shots with lateral steps", (t) => {
           shots++;
         } else if (bot.x !== x || bot.z !== z) {
           if (!shots) {
-            // Continue the original movement during the initial reaction.
-            assert.ok(Math.abs(bot.x - x - dt) < 1e-8);
-            assert.ok(Math.abs(bot.z - z + 2 * dt) < 1e-8);
+            // Keep the approach direction but run as soon as the enemy is spotted.
+            const step = movementTuning.runSpeed * dt / Math.sqrt(5);
+            assert.ok(Math.abs(bot.x - x - step) < 1e-8);
+            assert.ok(Math.abs(bot.z - z + 2 * step) < 1e-8);
             continue;
           }
           const mx = bot.x - x, mz = bot.z - z;
+          assert.ok(Math.abs(Math.hypot(mx, mz) - movementTuning.runSpeed * dt) < 1e-8);
           assert.ok(Math.abs(dx * mx + dz * mz) < 1e-10);
           const currentSide = Math.sign(dx * mz - dz * mx);
           if (side) assert.equal(currentSide, side);

@@ -13,7 +13,7 @@ const labels: Record<string, string> = {
   KeyF: "武器を拾う",
   KeyG: "銃・投げもの・C4を落とす",
   Mouse0: "射撃",
-  Mouse2: "AWP ズーム",
+  Mouse2: "AWP・Boriiik ズーム",
   WheelUp: "前の武器",
   WheelDown: "次の武器",
   Digit1: "メイン武器",
@@ -36,6 +36,7 @@ const dead: Record<string, string> = {
   Digit6: "復帰時 M4A1",
   Digit7: "復帰時 Quarten",
   Digit8: "復帰時 Bowctre",
+  Digit9: "復帰時 Boriiik",
 };
 const defaults = {
   sens: 1,

@@ -21,7 +21,7 @@ import {
   state as s,
   input,
   knifeStats,
-  equipTicks, SMG,
+  equipTicks, SMG, BORIIIK,
   droppedWeapons,
   tracers,
   impacts,
@@ -447,7 +447,7 @@ if (beach) {
 }
 // 武器モデル。手持ち・ボット・落ちている武器で共通。前方は -Z。
 const tube = new T.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2);
-const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62, -0.58, -0.8, -0.45];
+const muzzleZ = [-0.6, -1.02, -0.15, -0.25, -0.62, -0.58, -0.8, -0.45, -0.82];
 function part(
   parent: T.Object3D,
   geo: T.BufferGeometry,
@@ -544,6 +544,23 @@ function gunModel(gun: number) {
     }
     b(black, -0.031, 0.24, 0.075, 0.112, 0.029);
     b(accent, 0.08, -0.184, 0.01, 0.026, 0.012);
+  } else if (gun === BORIIIK) {
+    // Boriiik: AWPより小さい灰色のボディ、角形のマズルブレーキと短いスコープ
+    const gray = 0x858d93, deep = 0x565d63;
+    b(gray, -0.01, -0.02, 0.085, 0.1, 0.4);
+    t(deep, 0.015, -0.49, 0.019, 0.58);
+    b(gray, 0.015, -0.79, 0.07, 0.05, 0.07);
+    t(deep, 0.125, -0.02, 0.035, 0.2);
+    t(gray, 0.125, -0.14, 0.048, 0.06);
+    t(gray, 0.125, 0.09, 0.042, 0.05);
+    t(0xffb347, 0.125, -0.173, 0.037, 0.008);
+    b(deep, 0.07, -0.07, 0.03, 0.06, 0.03);
+    b(deep, 0.07, 0.04, 0.03, 0.06, 0.03);
+    b(deep, -0.095, -0.07, 0.055, 0.08, 0.075);
+    b(black, -0.095, 0.09, 0.05, 0.11, 0.055, -0.3);
+    b(gray, 0.005, 0.27, 0.05, 0.045, 0.16);
+    b(gray, -0.075, 0.25, 0.045, 0.035, 0.14, -0.25);
+    b(deep, -0.035, 0.36, 0.07, 0.14, 0.04);
   } else if (gun === 5) {
     // M4A1: 黒い本体、太い消音器、まっすぐなマガジン
     b(dark, 0, 0, 0.085, 0.11, 0.36);
@@ -801,6 +818,7 @@ const equipMotions = [
   { x: 0.13, y: 0.16, z: 0.03, pitch: -0.22, yaw: -0.1, roll: -0.34 },
   { x: 0.18, y: 0.26, z: 0.07, pitch: 0.2, yaw: 0.3, roll: 0.4 },
   { x: 0.09, y: 0.15, z: 0.04, pitch: -0.14, yaw: -0.2, roll: -0.27 },
+  { x: 0.15, y: 0.22, z: 0.05, pitch: 0.17, yaw: -0.22, roll: 0.4 }, // Boriiik
 ];
 const weapons: { root: T.Mesh; flash: T.Group }[] = [];
 function ensureWeapon(g: number) {

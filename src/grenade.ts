@@ -13,7 +13,7 @@ export const nadeTuning = {
   throwSpeed: 17,
   lobSpeed: 8,
   fragRadius: 6,
-  smokeRadius: 3,
+  smokeRadius: 4,
   smokeTicks: 18 * 128,
   fireRadius: 3.0,
   fireTicks: 8 * 128,
@@ -62,10 +62,10 @@ export function addBlast(n: Nade, tick: number) {
   Object.assign(blasts[serial % blasts.length], { serial, tick, type: n.type, x: n.x, y: n.y, z: n.z });
 }
 export function makeNade(type: number, owner: number, team: number, x: number, y: number, z: number,
-  yaw: number, pitch: number, speed: number, vx = 0, vz = 0): Nade {
+  yaw: number, pitch: number, speed: number, vx = 0, vz = 0, preview = false): Nade {
   if (type === REMOTE) speed *= 0.6;
   return {
-    id: ++nextId, type, owner, team, x, y, z, age: 0,
+    id: preview ? 0 : ++nextId, type, owner, team, x, y, z, age: 0,
     vx: Math.sin(yaw) * Math.cos(pitch) * speed + vx,
     vy: Math.sin(pitch) * speed,
     vz: -Math.cos(yaw) * Math.cos(pitch) * speed + vz,
@@ -121,6 +121,9 @@ export function stepNade(n: Nade, dt: number) {
   if (n.type === MOLOTOV) return floorHit || n.age >= 320; // 床に当たると割れる
   if (n.type === SMOKE) // 止まってから開く
     return (n.age >= 192 && Math.hypot(n.vx, n.vy, n.vz) < 0.6) || n.age >= 768;
+  if (n.type === FLASH) // 止まってから開く
+  return n.age >= 155; // フラッシュ・フラグは約1.6秒
+  if (n.type === FRAG) // 止まってから開く
   return n.age >= 205; // フラッシュ・フラグは約1.6秒
 }
 // このまま飛ぶとどこで起爆するか

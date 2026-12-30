@@ -10,14 +10,15 @@ const loadSettings: Record<string, Item[]> = {
   // "ロード名A": ["AK", "Deagle", "ブルートアーマー", "フラッシュ"],
   // "ロード名B": ["AWP", "Bowctre", "クラックアーマー", "スモーク"],
   "スタンダード": ["Deagle", "Bowctre", "AK", "M4A1", "アーマー", "ブルートアーマー", "フラッシュ", "フラグ"],
-  "スナイパー": ["AWP", "Quarten", "Deagle", "アーマー", "ブルートアーマー", "クラックアーマー", "フラッシュ", "スモーク", "ホールチャージ"],
-  "ハードコア": ["Deagle", "AK", "Quarten", "BirdStone", "アーマー", "ブルートアーマー", "フラッシュ", "モロトフ"],
+  "スナイパー": ["AWP", "Boriiik", "Quarten", "Deagle", "アーマー", "ブルートアーマー", "クラックアーマー", "フラグ", "スモーク", "ホールチャージ"],
+  "ハードコア": ["Deagle", "AK", "Quarten", "フラッシュ", "モロトフ"],
   "フットワーク": ["Deagle", "BirdStone", "Bowctre", "M4A1", "アーマー", "フラッシュ", "スモーク", "フラグ"],
-  "エンジニア": ["Deagle", "BirdStone", "Quarten", "クラックアーマー", "フラッシュ", "スモーク", "フラグ", "モロトフ", "リモコン爆弾", "ホールチャージ"],
+  "エンジニア": ["Deagle", "BirdStone", "Quarten", "アーマー", "フラッシュ", "スモーク", "フラグ", "モロトフ", "リモコン爆弾", "ホールチャージ"],
+  "ビッグフット": ["AK", "Quarten", "AWP", "アーマー", "ブルートアーマー", "クラックアーマー", "モロトフ"],
 };
 
 // 指定できる名前（ゲーム内の武器番号順）
-export const gunNames = ["AK", "AWP", "Pistol", "Deagle", "BirdStone", "M4A1", "Quarten", "Bowctre"] as const;
+export const gunNames = ["AK", "AWP", "Pistol", "Deagle", "BirdStone", "M4A1", "Quarten", "Bowctre", "Boriiik"] as const;
 const armorNames = ["アーマー", "ブルートアーマー", "クラックアーマー"] as const;
 // 投げものは「フラッシュ」「フラグ」「スモーク」「モロトフ」「リモコン爆弾」「ホールチャージ」
 type Item = typeof gunNames[number] | typeof armorNames[number] | typeof nadeNames[number];

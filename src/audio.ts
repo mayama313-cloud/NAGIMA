@@ -1,6 +1,6 @@
 import { matchSounds, type Equipment } from "./equipment.ts";
 import audioFiles, { local } from "virtual:audio-files";
-import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound } from "./game.ts";
+import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound, boriiikSound, stepGain } from "./game.ts";
 import { trace, mapId } from "./world.ts";
 import { lift, surfaceAt, rooms, bandRow, bandOfZ } from "./mapData.ts";
 import { schoolSounds } from "./schoolsound.ts";
@@ -144,6 +144,38 @@ function synth(id: number) {
 const fallback: AudioBuffer[] = [], bank: AudioBuffer[] = [];
 const synthesized = (id: number) => fallback[id] ??= synth(id);
 
+// Boriiik：AWPの銃声（読み込んだ音源）を元に、低音と余韻を削って軽くし、
+// 弾が空気を裂く「ビュン」というノイズを薄く重ねる
+const boriiikShots = new WeakMap<AudioBuffer, AudioBuffer>();
+function boriiikShot(base: AudioBuffer) {
+  let out = boriiikShots.get(base);
+  if (out) return out;
+  const rate = base.sampleRate,
+    src = base.getChannelData(0),
+    size = Math.min(src.length, Math.round(rate * 0.9));
+  out = ctx.createBuffer(1, size, rate);
+  const data = out.getChannelData(0),
+    bass = 1 - Math.exp(-6.283 * 220 / rate);
+  let low = 0, a = 0, b = 0, peak = 0;
+  for (let i = 0; i < size; i++) {
+    const t = i / rate;
+    low += (src[i] - low) * bass;
+    // ノイズの帯域を高い方から低い方へ動かす（音程のある電子音は使わない）
+    const center = 900 + 2800 * Math.exp(-t * 9),
+      noise = Math.random() * 2 - 1;
+    a += (noise - a) * (1 - Math.exp(-6.283 * center / rate));
+    b += (a - b) * (1 - Math.exp(-6.283 * center * 0.5 / rate));
+    const whoosh = (a - b) * 0.45 * Math.min(1, Math.max(0, t - 0.02) * 30) * Math.exp(-t * 8);
+    data[i] = ((src[i] - 0.6 * low) * Math.exp(-Math.max(0, t - 0.12) * 3) + whoosh) *
+      Math.min(1, (size - i) / (rate * 0.05));
+    peak = Math.max(peak, Math.abs(data[i]));
+  }
+  // 音源と同じ最大音量(0.9)にそろえる
+  if (peak > 0) for (let i = 0; i < size; i++) data[i] *= 0.9 / peak;
+  boriiikShots.set(base, out);
+  return out;
+}
+
 // 定位用の部品は1つの音につき1回だけ使う。使い回すと、HRTFが前の音の方向から
 // 今の方向へ少しずつ移るため、足音の出だしが別の方向から聞こえる
 function makeChain() {
@@ -274,11 +306,11 @@ s.sound = (
 
   const ear = viewActor();
   const suppressed = suppressedRange(id);
-  const gun = id < 4 || suppressed > 0;
+  const gun = id < 4 || id === boriiikSound || suppressed > 0;
   const step = id === 4 || id === 15;
   // 銃声と、設置・解除の開始音はマップ全体に届く
   const door = !!school && id >= 30;
-  const far = id < 4 || (id >= 16 && !suppressed && !door);
+  const far = id < 4 || id === boriiikSound || (id >= 16 && !suppressed && !door);
   const range = suppressed || (door ? 22 : 24);
 
   const at = place(x, y, z), heard = place(ear.x, ear.y + ear.eye, ear.z);
@@ -365,6 +397,7 @@ s.sound = (
   const track = id === smgSound ? m4Sound : id;
   src.buffer = door ? school!.events[id]
     : school && step ? school.step(surfaceAt(x, z))
+    : id === boriiikSound ? boriiikShot(bank[1] ?? synthesized(1))
     : bank[track] ?? synthesized(track);
 
   // 距離による音量減衰。
@@ -379,7 +412,7 @@ s.sound = (
       : 0;
 
   src.playbackRate.value =
-    (1 + pitch) * (id === smgSound ? 1.28 : ally && step && !self ? 1.12 : 1);
+    (1 + pitch) * (id === smgSound ? 1.28 : id === boriiikSound ? 1.18 : ally && step && !self ? 1.12 : 1);
 
   // 命中音は銃声に埋もれないように大きめ
   const baseGain = id === 5
@@ -390,6 +423,8 @@ s.sound = (
     ? self
       ? 0.26
       : 0.34
+    : id === boriiikSound
+    ? (self ? 0.36 : 0.55)
     : door
     ? 0.9
     : gun
@@ -423,7 +458,7 @@ s.sound = (
   const occlusionGain = occluded ? (otherFloor && (step || door) ? 0.42 : 0.22) : 1;
 
   n.gain.gain.value =
-    baseGain * distanceGain * directionalGain * occlusionGain;
+    baseGain * distanceGain * directionalGain * occlusionGain * (step ? stepGain(resolvedActorId) : 1);
 
   // 距離による高音の減衰。
   const distanceFilter = Math.max(
@@ -911,7 +946,9 @@ export async function selectAudio(mode: string, id = -1) {
 }
 
 export async function prepareAudio(equipment: Equipment, progress: (part: number) => void) {
-  const rev = revision, ids = matchSounds(equipment);
+  const rev = revision;
+  // BoriiikはAWPの音源を加工するので、AWPの音は必ず読み込む
+  const ids = [...new Set([...matchSounds(equipment), 1])].filter(id => id !== boriiikSound);
   const thrown = equipment.grenades.filter(type => type !== HOLE_CHARGE);
   const total = ids.length + thrown.length;
   const signal = AbortSignal.timeout(5000);

@@ -404,6 +404,7 @@ console.log("Three CTs defuse after T elimination and can be spectated OK");
       a.ammo[0] = 30;
     }
     input.keys.add("KeyE");
+    input.held = true;
     const attackers = actors.slice(2, 6);
     let cut = false;
     for (let i = 0; i < 640 && g.p.hp && !state.winner; i++) {

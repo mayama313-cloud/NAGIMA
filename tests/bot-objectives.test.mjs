@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actors, droppedWeapons, dt, movementTuning, start, state as s, tick, updateBot } from "../src/game.ts";
+import { actors, droppedWeapons, dt, input, movementTuning, start, state as s, tick, updateBot } from "../src/game.ts";
 import { mapInfo, floorAt } from "../src/world.ts";
 
 function scenario(team = 2, opponents = 1, site = 0) {
@@ -34,6 +34,56 @@ test("a crouched defender slows down and stands back up while approaching the bo
   for (let i = 0; i < 12; i++) stepSpeed();
   assert.ok(bot.eye > 1.55);
   assert.ok(Math.abs(stepSpeed() - movementTuning.runSpeed) < 1e-6);
+});
+
+test("the last attacker dying cancels clearing and teammate pace matching until defuse", () => {
+  const bot = scenario(2, 2);
+  Object.assign(s, { bx: 0.5, bz: 15.5, bombY: 0 });
+  Object.assign(actors[0], { team: 2, x: -1.5, z: 19, vx: 0, vz: 0 });
+  Object.assign(bot, { x: 0, y: 0, z: 19, yaw: 0, hitBearing: Math.PI,
+    hitBearingUntil: s.tick + 128, walkUntil: s.tick + 256 });
+  assert.ok(actors[2].hp > 0);
+  updateBot(bot);
+  assert.equal(bot.pace.mode, "stop");
+  actors[2].hp = 0;
+  for (let i = 0; i < 40; i++) {
+    const { x, z } = bot;
+    s.tick++;
+    updateBot(bot);
+    assert.equal(bot.pace.mode, "run");
+    assert.ok(Math.abs(Math.hypot(bot.x - x, bot.z - z) / dt - movementTuning.runSpeed) < 1e-6);
+    assert.ok(bot.z < z && Math.cos(bot.yaw) > 0.9);
+  }
+  for (let i = 0; i < 8 * 128 && !s.winner; i++) tick();
+  assert.equal(s.winner, 2);
+  assert.equal(bot.use, 5 * 128);
+});
+
+test("a defuse overrides stealth, a stationary teammate and a closer enemy until cancelled", t => {
+  const bot = scenario(1, 3);
+  Object.assign(s, { planted: true, carrier: -1, bx: 0, bz: 16.75, bombY: 0 });
+  Object.assign(actors[0], { x: 0, z: 16.75, hasKit: true, safe: 0 });
+  Object.assign(bot, { x: 0, y: 0, z: 19, yaw: Math.PI, walkUntil: s.tick + 256 });
+  Object.assign(actors[2], { team: 1, x: -2, z: 19, blind: 256 });
+  Object.assign(actors[3], { x: 1, z: 17.75, safe: 0 });
+  input.keys.add("KeyE");
+  input.held = true;
+  t.after(() => { input.keys.delete("KeyE"); input.held = false; });
+  tick();
+  assert.equal(actors[0].use, 1);
+  const { x, z } = bot;
+  tick();
+  assert.equal(bot.pace.mode, "run");
+  assert.ok(bot.z < z);
+  assert.ok(Math.abs(Math.hypot(bot.x - x, bot.z - z) / dt - movementTuning.runSpeed) < 1e-6);
+  bot.yaw = 0;
+  tick();
+  assert.equal(bot.target, 0);
+  input.keys.delete("KeyE");
+  input.held = false;
+  tick();
+  tick();
+  assert.equal(bot.rally, undefined);
 });
 
 function checkEquip(bot) {

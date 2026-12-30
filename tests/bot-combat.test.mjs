@@ -23,6 +23,67 @@ function recovery(t) {
   });
 }
 
+function objectiveSquad(t, planted) {
+  recovery(t);
+  Object.assign(s, { count: 4, planted, bx: 0, bz: 12, time: 40 * 128 });
+  p.team = planted ? 1 : 2;
+  const squad = actors.slice(1, 4);
+  for (const a of squad) Object.assign(a, {
+    team: 3 - p.team, hp: 100, armor: 0, safe: 0, hasKit: planted,
+    x: a.id === 3 ? 1 : 0, y: 0, z: a.id === 1 ? 19 : 20.5,
+    yaw: 0, pitch: 0, gun: 0, primaryGun: 0, nade: -1, switchTicks: 0,
+  });
+  return squad;
+}
+
+for (const planted of [true, false]) {
+  const task = planted ? "retake" : "recovery";
+  test(task + " covers both flanks while moving toward the spike", t => {
+    const [lead, left, right] = objectiveSquad(t, planted);
+    lead.hp = 0;
+    for (let i = 0; i < 55; i++) tick();
+    assert.ok(left.z < 20 && right.z < 20);
+    assert.ok(left.yaw < -0.6 && right.yaw > 0.6);
+  });
+
+  test(task + " followers turn and return fire after a flank shot kills the leader", t => {
+    const [lead, ...followers] = objectiveSquad(t, planted);
+    lead.hp = 1;
+    Object.assign(p, { x: -5, z: 19, yaw: Math.PI / 2, pitch: -0.04, switchTicks: 0 });
+    for (const a of followers) Object.assign(a, {
+      seenX: 6, seenZ: 19, seenTick: s.tick,
+      preAim: { x: s.bx, z: s.bz }, preAimUntil: 500,
+    });
+    input.shot = true;
+    tick();
+    assert.equal(lead.hp, 0);
+    for (const a of followers) {
+      assert.equal(a.heardTarget, p.id);
+      assert.equal(a.target, -1);
+      assert.ok(a.yaw < 0 && a.yaw > -0.1);
+    }
+    for (let i = 0; i < 120; i++) tick();
+    for (const a of followers) {
+      assert.equal(a.target, p.id);
+      assert.ok(a.ammo[0] < cap[0]);
+    }
+    assert.ok(p.hp < 500);
+  });
+
+  test(task + " checks the shot location without tracking a hidden shooter", t => {
+    const [lead, follower] = objectiveSquad(t, planted);
+    lead.hp = 1;
+    Object.assign(p, { x: -5, z: 19, yaw: Math.PI / 2, pitch: -0.04, switchTicks: 0 });
+    input.shot = true;
+    tick();
+    Object.assign(p, { x: 6, z: 19 });
+    for (let i = 0; i < 65; i++) tick();
+    assert.ok(follower.yaw < -0.9);
+    assert.equal(follower.target, -1);
+    assert.equal(follower.ammo[0], cap[0]);
+  });
+}
+
 test("recovery moves right toward the spike while covering a sound to the left", t => {
   const bot = recovery(t);
   Object.assign(bot, { heardUntil: 500, heardX: -6, heardZ: 19 });
@@ -327,7 +388,8 @@ test("route diversity splits attackers across approaches and covers the plant", 
     const squad = actors.slice(1, 5);
     assert.ok(squad.some(b => Math.abs(b.x) > 9));
     assert.ok(squad.some(b => Math.abs(b.x) < 4));
-    for (let i = 750; i < 2500; i++) tick();
+    // Allow the squad to walk past corners and the stationary carrier.
+    for (let i = 750; i < 25 * 128; i++) tick();
     const target = mapInfo.sites[site];
     const bearings = [];
     for (const bot of squad) {

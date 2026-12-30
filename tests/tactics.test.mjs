@@ -18,6 +18,10 @@ test("Sapporo attackers clear spawn and defenders cover both approaches before t
   execFileSync(process.execPath, [fileURLToPath(new URL("./sapporo-deployment.mjs", import.meta.url))]);
 });
 
+test("Sapporo CTs climb cars and finish the defuse at both sites", () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL("./sapporo-defuse.mjs", import.meta.url))]);
+});
+
 const run = (n) => {
   while (n--) tick();
 };
