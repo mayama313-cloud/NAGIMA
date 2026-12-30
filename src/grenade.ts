@@ -1,5 +1,5 @@
 // 投げものの種類・飛び方・煙と炎の範囲。効果（ダメージなど）は game.ts
-import { topAt, blocked, ceilingAt, mapSize, mapId } from "./world.ts";
+import { topAt, blocked, ceilingAt, mapSize, mapId, upperDecks } from "./world.ts";
 import { climb, lift } from "./mapData.ts";
 const limit = mapSize / 2 - 0.2;
 
@@ -130,6 +130,27 @@ export function predictNade(n: Nade, dt: number) {
   while (!stepNade(copy, dt) && !copy.stuck && ticks < 800) ticks++;
   return { x: copy.x, y: copy.y, z: copy.z, ticks };
 }
+// 発煙地点の床から天井まで。ベランダは煙の端だけが重なる場合も考慮する。
+export function smokeHeight(zone: Zone) {
+  let ceiling = ceilingAt(zone.x, zone.z, 0.08, zone.y + 0.01);
+  for (const [x, z, w, d, bottom] of upperDecks) {
+    if (bottom <= zone.y) continue;
+    const dx = Math.max(0, Math.abs(x - zone.x) - w / 2),
+      dz = Math.max(0, Math.abs(z - zone.z) - d / 2);
+    if (Math.hypot(dx, dz) < zone.r * 1.08) ceiling = Math.min(ceiling, bottom);
+  }
+  return ceiling - zone.y;
+}
+export function inSmoke(x: number, y: number, z: number) {
+  const eye = mapId === "school" ? lift(x, y, z) : { x, y, z };
+  return zones.some(zone => {
+    if (zone.type !== SMOKE || isSmokeCleared(zone)) return false;
+    const at = mapId === "school" ? lift(zone.x, zone.y, zone.z) : zone;
+    const h = eye.y - at.y;
+    return h >= 0 && Math.hypot(eye.x - at.x, h - 1, eye.z - at.z) < zone.r * Math.min(1, zone.age / 80)
+      && h <= smokeHeight(zone);
+  });
+}
 // 2点の間を煙が遮っているか
 export function smokeBlocks(ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
   const school = mapId === "school";
@@ -143,9 +164,17 @@ export function smokeBlocks(ax: number, ay: number, az: number, bx: number, by: 
   for (const zone of zones) {
     if (zone.type !== SMOKE || isSmokeCleared(zone)) continue;
     const at = school ? lift(zone.x, zone.y, zone.z) : zone;
-    const cy = at.y + 1,
-      t = Math.max(0, Math.min(1, ((at.x - ax) * dx + (cy - ay) * dy + (at.z - az) * dz) / length)),
-      r = zone.r * Math.min(1, zone.age / 80);
+    const cy = at.y + 1, r = zone.r * Math.min(1, zone.age / 80),
+      closest = ((at.x - ax) * dx + (cy - ay) * dy + (at.z - az) * dz) / length;
+    let t = Math.max(0, Math.min(1, closest));
+    if (Math.hypot(ax + dx * t - at.x, ay + dy * t - cy, az + dz * t - at.z) >= r) continue;
+    // 床と天井の間に収まる線分だけで最近点を求め直す。
+    const top = at.y + smokeHeight(zone);
+    if (Math.max(ay, by) < at.y || Math.min(ay, by) > top) continue;
+    if (dy !== 0) {
+      const floorT = (at.y - ay) / dy, ceilingT = (top - ay) / dy;
+      t = Math.max(Math.min(floorT, ceilingT), Math.min(t, Math.max(floorT, ceilingT)));
+    }
     if (Math.hypot(ax + dx * t - at.x, ay + dy * t - cy, az + dz * t - at.z) < r) return true;
   }
   return false;

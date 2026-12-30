@@ -48,7 +48,7 @@ export const materials: Record<MaterialName, Material> = materialList;
 const materialByChar: Record<string, MaterialName> = { "#": "solid", H: "metal", M: "wood", o: "wood", C: "armor", c: "armor", P: "armor", "|": "armor", T: "wood", Q: "wood",
   p: "concrete", I: "solid", s: "metal", J: "wood", k: "metal", b: "metal", S: "solid", K: "solid", q: "concrete", "^": "solid",
   // 学校の家具と階段
-  d: "wood", t: "wood", L: "wood", V: "wood", A: "wood", m: "wood", Z: "metal", G: "metal", w: "concrete", R: "solid", U: "solid" };
+  d: "wood", t: "wood", L: "wood", V: "wood", A: "wood", m: "wood", Z: "metal", G: "metal", D: "wood", F: "metal", w: "concrete", R: "solid", U: "solid" };
 
 // 特定の場所だけ材質を変える [左列, 右列, 上行, 下行, 材質]（下の layout の列と行）
 // 例: [21, 26, 14, 14, "wood"]
@@ -69,7 +69,7 @@ const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1, 
 const school = mapId === "school";
 // 校舎の外壁と階段は学校専用の固定メッシュで描く。
 const schoolStructure = { ...materials.solid, depth: 0, keep: 0, soft: 0 };
-if (school) Object.assign(heightsByChar, { "#": FLOOR, H: 2.2, M: 1.9, o: 0.9, d: 0.75, t: 1, L: 0.9, V: 1, Z: 1.9, G: 1.9,
+if (school) Object.assign(heightsByChar, { "#": FLOOR, H: 2.2, M: 1.9, o: 0.9, d: 0.75, t: 1, L: 0.9, V: 1, Z: 1.9, G: 1.9, D: 1.95, F: 2.2,
   A: 1.1, m: 0.75, w: 0.85, R: 1.3 });
 let cryptState = false,
   cryptVersion = -1,

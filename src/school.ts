@@ -95,7 +95,7 @@ for (const b of [floors.f3, floors.f2, floors.f1]) fill(".", 1, 62, b + 9, b + 1
 for (const room of rooms) {
   const { c1, c2, type } = room, b = bandRow(room.k), kind = type === "music" ? "swing" : "slide";
   fill(".", c1, c2, b, b + 7);
-  door(c1 + 1, c1 + 2, b + 8, b + 8, kind, -1);
+  door(c1 + 1, c1 + 2, b + 8, b + 8, kind, type === "prep" ? 1 : -1); // 準備室は理科室の戸と逆側へ引く
   if (c2 - c1 > 6) door(c2 - 2, c2 - 1, b + 8, b + 8, kind, 1);
   if (type === "class") {
     // 黒板は東の壁。机は西のロッカーと教卓の間に、通路を1マス空けて並べる
@@ -105,8 +105,11 @@ for (const room of rooms) {
     g[b + 7][c1] = "Z";
   } else if (type === "science") {
     for (const r of [b + 2, b + 5]) for (const c of [c1 + 2, c1 + 6]) fill("L", c, c + 1, r, r);
-    g[b + 3][c2 - 1] = "t";
+    // 東の連絡扉を空け、西の黒板側に教卓と標本棚を置く。
+    g[b + 3][c1 + 1] = "t";
+    g[b][c1] = g[b + 7][c1] = "D";
   } else if (type === "prep") {
+    fill("F", c1 + 1, c1 + 2, b, b); // ドラフトチャンバー
     fill("G", c2, c2, b + 2, b + 3);
     fill("G", c2, c2, b + 5, b + 6);
   } else {
@@ -118,7 +121,8 @@ door(36, 36, floors.f2 + 3, floors.f2 + 4, "swing"); // 理科室と準備室の
 fill(".", 1, 9, floors.f1, floors.f1 + 8); // 昇降口（下駄箱）
 for (const c of [3, 6]) fill("M", c, c, floors.f1 + 2, floors.f1 + 6);
 // 廊下の手洗い場
-for (const [b, c] of [[floors.f3, 22], [floors.f2, 48], [floors.f1, 30]]) fill("w", c, c + 3, b + 12, b + 12);
+export const sinkColumns = [30, 48, 22];
+sinkColumns.forEach((c, k) => fill("w", c, c + 3, bandRow(k) + 12, bandRow(k) + 12));
 
 for (const { c, k } of stairs) {
   const b = bandRow(k), u = bandRow(k + 1);

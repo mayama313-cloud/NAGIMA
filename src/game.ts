@@ -159,7 +159,7 @@ export const knifeStats = {
   slashDamage: 50,
   wallRadius: 0.7,
   wallPower: 3,
-  backstabDamage: 150,
+  backstabDamage: 250,
   range: 2.2,
   attackCos: Math.cos((65 * Math.PI) / 180),
   backstabDot: -0.5,
@@ -1461,14 +1461,14 @@ function spawn(a: Actor) {
 const winRounds = 13,
   swapRound = 13;
 function roundIncome(round: number) {
-  return (round >= swapRound ? round - swapRound + 1 : round) * 1000;
+  return (round >= swapRound ? round - swapRound + 1 : round) * 500;
 }
 function swapSides() {
   [s.t, s.ct] = [s.ct, s.t];
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
     a.team = 3 - a.team;
-    a.cash = 500;
+    a.cash = 1000;
     a.armorCost = 0;
     a.armor = 0;
     a.primaryGun = -1;
@@ -1542,7 +1542,7 @@ export function start(bomb: boolean, team: number, rolls?: BotLevels[], botLoads
     a.hp = a.kills = a.deaths = a.damageDealt = 0;
     a.roundDamage = [];
     a.diedLastRound = false;
-    a.cash = bomb ? 500 : 0;
+    a.cash = bomb ? 1000 : 0;
     a.roundStartCash = null;
     a.armorCost = 0;
     a.armor = bomb ? 0 : 50;

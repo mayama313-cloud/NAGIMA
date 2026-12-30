@@ -29,7 +29,7 @@ import {
   bloodHits,
   visionFov, holdingItem,
 } from "./game.ts";
-import { nades, zones, blasts, nadeTuning, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, isSmokeCleared, smokeBlocks } from "./grenade.ts";
+import { nades, zones, blasts, nadeTuning, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, isSmokeCleared, smokeBlocks, smokeHeight } from "./grenade.ts";
 import { legPose, legLength, type Point } from "./pose.ts";
 
 const renderer = new T.WebGLRenderer({
@@ -650,6 +650,22 @@ function uniform(enemy: boolean) {
   };
 }
 const friendly = uniform(false), hostile = uniform(true);
+// フラッシュ中だけ、バイザーを白く覆い、顔の前面に淡い光を重ねる。
+const blindVisor = new T.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+const visorGlow = new T.Mesh(new T.PlaneGeometry(0.48, 0.32), new T.MeshBasicMaterial({
+  map: makeVisorGlow(), transparent: true, depthWrite: false, toneMapped: false,
+  blending: T.AdditiveBlending,
+}));
+function makeVisorGlow() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 192;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = ctx.shadowColor = "white";
+  ctx.shadowBlur = 28;
+  ctx.fillRect(52, 48, 88, 32);
+  return new T.CanvasTexture(canvas);
+}
 const bots = actors.map(() => {
   const root = new T.Group(),
     flash = new T.Group(),
@@ -667,6 +683,13 @@ const bots = actors.map(() => {
     clothing.push({ mesh, part });
   }
   wear(upper, "torso");
+  const eyes = new T.Mesh(cube, blindVisor);
+  eyes.position.set(0, 1.62, -0.135);
+  eyes.scale.set(0.222, 0.082, 0.037);
+  const glow = visorGlow.clone();
+  glow.rotation.y = Math.PI;
+  glow.position.set(0, 1.62, -0.155);
+  upper.add(eyes, glow);
   for (const leg of [left, right]) {
     wear(leg, "thigh");
     wear(leg, "shin");
@@ -692,7 +715,7 @@ const bots = actors.map(() => {
     for (const { mesh } of clothing) mesh.receiveShadow = true;
   }
   world.add(root);
-  return { root, upper, dress, flash, left, right, guns, lens };
+  return { root, upper, dress, flash, left, right, guns, lens, eyes, glow };
 });
 // 脚の骨1本を2点の間に置く
 function placeBone(mesh: T.Object3D, from: Point, to: Point) {
@@ -1297,7 +1320,8 @@ const makeSmokePool = () => Array.from({ length: 10 }, () => {
         a = i * 2.4,
         y = 1 - (i / 21) * 1.7,
         r = Math.sqrt(Math.max(0, 1 - y * y)) * 0.6;
-      puff.position.set(Math.cos(a) * r, y * 0.45 + 0.3, Math.sin(a) * r);
+      puff.userData.centerY = y * 0.45 + 0.3;
+      puff.position.set(Math.cos(a) * r, puff.userData.centerY, Math.sin(a) * r);
       puff.scale.setScalar(i ? 0.48 : 0.8);
       g.add(puff);
     }
@@ -1363,7 +1387,16 @@ function syncNades(title: boolean) {
         const recover = zone.clearedUntil !== undefined
           ? Math.min(1, Math.max(0, (zone.age - zone.clearedUntil) / 64))
           : 1;
-        g.scale.setScalar(zone.r * Math.min(1, zone.age / 80) * fade * recover);
+        const radius = zone.r * Math.min(1, zone.age / 80) * fade * recover;
+        g.scale.setScalar(radius);
+        // 横の広がりを保ち、各球の上下端を床と天井の間に収める。
+        const ceiling = radius > 0 ? smokeHeight(zone) / radius : Infinity;
+        for (const puff of g.children) {
+          const bottom = Math.max(0, puff.userData.centerY - puff.scale.x),
+            top = Math.min(ceiling, puff.userData.centerY + puff.scale.x);
+          puff.position.y = (bottom + top) / 2;
+          puff.scale.y = (top - bottom) / 2;
+        }
       }
     }
   blasts.forEach((blast, i) => {
@@ -1592,6 +1625,7 @@ export function draw(title: boolean, seconds: number) {
     b.root.visible = !title && i < s.count && (a.hp > 0 || finishing) && a !== viewer;
     if (school && b.root.visible && !finishing) b.root.visible = schoolLit(a);
     if (!b.root.visible) continue;
+    b.eyes.visible = b.glow.visible = a.hp > 0 && a.blind > 0;
     if (b.lens) b.lens.visible = a.lightOn && a.hp > 0;
     const slump = finishing && !a.hp ? 1 - viewer.finisher / finisherCutAt : 0;
     b.root.position.set(a.x, a.y - slump * slump * 1.1, a.z);

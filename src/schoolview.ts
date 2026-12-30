@@ -1,7 +1,7 @@
 // ミッドナイトの中学校の見た目。座標はすべて「帯の座標」で作り、頂点シェーダーで各階を積み重ねる
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { schoolDoors, doorKinds, doorLeaves, schoolLayout, rooms, stairs, schoolInfo, surfaceAt, covered,
+import { schoolDoors, doorKinds, doorLeaves, schoolLayout, sinkColumns, rooms, stairs, schoolInfo, surfaceAt, covered,
   bandOfZ, bandRow, lift, CEILING, FLOOR, DOOR_HEIGHT } from "./school.ts";
 import { doorPos, wallDamage } from "./world.ts";
 import { zones, MOLOTOV } from "./grenade.ts";
@@ -179,6 +179,7 @@ function poster(x: number, y: number, z: number, w: number, h: number, ry: numbe
   const m = glow ? new T.MeshBasicMaterial({ map, color: new T.Color().setScalar(glow), side: T.DoubleSide })
     : new T.MeshLambertMaterial({ map, alphaTest: 0.5 });
   put(m, new T.PlaneGeometry(w, h).rotateY(ry).translate(x, y, z));
+  return m;
 }
 const words = (bg: string, fg: string, lines: string[], border = "") =>
   (c: CanvasRenderingContext2D, W: number, H: number) => {
@@ -206,14 +207,13 @@ function nightWindow(x: number, y: number, z: number, w: number, h: number, ry: 
     c.fillStyle = g;
     c.fillRect(0, 0, W, H);
     speckle(c, 50, ["#cfd8ff", "#8d9cc8"], 2);
-    c.fillStyle = "#e8edff";
-    c.beginPath();
-    c.arc(W * 0.78, H * 0.25, H * 0.09, 0, 7);
-    c.fill();
     c.fillStyle = "#060a14";
     for (let i = 0; i < W; i += 40) c.fillRect(i, H * (0.78 + rand() * 0.14), 40, H);
-    speckle(c, 14, ["#ffd56a"], 4);
-  }, 0.55);
+    for (let i = 0; i < 14; i++) {
+      c.fillStyle = "#ffd56a";
+      c.fillRect(rand() * W, H * (0.93 + rand() * 0.06), 3, 3);
+    }
+  }, 0.55).name = "nightWindow";
   const bar = (dx: number, dy: number, bw: number, bh: number) =>
     cuboid(0xaeb4b8, x + (along ? dx : 0) + nx * 0.035, y + dy, z + (along ? 0 : dx) + nz * 0.035,
       along ? bw : 0.05, bh, along ? 0.05 : bw);
@@ -246,18 +246,21 @@ export function paintSchoolWall(b: { x: number; z: number; w: number; d: number;
     legs(x - 0.25, z, 0.3, 0.32, 0.42, 0x8a9399, 0.03);
     for (const v of [-0.17, 0.17]) add(x - 0.44, 0.6, z + v, 0.03, 0.34, 0.03, 0x8a9399);
     add(x - 0.43, 0.71, z, 0.035, 0.14, 0.4, 0xb9854a);
-    if (i % 3) add(x + 0.14, 0.42, z + 0.4, 0.3, 0.3, 0.11, bagColors[i % 4]);
+    if (i % 3) {
+      add(x + 0.14, 0.42, z + 0.4, 0.3, 0.3, 0.11, bagColors[i % 4]);
+      add(x + 0.14, 0.63, z + 0.36, 0.03, 0.14, 0.08, 0x404044);
+    }
     if (i % 4 === 1) {
       add(x + 0.14, 0.755, z - 0.1, 0.2, 0.025, 0.27, 0xd9e4ee);
-      add(x + 0.2, 0.775, z + 0.17, 0.02, 0.015, 0.19, 0x2d6cc0);
+      add(x + 0.2, 0.748, z + 0.17, 0.02, 0.015, 0.19, 0x2d6cc0);
     }
   });
   else if (kind === "t") cells((x, z) => {
     add(x, 0.96, z, 0.96, 0.08, 0.96, 0x8a5c32);
-    add(x, 0.47, z, 0.86, 0.9, 0.9, 0x6f4a2a);
+    add(x, 0.46, z, 0.86, 0.92, 0.9, 0x6f4a2a);
     for (const y of [0.3, 0.55, 0.8]) add(x - 0.44, y, z, 0.02, 0.02, 0.6, 0x3c2716);
-    add(x, 1.02, z - 0.22, 0.26, 0.05, 0.34, 0x243a5e);
-    add(x + 0.1, 1.03, z + 0.22, 0.22, 0.08, 0.28, 0xe9e5d6);
+    add(x, 1.025, z - 0.22, 0.26, 0.05, 0.34, 0x243a5e);
+    add(x + 0.1, 1.04, z + 0.22, 0.22, 0.08, 0.28, 0xe9e5d6);
   });
   else if (kind === "V") cells((x, z, i) => {
     add(x - 0.1, 0.5, z, 0.8, 1, 0.98, 0xa87a48);
@@ -293,17 +296,49 @@ export function paintSchoolWall(b: { x: number; z: number; w: number; d: number;
     }
     for (const v of [-0.49, 0, 0.49]) add(x, 0.94, z + v, 0.96, 1.84, 0.025, 0x8c6a44);
   });
+  else if (kind === "D") {
+    // 標本棚の枠と背板
+    for (const y of [0.035, 1.915]) add(b.x, y, b.z, 0.96, 0.07, 0.96, 0x694b31);
+    for (const dx of [-0.45, 0.45]) for (const dz of [-0.45, 0.45])
+      add(b.x + dx, 0.975, b.z + dz, 0.06, 1.81, 0.06, 0x694b31);
+    add(b.x - 0.45, 0.975, b.z, 0.05, 1.81, 0.9, 0xa58760);
+    // 棚と標本を同じ破壊対象にする。
+    const { x, z } = b;
+    if (z < rowZ(k, 4)) {
+      add(x, 0.94, z - 0.06, 0.03, 1.74, 0.03, 0x55595c);
+      add(x, 1.72, z, 0.2, 0.2, 0.2, 0xe6e0cc);
+      for (const u of [-0.04, 0.04]) add(x + u, 1.73, z + 0.105, 0.04, 0.035, 0.02, 0x16140f);
+      add(x, 1.52, z, 0.44, 0.04, 0.08, 0xe6e0cc);
+      for (let i = 0; i < 6; i++) add(x, 1.45 - i * 0.065, z, 0.3 - i * 0.022, 0.022, 0.14, 0xe6e0cc);
+      add(x, 0.98, z, 0.26, 0.1, 0.12, 0xe6e0cc);
+      for (const u of [-0.09, 0.09]) add(x + u, 0.5, z, 0.05, 0.86, 0.05, 0xe6e0cc);
+      for (const u of [-0.2, 0.2]) add(x + u, 1.16, z, 0.04, 0.68, 0.04, 0xe6e0cc);
+    } else {
+      add(x, 0.435, z, 0.4, 0.73, 0.4, 0x6f4a2a);
+      add(x, 1.15, z, 0.24, 0.7, 0.34, 0xd6a98a);
+      add(x + 0.125, 1.17, z - 0.075, 0.015, 0.55, 0.14, 0xa8453c);
+      for (const [y, dz, color] of [[1.32, 0.07, 0xc85b50], [1.14, 0.09, 0x8a4a3a], [0.96, 0.07, 0xd99a86]])
+        add(x + 0.13, y, z + dz, 0.03, 0.14, 0.13, color);
+      add(x, 1.62, z, 0.2, 0.24, 0.2, 0xd6a98a);
+    }
+  }
+  else if (kind === "F") {
+    add(b.x, 0.45, b.z, b.w, 0.9, 0.96, 0xc9cfd2);
+    for (const u of [-0.96, 0.96]) add(b.x + u, 1.48, b.z, 0.08, 1.16, 0.96, 0xc9cfd2);
+    add(b.x, 2.13, b.z, b.w, 0.14, 0.96, 0xc9cfd2);
+    add(b.x, 1.48, b.z - 0.44, b.w - 0.16, 1.16, 0.08, 0x41525a);
+  }
   else if (kind === "G") cells((x, z, i) => {
     add(x + 0.3, 0.95, z, 0.36, 1.9, 0.98, 0x6d767c);
     for (const y of [0.1, 0.55, 1, 1.45, 1.86]) add(x, y, z, 0.9, 0.04, 0.98, 0x8b949a);
     for (const v of [-0.48, 0.48]) add(x, 0.95, z + v, 0.9, 1.9, 0.03, 0x6d767c);
     for (let n = 0; n < 12; n++)
-      add(x - 0.25 + (n % 2) * 0.22, 0.23 + Math.floor(n / 4) * 0.45, z - 0.33 + (n % 4) * 0.22, 0.11, 0.2 + ((n + i) % 3) * 0.03, 0.11,
+      add(x - 0.25 + (n % 2) * 0.22, 0.22 + Math.floor(n / 4) * 0.45 + ((n + i) % 3) * 0.015, z - 0.33 + (n % 4) * 0.22, 0.11, 0.2 + ((n + i) % 3) * 0.03, 0.11,
         [0x7a4a22, 0x3d7a63, 0xb9c9d2, 0x2f5b8f][(n + i) % 4]);
   });
   else if (kind === "L") {
     add(b.x, 0.87, b.z, b.w, 0.06, b.d, 0x1c2023);
-    add(b.x, 0.44, b.z, b.w - 0.16, 0.8, b.d - 0.2, 0x9b6f43);
+    add(b.x, 0.42, b.z, b.w - 0.16, 0.84, b.d - 0.2, 0x9b6f43);
     for (let x = x0 + 0.5; x < x0 + b.w; x += 0.5) add(x, 0.44, b.z + b.d / 2 - 0.095, 0.02, 0.7, 0.01, 0x55391f);
     add(b.x, 0.902, b.z, 0.42, 0.006, 0.34, 0x8f9a9f); // 流し
     add(b.x, 0.907, b.z, 0.34, 0.006, 0.26, 0x4c575d);
@@ -331,11 +366,11 @@ export function paintSchoolWall(b: { x: number; z: number; w: number; d: number;
   else if (kind === "w") {
     add(b.x, 0.79, b.z + 0.1, b.w, 0.12, 0.8, 0xc3cbce);
     add(b.x, 0.845, b.z + 0.08, b.w - 0.2, 0.015, 0.52, 0x7e898f);
-    add(b.x, 0.38, b.z + 0.2, b.w - 0.1, 0.72, 0.55, 0x9aa4a8);
-    for (let x = x0 + 0.5; x < x0 + b.w; x += 0.75) {
+    add(b.x, 0.37, b.z + 0.2, b.w - 0.1, 0.74, 0.55, 0x9aa4a8);
+    for (let x = x0 + 0.5; x < x0 + b.w; x++) {
       add(x, 0.98, b.z + 0.38, 0.04, 0.26, 0.04, 0xdfe6e9);
       add(x, 1.1, b.z + 0.28, 0.04, 0.04, 0.22, 0xdfe6e9);
-      add(x + 0.22, 0.92, b.z + 0.4, 0.11, 0.1, 0.09, 0xd9d46a); // せっけん
+      add(x + 0.22, 0.9, b.z + 0.4, 0.11, 0.1, 0.09, 0xd9d46a); // せっけん
     }
   } else if (kind === "H") {
     if (b.x < -2) {
@@ -344,7 +379,8 @@ export function paintSchoolWall(b: { x: number; z: number; w: number; d: number;
         const half = (b.w / 2) * Math.cos(((n - 3.5) / 8.5) * Math.PI * 0.8);
         add(b.x, 0.5 + n * 0.21, b.z, half * 2, 0.21, half * 2, n % 3 ? 0xbfc3b4 : 0x9da192);
       }
-      legs(b.x, b.z, b.w - 0.8, b.d - 0.8, 0.42, 0x54585a, 0.2);
+      add(b.x, 0.36, b.z, 3.5, 0.1, 3.5, 0x54585a);
+      legs(b.x, b.z, 3, 3, 0.32, 0x54585a, 0.2);
     } else
       for (const u of [-1, 1]) for (const v of [-1, 1]) {
         add(b.x + u, 1.1, b.z + v, 1.8, 2.2, 1.8, 0x9aa19c);
@@ -352,6 +388,7 @@ export function paintSchoolWall(b: { x: number; z: number; w: number; d: number;
       }
   } else {
     add(b.x, 0.45, b.z, b.w, 0.08, 0.6, 0x8a6a45);
+    for (const dx of [-0.8, 0.8]) add(b.x + dx, 0.6, b.z - 0.27, 0.045, 0.38, 0.045, 0x4c5254);
     add(b.x, 0.82, b.z - 0.3, b.w, 0.16, 0.08, 0x8a6a45);
     for (const u of [-b.w / 2 + 0.15, b.w / 2 - 0.15]) add(b.x + u, 0.22, b.z, 0.08, 0.44, 0.5, 0x4c5254);
   }
@@ -365,7 +402,7 @@ function buildShell() {
     for (let c = 0; c < 64; c++) {
       const x = c - 31.5, z = r - 31.5, k = bandOfZ(z), ch = at(c, r);
       if (ch !== "#") {
-        if (ch === "U" || ch === "R") continue;
+        if (ch === "U") continue;
         const surface = surfaceAt(x, z);
         if (surface !== "stair")
           flatFace(mats[surface === "wood" ? "wood" : surface === "lino" ? "lino" : surface === "entrance" ? "tile" : "concrete"], x, 0.001, z, 1, 1);
@@ -418,8 +455,7 @@ function buildStairs() {
     cuboid(0xc9b25a, x + 2.22, 1, south + 0.012, 0.05, 0.14, 0.03);
     poster(x + 2.5, 2.3, south + 0.005, 0.75, 0.26, 0, words("#f2efe2", "#222", ["物入れ"]));
     // 上の階の吹き抜けの手すりと床の端（上の階の帯に置く）
-    const uz0 = rowZ(k + 1, 4), uz1 = rowZ(k + 1, 8);
-    for (let t = uz0; t <= uz1; t += 0.5) cuboid(0x59636a, x + 0.5 - 0.46, 0.55, Math.min(t, uz1 - 0.03), 0.04, 1.1, 0.04);
+    const uz1 = rowZ(k + 1, 8);
     for (let t = 0.04; t < 1; t += 0.23) cuboid(0x59636a, x + t, 0.55, uz1 - 0.04, 0.04, 1.1, 0.04);
     cuboid(0x6b4426, x + 0.5, 1.12, uz1 - 0.04, 1, 0.07, 0.08);
     wallFace(mats.concrete, x + 1.5, 3.25, south, 3, 0.5, Math.PI);
@@ -488,9 +524,10 @@ function clockFace(c: CanvasRenderingContext2D, Wd: number, H: number) {
     c.stroke();
   }
 }
-function blackboard(x: number, z: number, lines: string[], staff = false) {
-  cuboid(0x8a6a45, x - 0.02, 1.55, z, 0.04, 1.42, 4.16);
-  poster(x - 0.045, 1.55, z, 4, 1.28, W, (c, Wd, H) => {
+function blackboard(x: number, z: number, lines: string[], staff: boolean, facing: number) {
+  const dir = facing === E ? 1 : -1;
+  cuboid(0x8a6a45, x + dir * 0.02, 1.55, z, 0.04, 1.42, 4.16);
+  poster(x + dir * 0.045, 1.55, z, 4, 1.28, facing, (c, Wd, H) => {
     c.fillStyle = "#1f4a38";
     c.fillRect(0, 0, Wd, H);
     speckle(c, 500, ["#2a5744", "#1b4232"], 3);
@@ -511,29 +548,30 @@ function blackboard(x: number, z: number, lines: string[], staff = false) {
     c.fillText("十二月二十八日（月）", Wd - 205, 26);
     c.fillText("日直　佐藤・鈴木", Wd - 165, H - 16);
   });
-  cuboid(0x8a6a45, x - 0.09, 0.84, z, 0.14, 0.04, 4.1); // 粉受け
+  cuboid(0x8a6a45, x + dir * 0.09, 0.84, z, 0.14, 0.04, 4.1); // 粉受け
   for (const [dz, color] of [[-0.8, 0xf4f4f0], [-0.66, 0xf2e066], [-0.5, 0xe57373], [-0.2, 0xf4f4f0]])
-    cuboid(color, x - 0.1, 0.875, z + dz, 0.025, 0.025, 0.085);
-  cuboid(0x3d5a80, x - 0.09, 0.9, z + 0.9, 0.08, 0.075, 0.22); // 黒板消し
+    cuboid(color, x + dir * 0.1, 0.875, z + dz, 0.025, 0.025, 0.085);
+  cuboid(0x3d5a80, x + dir * 0.09, 0.9, z + 0.9, 0.08, 0.075, 0.22); // 黒板消し
 }
 function buildRooms() {
   for (const room of rooms) {
     const { c1, c2, k, type, name } = room, x0 = c1 - 32, x1 = c2 - 31, z0 = rowZ(k, 0), z1 = rowZ(k, 8),
-      cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      cz = (z0 + z1) / 2;
     ceilingLights(x0, x1, [z0 + 2, z0 + 5.5]);
     // 北の外窓とカーテン
-    for (let x = x0 + 1.6; x + 1.1 < x1; x += 2.7) {
+    const firstWindow = type === "prep" ? 4.5 : type === "science" ? 2.5 : 1.6;
+    for (let x = x0 + firstWindow; x + 1.3 < x1; x += 2.7) {
       nightWindow(x, 1.72, z0, 2.3, 1.55, S);
       for (const side of [-1, 1]) for (let f = 0; f < 3; f++)
         cuboid(f % 2 ? 0xbfae86 : 0xd3c29a, x + side * (1.18 - f * 0.07), 1.66, z0 + 0.1 + (f % 2) * 0.035, 0.08, 1.82, 0.06);
       cuboid(0x8a9093, x, 2.6, z0 + 0.11, 2.55, 0.03, 0.03);
     }
-    // 廊下側の窓（扉と扉の間）
-    for (let x = x0 + 4.2; x + 0.8 < x1 - 3; x += 1.7) nightWindow(x, 1.7, z1, 1.5, 0.75, N);
-    if (type !== "prep") blackboard(x1, cz, type === "music" ? ["合唱コンクール　パート練習"] : type === "science" ? ["実験　酸とアルカリの中和", "・保護めがねを着用", "・薬品は静かに注ぐ"] : ["今日のめあて", "一次方程式を解こう", "x + 5 = 12"], type === "music");
-    poster(x1 - 0.015, 2.55, cz, 0.46, 0.46, W, clockFace);
-    cuboid(0x5d6367, x1 - 0.07, 2.55, cz - 2.6, 0.14, 0.34, 0.34); // 放送スピーカー
-    cuboid(0x2d3235, x1 - 0.145, 2.55, cz - 2.6, 0.01, 0.22, 0.22);
+    // 廊下側は内壁。理科室だけ東側が準備室に通じるため西向きに授業を行う。
+    const front = type === "science" ? x0 : x1, facing = type === "science" ? E : W, dir = Math.sin(facing);
+    if (type !== "prep") blackboard(front, cz, type === "music" ? ["合唱コンクール　パート練習"] : type === "science" ? ["実験　酸とアルカリの中和", "・保護めがねを着用", "・薬品は静かに注ぐ"] : ["今日のめあて", "一次方程式を解こう", "x + 5 = 12"], type === "music", facing);
+    poster(front + dir * 0.015, 2.55, cz, 0.46, 0.46, facing, clockFace);
+    cuboid(0x5d6367, front + dir * 0.07, 2.55, cz - 2.6, 0.14, 0.34, 0.34); // 放送スピーカー
+    cuboid(0x2d3235, front + dir * 0.145, 2.55, cz - 2.6, 0.01, 0.22, 0.22);
     if (type === "class") {
       poster(x1 - 0.015, 2.55, cz + 1.9, 1.7, 0.4, W, words("#f3ecd2", "#1d1d1d", [k === 2 ? "一致団結" : "挑戦する心"], "#8a6a45"));
       // 後ろの掲示板と習字
@@ -550,9 +588,9 @@ function buildRooms() {
         }));
       poster(x1 - 0.015, 1.6, z1 - 0.8, 0.9, 0.65, W, words("#fffef5", "#223", ["時間割", "国 数 理 社 英", "体 音 美 技 家"], "#4a78b5"));
       poster(x0 + 4.4, 2.45, z1 - 0.012, 0.9, 0.38, N, words("#e8f4e0", "#1d5030", ["給食当番表"]));
-      cuboid(0xd8dcda, x0 + 1.2, 2.72, z0 + 0.14, 1.1, 0.3, 0.26); // エアコン
+      cuboid(0xd8dcda, x0 + 1.2, 2.8, z0 + 0.14, 1.1, 0.26, 0.26); // エアコン
     } else if (type === "science") {
-      poster(x0 + 0.012, 2.05, cz, 2.6, 1.3, E, (c, Wd, H) => {
+      poster(x1 - 0.012, 1.8, cz + 2.5, 2.5, 1.25, W, (c, Wd, H) => {
         c.fillStyle = "#f4f1e4";
         c.fillRect(0, 0, Wd, H);
         c.fillStyle = "#222";
@@ -564,33 +602,13 @@ function buildRooms() {
           c.fillRect(8 + q * 27.5, 44 + r * 29, 25, 27);
         }
       });
-      // 骨格標本と人体模型
-      const sx = x0 + 0.3, sz = z0 + 0.35;
-      rod(0x55595c, sx, 0.9, sz, 0.015, 1.8);
-      rod(0xe6e0cc, sx, 1.72, sz + 0.05, 0.11, 0.2);
-      for (const u of [-0.04, 0.04]) cuboid(0x16140f, sx + u, 1.73, sz + 0.155, 0.04, 0.035, 0.02);
-      for (let i = 0; i < 6; i++) cuboid(0xe6e0cc, sx, 1.45 - i * 0.065, sz + 0.05, 0.3 - i * 0.022, 0.022, 0.14);
-      cuboid(0xe6e0cc, sx, 0.98, sz + 0.05, 0.26, 0.1, 0.12);
-      for (const u of [-0.09, 0.09]) rod(0xe6e0cc, sx + u, 0.5, sz + 0.05, 0.026, 0.86);
-      for (const u of [-0.2, 0.2]) rod(0xe6e0cc, sx + u, 1.15, sz + 0.05, 0.02, 0.68);
-      const mx = x0 + 0.3, mz = z1 - 0.4;
-      cuboid(0x6f4a2a, mx, 0.4, mz, 0.4, 0.8, 0.4);
-      cuboid(0xd6a98a, mx, 1.15, mz, 0.24, 0.66, 0.34);
-      cuboid(0xa8453c, mx + 0.125, 1.17, mz - 0.075, 0.015, 0.55, 0.14);
-      for (const [y, dz, color] of [[1.32, 0.07, 0xc85b50], [1.14, 0.09, 0x8a4a3a], [0.96, 0.05, 0xd99a86]]) cuboid(color, mx + 0.13, y, mz + dz, 0.03, 0.14, 0.13);
-      rod(0xd6a98a, mx, 1.62, mz, 0.11, 0.24);
     } else if (type === "prep") {
       poster(x0 + 0.012, 1.9, z0 + 1.3, 1.1, 0.5, E, words("#f7d51d", "#111", ["薬品注意", "火気厳禁"], "#111"));
-      // ドラフトチャンバー
-      cuboid(0xc9cfd2, x0 + 2.2, 0.45, z0 + 0.3, 1.5, 0.9, 0.55);
-      for (const u of [-0.72, 0.72]) cuboid(0xc9cfd2, x0 + 2.2 + u, 1.5, z0 + 0.3, 0.06, 1.2, 0.55);
-      cuboid(0xc9cfd2, x0 + 2.2, 2.15, z0 + 0.3, 1.5, 0.14, 0.55);
-      cuboid(0x41525a, x0 + 2.2, 1.5, z0 + 0.04, 1.4, 1.2, 0.03);
     } else {
       // 有孔ボードの壁と作曲家の肖像（人影だけの絵）
       ["バッハ", "モーツァルト", "ベートーベン", "ショパン", "滝廉太郎"].forEach((n, i) => {
-        const x = x0 + 3 + i * 1.9;
-        poster(x, 2.68, z0 + 0.02, 0.46, 0.56, S, (c, Wd, H) => {
+        const x = x0 + 4.4 + i * 1.55;
+        poster(x, 2.58, z1 - 0.02, 0.42, 0.5, N, (c, Wd, H) => {
           c.fillStyle = "#4a3624";
           c.fillRect(0, 0, Wd, H);
           c.fillStyle = "#d9cdb0";
@@ -609,7 +627,7 @@ function buildRooms() {
         });
       });
       for (let x = x0 + 4.4; x < x1 - 4.4; x += 1.4)
-        poster(x, 1.6, z1 - 0.012, 1.3, 2, N, (c, Wd, H) => {
+        poster(x, 1.35, z1 - 0.012, 1.3, 1.75, N, (c, Wd, H) => {
           c.fillStyle = "#b9a47f";
           c.fillRect(0, 0, Wd, H);
           c.fillStyle = "#5b4b34";
@@ -623,6 +641,7 @@ function buildRooms() {
   }
 }
 function extinguisher(x: number, z: number, toSouth: number) {
+  cuboid(0x772322, x, 0.04, z + toSouth * 0.14, 0.26, 0.08, 0.26);
   rod(0xc62828, x, 0.3, z + toSouth * 0.12, 0.09, 0.45);
   rod(0x222222, x, 0.57, z + toSouth * 0.12, 0.03, 0.09);
   cuboid(0x222222, x + 0.08, 0.57, z + toSouth * 0.12, 0.13, 0.02, 0.03);
@@ -638,54 +657,63 @@ function buildCorridors() {
     ceilingLights(-31, 31, [mid]);
     // 南の窓の列
     for (let x = -28.5; x <= 28.5; x += 3.8) {
-      const sink = [[22, 2], [48, 1], [30, 0]].some(([c, band]) => band === k && x > c - 33.5 && x < c - 26.5);
-      if (!sink) nightWindow(x, 1.75, south, 2.8, 1.5, N);
+      const sink = Math.abs(x - (sinkColumns[k] - 30)) < 3.55;
+      if (!sink && Math.abs(x - 4.5) > 1.9 && Math.abs(x - 12.5) > 1.7) nightWindow(x, 1.75, south, 2.8, 1.5, N);
     }
     // 北の壁の掲示物（扉や階段を避けた所）
+    const tracks = schoolDoors.flatMap(([, z], i) =>
+      doorKinds[i].kind === "slide" && z === north - 0.5 ? doorLeaves(i, 1) : []);
     let n = k * 2;
     for (let x = -29.5; x < 30; x += 1) {
       const c = Math.floor(x + 32), r = bandRow(k) + 8;
       if ([-1, 0, 1].every((o) => schoolLayout[r][c + o] === "#") && n++ % 5 === 0) {
+        if (tracks.some(leaf => Math.abs(x - leaf.x) < leaf.len / 2 + 0.75)) continue;
         const lines = posters[(n / 5 | 0) % posters.length];
         cuboid(0x9c7a45, x, 1.6, north + 0.012, 1.5, 0.95, 0.02);
         poster(x - 0.34, 1.62, north + 0.027, 0.6, 0.75, S, words("#fbf8ea", "#1f3b6f", lines, "#c0392b"));
         poster(x + 0.36, 1.62, north + 0.027, 0.6, 0.75, S, words(["#e3f2e1", "#fdeccb", "#e2ecfb"][n % 3], "#333", ["学年だより", "・・・・・・", "・・・・・"]));
       }
     }
-    extinguisher(-25.6, north, 1);
+    extinguisher(-21.5, north, 1);
     extinguisher(12.5, south, -1);
     // 消火栓（赤い表示灯は常に点く）
     cuboid(0xb32424, 4.5, 0.85, south - 0.07, 0.72, 1.05, 0.14);
     poster(4.5, 0.95, south - 0.145, 0.5, 0.24, N, words("#b32424", "#fff", ["消火栓"]), 0.45);
     put(new T.MeshBasicMaterial({ color: 0xff3b30 }), new T.SphereGeometry(0.06, 10, 8).translate(4.5, 1.52, south - 0.08));
-    // 非常口の表示
-    for (const [x, ry] of [[-30.98, E], [30.98, W]])
-      poster(x, 2.6, mid, 0.72, 0.3, ry, words("#0f9d58", "#fff", ["非常口 →"]), 0.8);
+    // 行き止まりの壁ではなく、下り階段と昇降口の上に誘導灯を付ける。
+    const exits = k === 0 ? [-26.5] : stairs.filter(s => s.k === k - 1).map(s => s.c - 29.5);
+    for (const x of exits) {
+      cuboid(0xe5e6d8, x, 2.79, north + 0.25, 0.8, 0.4, 0.12);
+      poster(x, 2.79, north + 0.315, 0.72, 0.3, S, words("#0f9d58", "#fff", ["非常口 ↓"]), 0.8);
+    }
     // 手洗い場の鏡
-    for (const [c, band] of [[22, 2], [48, 1], [30, 0]])
-      if (band === k) for (let i = 0; i < 4; i++) {
-        cuboid(0x9aa4a8, c - 31.5 + i, 1.55, south - 0.012, 0.7, 0.66, 0.02);
-        cuboid(0x3a4d5c, c - 31.5 + i, 1.55, south - 0.025, 0.62, 0.58, 0.01);
-      }
-    // ごみ箱
-    for (const [dx, color] of [[0, 0x3b6ea8], [0.42, 0x4d8b57]]) cuboid(color, -19.3 + dx, 0.3, north + 0.2, 0.36, 0.6, 0.32);
+    const c = sinkColumns[k];
+    for (let i = 0; i < 4; i++) {
+      cuboid(0x9aa4a8, c - 31.5 + i, 1.55, south - 0.012, 0.7, 0.66, 0.02);
+      cuboid(0x3a4d5c, c - 31.5 + i, 1.55, south - 0.025, 0.62, 0.58, 0.01);
+    }
   }
   // 昇降口：すのこ、傘立て、外への扉
   const z0 = rowZ(0, 0);
-  for (const x of [-27.5, -24.5]) for (let z = z0 + 2.1; z < z0 + 7; z += 0.19) cuboid(0xb58a55, x, 0.035, z, 1.1, 0.05, 0.14);
+  for (const x of [-27.5, -24.5]) for (let z = z0 + 2.1; z < z0 + 7; z += 0.19) cuboid(0xb58a55, x, 0.026, z, 0.96, 0.05, 0.14);
   for (let i = 0; i < 8; i++) {
     const x = -30.7 + (i % 4) * 0.13, z = z0 + 0.25 + Math.floor(i / 4) * 0.18;
     if (i % 3) rod([0x2d4a7a, 0x333333, 0x8a2f3a][i % 3], x, 0.5, z, 0.028, 0.85, 6);
   }
-  for (const y of [0.15, 0.62]) cuboid(0x6d767c, -30.5, y, z0 + 0.34, 0.65, 0.03, 0.42);
-  for (const dz of [2, 4.6, 7.2]) nightWindow(-31, 1.2, z0 + dz, 2.2, 2.35, E);
+  for (const dx of [-0.3, 0.3]) for (const dz of [0.16, 0.52]) rod(0x6d767c, -30.5 + dx, 0.31, z0 + dz, 0.02, 0.62);
+  for (const y of [0.05, 0.62]) cuboid(0x6d767c, -30.5, y, z0 + 0.34, 0.65, 0.03, 0.42);
+  for (const dz of [2, 4.6, 7.2]) {
+    nightWindow(-31, 1.34, z0 + dz, 2.2, 2.1, E);
+    cuboid(0x838f96, -30.96, 0.14, z0 + dz, 0.08, 0.28, 2.25);
+    for (const side of [-1, 1]) cuboid(0xadb5b9, -30.91, 1.08, z0 + dz + side * 0.09, 0.06, 0.42, 0.04);
+  }
   poster(-26, 2.6, z0 + 0.015, 2.2, 0.45, S, words("#f3ecd2", "#2a2a2a", ["昇降口"], "#6b4a2a"), 0.35);
 }
 function buildRoofAndSites() {
   const z = rowZ(3, 0);
-  // アンテナと雨どい
-  rod(0x8d9598, 24, 2.2, z + 9, 0.04, 4.4);
-  for (let i = 0; i < 5; i++) cuboid(0x8d9598, 24, 3 + i * 0.3, z + 9, 0.9 - i * 0.1, 0.025, 0.025);
+  // 東塔屋の屋根にアンテナ、屋上床に排水口
+  rod(0x8d9598, 13.5, 5.51, z + 4, 0.04, 4.4);
+  for (let i = 0; i < 5; i++) cuboid(0x8d9598, 13.5, 6.31 + i * 0.3, z + 4, 0.9 - i * 0.1, 0.025, 0.025);
   for (let x = -26; x < 28; x += 9) cuboid(0x555957, x, 0.012, z + 10.5, 0.7, 0.012, 0.7);
   // 爆弾を置く場所は床に塗る
   schoolInfo.sites.forEach((site, i) => {
@@ -718,10 +746,10 @@ function buildDoors(world: T.Scene) {
   schoolDoors.forEach((_, i) => {
     const slide = doorKinds[i].kind === "slide";
     const leaves = doorLeaves(i, 0).map((leaf, n) => {
-      const g = new T.Group(), len = leaf.len - 0.02;
+      const g = new T.Group(), len = leaf.len;
       if (slide) {
-        mesh(g, 0xb58a55, 0, 0.55, 0, len, 1.06, 0.09);
-        mesh(g, 0xb58a55, 0, 2.17, 0, len, 0.2, 0.09);
+        mesh(g, 0xb58a55, 0, 0.54, 0, len, 1.08, 0.09);
+        mesh(g, 0xb58a55, 0, 2.185, 0, len, 0.23, 0.09);
         for (const x of [-len / 2 + 0.07, 0, len / 2 - 0.07]) mesh(g, 0xa87d4a, x, 1.57, 0, x ? 0.14 : 0.07, 1.02, 0.09);
         mesh(g, 0x8fb0bb, 0, 1.57, 0, len - 0.2, 1.02, 0.02); // すりガラス
         mesh(g, 0xa87d4a, 0, 1.57, 0, len, 0.05, 0.07);
@@ -729,7 +757,7 @@ function buildDoors(world: T.Scene) {
         for (const x of [-len / 3, len / 3]) mesh(g, 0x555b60, x, 0.035, 0, 0.1, 0.055, 0.05); // 戸車
       } else {
         // 音楽室の防音扉と準備室の扉
-        mesh(g, 0x6d3f38, 0, 1.14, 0, len, 2.24, 0.11);
+        mesh(g, 0x6d3f38, 0, DOOR_HEIGHT / 2, 0, len, DOOR_HEIGHT, 0.11);
         const toward = leaf.len / 2 - 0.13;
         for (const z of [-0.075, 0.075]) mesh(g, 0xcfd3d6, toward, 1.08, z, 0.05, 0.34, 0.035);
         for (const z of [-0.06, 0.06]) {
@@ -863,7 +891,7 @@ export function updateSchool(seconds: number, lit: boolean) {
       const g = door.leaves[n];
       g.position.set(leaf.x, 0, leaf.z);
       g.rotation.set(0, Math.atan2(-leaf.uz, leaf.ux), 0);
-      if (moving && slide) {
+      if (moving && slide && p > 0 && p < 1) {
         // ガラガラと揺れながら滑る
         g.position.y = Math.abs(Math.sin(now * 70)) * 0.012;
         g.rotation.z = Math.sin(now * 53) * 0.004;

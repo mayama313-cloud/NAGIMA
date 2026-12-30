@@ -1,0 +1,83 @@
+﻿<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>中学校の配置確認</title>
+<style>
+body { margin:0; background:black; color:white; font:14px sans-serif }
+nav { position:fixed; top:8px; left:8px; padding:8px; background:#141920df }
+canvas { display:block }
+</style>
+<nav>
+<button id="back">前へ</button>
+<select id="place"></select>
+<button id="next">次へ</button>
+<label><input type="checkbox" id="doors" checked>開扉</label>
+<label><input type="checkbox" id="low">しゃがむ</label>
+ドラッグで視点移動
+</nav>
+<script type="module">
+history.replaceState(null, "", "?arena=school");
+const { rooms, stairs, bandRow, schoolDoors } = await import("../src/school.ts");
+const { blocked, setDoors, groundAt } = await import("../src/world.ts");
+const { p, state } = await import("../src/game.ts");
+const { draw, resize } = await import("../src/view.ts");
+const byId = id => document.getElementById(id);
+const places = [], menu = byId("place");
+function add(name, x, z, yaw, pitch = -10) {
+  const y = groundAt(x, z);
+  if (blocked(x, z, y)) throw Error(name + " " + [x, z]);
+  menu.add(new Option((places.length + 1) + " " + name));
+  places.push({ x, y, z, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180 });
+}
+setDoors(0, true);
+add("理科室 → 準備室", -2, 5, 90, 0);
+add("準備室 → 理科室", 8, 5, -90, 0);
+for (const { name, k, c1, c2 } of [...rooms, { name:"昇降口", k:0, c1:1, c2:9 }]) {
+  const x = c1 - 32, e = c2 - 31, z = bandRow(k) - 32;
+  add(name, x + (name === "理科準備室" ? 0.6 : 1.5), z + 0.7, 130);
+  add(name, e - 0.7, z + 7.5, -50);
+  add(name, x + 1.5, z + 7.3, 50);
+  add(name, e - 0.7, z + 0.7, -130);
+}
+for (let k = 0; k < 3; k++) {
+  const mid = bandRow(k) - 21;
+  for (let x = -28; x <= 28; x += 4) {
+    add((k+1)+"階 廊下 北", x, mid + 0.5, 0);
+    add((k+1)+"階 廊下 南", x, mid - 0.5, 180);
+  }
+}
+for (const { c, k } of stairs) {
+  const x = c - 32, z = bandRow(k) - 32;
+  add((k+1)+"階 上り", x + 1.5, z + 11, 0, 6);
+  add((k+1)+"階 踊り場", x + 1.5, z + 2.6, 180);
+  add((k+2)+"階 下り", x + 1.5, z - 5, 0, -15);
+}
+for (const x of [-30,-22,-15,-6,4,10.5,17,25]) {
+  add("屋上 北", x, -19, 15);
+  add("屋上 南", x, -29.5, 165);
+}
+state.count = 1;
+function render() {
+  p.eye = byId("low").checked ? 1 : 1.57;
+  setDoors(byId("doors").checked ? (1 << schoolDoors.length) - 1 : 0, true);
+  draw(false, 0);
+}
+function show(step = 0) {
+  menu.selectedIndex = (menu.selectedIndex + step + places.length) % places.length;
+  Object.assign(p, places[menu.selectedIndex], { hp:100, lightOn:true });
+  render();
+}
+byId("back").onclick = () => show(-1);
+byId("next").onclick = () => show(1);
+menu.onchange = () => show();
+byId("doors").onchange = byId("low").onchange = render;
+onresize = () => { resize(); render(); };
+document.querySelector("canvas").onpointermove = event => {
+  if (event.buttons !== 1) return;
+  p.yaw += event.movementX * 0.005;
+  p.pitch = Math.max(-1.5, Math.min(1.5, p.pitch - event.movementY * 0.005));
+  render();
+};
+show();
+</script>
+</html>

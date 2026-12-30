@@ -45,7 +45,7 @@ import {
   adr,
   type MapPingKind,
 } from "./game.ts";
-import { nadeNames, nadePrices, nadeTuning, nades, REMOTE, HOLE_CHARGE, zones, SMOKE, isSmokeCleared } from "./grenade.ts";
+import { nadeNames, nadePrices, nadeTuning, nades, REMOTE, HOLE_CHARGE, inSmoke } from "./grenade.ts";
 import { draw, resize, warmView } from "./view.ts";
 import { equipmentFor } from "./equipment.ts";
 import {
@@ -1426,8 +1426,7 @@ function overlay() {
     y = h / 2;
   c.clearRect(0, 0, w, h);
   const v = viewActor();
-  if (v.hp > 0 && zones.some((z) => z.type === SMOKE && !isSmokeCleared(z) &&
-      Math.hypot(v.x - z.x, v.y + v.eye - z.y - 1, v.z - z.z) < z.r * Math.min(1, z.age / 80))) {
+  if (v.hp > 0 && inSmoke(v.x, v.y + v.eye, v.z)) {
     c.fillStyle = "#aab2b4f2";
     c.fillRect(0, 0, w, h);
   }
