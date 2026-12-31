@@ -3084,7 +3084,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
     }
     if (a.y <= floor) {
       // スーパージャンプの着地音は周りに出さない
-      if (a.airSeconds > 0.3 + 1e-6 && a.vy < -3 && !(superJumping(a) && (network.active || a !== p)))
+      if (a.airSeconds > 0.65 + 1e-6 && a.vy < -3 && !(superJumping(a) && (network.active || a !== p)))
         sound(a, 10);
       a.vy = 0;
       a.y = floor;
