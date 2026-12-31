@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   actors, botDifficulty, botProfile, botStats, cap, guns, movementTuning, enemySightings, dt, input, isBotScoped, p, setBotDifficulty, start,
-  state as s, matchSnapshot, tick, tracers, updateBot, updateEnemySightings, viewActor,
+  state as s, matchSnapshot, shoot, tick, tracers, updateBot, updateEnemySightings, viewActor, equip, botNoiseEvents,
 } from "../src/game.ts";
 
 function recovery(t) {
@@ -23,6 +23,108 @@ function recovery(t) {
   });
 }
 
+test("weapon switches play audio without revealing the player to a nearby enemy bot", t => {
+  const bot = recovery(t);
+  Object.assign(p, { team: 2, z: 14, gun: 0, primaryGun: 0, sideGun: 2, knifeOwned: true, nade: 0 });
+  bot.blind = 100;
+  const audio = t.mock.method(s, "sound", () => {});
+  for (const slot of [2, 3, 4, 1]) {
+    const before = audio.mock.callCount();
+    equip(slot);
+    assert.ok(audio.mock.calls.slice(before).some(call => call.arguments[0] === 9));
+    assert.ok(!botNoiseEvents.some(e => e.actor === p.id && e.id === 9));
+    s.tick++;
+    updateBot(bot);
+    assert.equal(bot.heardPositions[p.id], undefined);
+  }
+  p.switchTicks = 0;
+  shoot(p);
+  updateBot(bot);
+  assert.ok(bot.heardPositions[p.id]?.gun);
+});
+
+test("clearing counts each living opponent once across hearing and the minimap", t => {
+  const bot = recovery(t);
+  Object.assign(s, { count: 4, tick: 10 });
+  for (const enemy of [p, actors[2], actors[3]]) Object.assign(enemy, {
+    team: 2, hp: 100, safe: 0, switchTicks: 0, gun: 0, yaw: 0, pitch: 0,
+    x: -8 + enemy.id * 4, z: -19, y: 0,
+  });
+  shoot(p);
+  shoot(actors[2]);
+  const records = enemySightings[bot.team];
+  Object.assign(records[p.id], { visible: true, x: -7, y: 0, z: -18 });
+  updateBot(bot);
+  assert.equal(bot.knownEnemies, undefined);
+  Object.assign(records[3], { visible: true, x: 4, y: 0, z: -19 });
+  s.tick++;
+  updateBot(bot);
+  assert.deepEqual(bot.knownEnemies.map(e => e.id).sort(), [0, 2, 3]);
+  assert.equal(bot.knownEnemies.find(e => e.id === 0).x, -7);
+  records[0].visible = false;
+  records[0].lostAt = -Infinity;
+  actors[3].hp = 0;
+  p.x = 15;
+  s.tick++;
+  updateBot(bot);
+  assert.deepEqual(bot.knownEnemies.map(e => e.id).sort(), [0, 2]);
+  assert.equal(bot.knownEnemies.find(e => e.id === 0).x, bot.heardPositions[0].x);
+  assert.ok(bot.heardPositions[0].x < 0);
+  s.tick = bot.heardPositions[0].until;
+  updateBot(bot);
+  assert.equal(bot.knownEnemies, undefined);
+});
+
+test("the last defender retains a teammate's last fix without tracking the hidden enemy", t => {
+  const bot = recovery(t);
+  Object.assign(s, { count: 3, tick: 16, carrier: p.id });
+  Object.assign(p, { team: 1, x: -6, z: 19 });
+  Object.assign(bot, { team: 2, yaw: Math.PI / 2 });
+  const ally = Object.assign(actors[2], { team: 2, hp: 100, safe: 0,
+    x: -3, y: 0, z: 19, yaw: -Math.PI / 2, pitch: 0 });
+  updateEnemySightings();
+  assert.equal(enemySightings[2][p.id].visible, true);
+  ally.hp = 0;
+  p.x = -9;
+  s.tick++;
+  updateEnemySightings();
+  updateBot(bot);
+  assert.equal(enemySightings[2][p.id].visible, false);
+  assert.equal(bot.knownEnemies[0].x, -6);
+  assert.equal(bot.knownEnemies[0].radius, 0);
+  s.tick += 32;
+  updateBot(bot);
+  assert.ok(bot.knownEnemies[0].radius > 1);
+});
+
+test("a CT abandons unrelated angles and widens the search as a sighting ages", t => {
+  const bot = recovery(t);
+  Object.assign(s, { tick: 64, carrier: p.id });
+  p.team = 1;
+  Object.assign(bot, { team: 2, preAim: { x: 8, z: 19 }, preAimUntil: 500,
+    ctPost: { x: 0, z: 19, arrived: true, site: 0, look: { x: 8, z: 19 } } });
+  bot.pace.peek = { x: 7, y: 0, z: 19, ux: 1, uz: 0, until: 100 };
+  const record = enemySightings[2][p.id];
+  Object.assign(record, { visible: true, x: -6, y: 0, z: 19 });
+  updateBot(bot);
+  assert.ok(bot.yaw < 0);
+  assert.equal(bot.pace.peek, undefined);
+  assert.equal(bot.preAim.x, -6);
+  assert.equal(bot.knownEnemies[0].radius, 0);
+  Object.assign(record, { visible: false, lostAt: 64 * dt });
+  let previous = 0;
+  for (const now of [80, 112]) {
+    s.tick = now;
+    updateBot(bot);
+    const offset = Math.hypot(bot.preAim.x - record.x, bot.preAim.z - record.z);
+    assert.ok(offset > previous && offset <= bot.knownEnemies[0].radius + 1e-6);
+    previous = offset;
+  }
+  s.tick = 64 + 2 / dt;
+  updateBot(bot);
+  assert.equal(bot.knownEnemies, undefined);
+});
+
 function objectiveSquad(t, planted) {
   recovery(t);
   Object.assign(s, { count: 4, planted, bx: 0, bz: 12, time: 40 * 128 });
@@ -35,6 +137,53 @@ function objectiveSquad(t, planted) {
   });
   return squad;
 }
+
+for (const task of ["attack", "defense"]) {
+  test(task + " followers pre-aim a flank shot before peeking, even on a fixed route", t => {
+    const [lead, ...followers] = objectiveSquad(t, task === "defense");
+    Object.assign(s, { planted: false, carrier: task === "attack" ? followers[0].id : p.id, time: 90 * 128 });
+    lead.hp = 1;
+    Object.assign(p, { x: -5, z: 19, yaw: Math.PI / 2, pitch: -0.04, switchTicks: 0 });
+    for (const a of followers) {
+      Object.assign(a, { preAim: { x: 7, z: 19 }, preAimUntil: 500, seenTick: s.tick, seenX: 7, seenZ: 19 });
+      if (task === "defense") a.ctPost = { x: 7, z: 19, site: 0, arrived: false };
+    }
+    input.shot = true;
+    tick();
+    assert.equal(lead.hp, 0);
+    for (const a of followers) {
+      assert.ok(a.yaw < 0 && a.yaw > -0.1);
+      assert.equal(a.target, -1);
+      assert.equal(a.pace.mode, "stop");
+    }
+    for (let i = 0; i < 120; i++) tick();
+    for (const a of followers) {
+      assert.equal(a.target, p.id);
+      assert.ok(a.ammo[0] < cap[0]);
+    }
+  });
+}
+
+test("a carrier keeps aiming at the last shot while advancing even after another sound", t => {
+  const bot = recovery(t);
+  Object.assign(s, { carrier: bot.id, time: 90 * 128 });
+  Object.assign(p, { x: -6, z: 19, yaw: -Math.PI / 2, switchTicks: 0 });
+  input.shot = true;
+  tick();
+  const shot = bot.shotClue;
+  assert.ok(shot && shot.x < -5);
+  Object.assign(p, { x: 6, z: 19 });
+  Object.assign(bot, { heardX: 6, heardZ: 19, heardUntil: s.tick + 400 });
+  for (let i = 0; i < 160; i++) tick();
+  const bearing = Math.atan2(shot.x - bot.x, bot.z - shot.z);
+  assert.ok(Math.abs(bot.yaw - bearing) < 0.1);
+  assert.ok(Math.hypot(bot.x, bot.z - 19) > 0.5);
+  assert.equal(bot.target, -1);
+  assert.equal(bot.ammo[0], cap[0]);
+  s.tick = shot.until;
+  updateBot(bot);
+  assert.equal(bot.shotClue, undefined);
+});
 
 for (const planted of [true, false]) {
   const task = planted ? "retake" : "recovery";
@@ -140,6 +289,17 @@ function encounter(t, gun, roll, spectate = false) {
   });
   return { bot, enemy };
 }
+
+test("vertical combat flick takes half the former pitch step", t => {
+  const { bot, enemy } = encounter(t, 0, 0.5, true);
+  setBotDifficulty(1);
+  Object.assign(enemy, { z: 7, eye: 1.07, crouchUntil: s.tick + 200 });
+  for (let i = 0; i < 20 && bot.target !== enemy.id; i++) tick();
+  assert.equal(bot.target, enemy.id);
+  const pitch = bot.pitch;
+  tick();
+  assert.ok(Math.abs(Math.abs(bot.pitch - pitch) - botProfile().aimRate * dt * 0.72 / 2) < 1e-8);
+});
 
 test("a low-level bot hits a crouched bot at 12 metres with zero spread", t => {
   const { bot, enemy } = encounter(t, 0, 0.5, true);

@@ -50,7 +50,7 @@ import {
   type Pt, type AttackRoute,
 } from "./tactics.ts";
 import { legPose } from "./pose.ts";
-import { approachRisk, clueRisk, newPace, slowSpeed, syncRadius, type Pace } from "./botPace.ts";
+import { approachRisk, clueRisk, newPace, openingAhead, slowSpeed, syncRadius, type Pace } from "./botPace.ts";
 import { assignCtPosts, insideSite, sprintWaypoint, type CtPost } from "./ctDeployment.ts";
 import {
   distance as nadeDistance, grenadeTarget, openingTarget, planThrow,
@@ -67,17 +67,17 @@ export const BORIIIK = 8;
 export const isSniper = (gun: number) => gun === 1 || gun === BORIIIK;
 export const dt = 1 / 128,
   guns = gunNames,
-  weaponPrices = [3500, 3900, 0, 1000, 2000, 2800, 4300, 1700, 2300],
+  weaponPrices = [3500, 3900, 0, 1000, 1500, 2800, 4300, 1700, 2000],
   armorPrice = 1000,
   bruteArmorPrice = 4000,
   crackArmorPrice = 5000,
   cap = [30, 5, 9, 7, 6, 20, 25, 20, 3],
-  damage = [39, 145, 27, 68, 13, 35, 65, 25, 100], // BirdStoneは1発あたり
+  damage = [39, 150, 27, 68, 13, 35, 65, 25, 100], // BirdStoneは1発あたり
   headDamage = [206, 260, 88, 182, 26, 140, 255, 50, 225],
   delay = [13, 175, 16, 32, 110, 11, 24, 7, 135],
   equipTicks = [52, 103, 13, 26, 77, 48, 60, 36, 90],
   kick = [0.026, 0.071, 0.018, 0.044, 0.05, 0.02, 0.028, 0.02, 0.058];
-// 銃の貫通力（AK, AWP, Pistol, Deagle, BirdStone, M4A1, Quarten, ボークトル）。壁の材質は world.ts の materials
+// 銃の貫通力（AK, AWP, Pistol, Deagle, BirdStone, M4A1, Quarten, Bowctre）。壁の材質は world.ts の materials
 export const penetrationPower = [0.75, 1.5, 0.25, 1.2, 0.3, 0.6, 1.35, 0.38, 1.1];
 // BirdStoneが弾を1発込める時間（他の銃の全弾装填は reloadTicks）
 export const reloadTicks = 230,
@@ -186,8 +186,8 @@ export const botDifficultyProfiles = [
   { reactionSeconds: 0.17, scanTicks: 3,  viewRange: 60, aimRate: 4.4, initialError: 0.14, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.4, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
   { reactionSeconds: 0.14, scanTicks: 2, viewRange: 63, aimRate: 4.9, initialError: 0.08, tracking: 0.96, prediction: 0.97, aimTolerance: 0.007, headChance: 0.5, hearing: 1.02, noiseError: 0.04, awareness: 1, step: 0.96, crouch: 0.76, walk: 0.96 },
   { reactionSeconds: 0.12, scanTicks: 1, viewRange: 66, aimRate: 5.4, initialError: 0.02, tracking: 0.97, prediction: 0.98, aimTolerance: 0.006, headChance: 0.61, hearing: 1.04, noiseError: 0.03, awareness: 1, step: 0.97, crouch: 0.80, walk: 0.97 },
-  { reactionSeconds: 0.11, scanTicks: 1, viewRange: 69, aimRate: 5.9, initialError: 0.007, tracking: 0.98, prediction: 0.99, aimTolerance: 0.005, headChance: 0.73, hearing: 1.06, noiseError: 0.02, awareness: 1, step: 0.98, crouch: 0.84, walk: 0.98 },
-  { reactionSeconds: 0.09, scanTicks: 1, viewRange: 72, aimRate: 6.4, initialError: 0.004, tracking: 0.99, prediction: 1, aimTolerance: 0.004, headChance: 0.81, hearing: 1.08, noiseError: 0.01, awareness: 1, step: 0.99, crouch: 0.88, walk: 0.99 },
+  { reactionSeconds: 0.11, scanTicks: 1, viewRange: 69, aimRate: 5.9, initialError: 0.007, tracking: 0.98, prediction: 0.99, aimTolerance: 0.005, headChance: 0.73, hearing: 1.06, noiseError: 0.02, awareness: 1, step: 0.98, crouch: 0.84, walk: 1.00 },
+  { reactionSeconds: 0.09, scanTicks: 1, viewRange: 72, aimRate: 6.4, initialError: 0.004, tracking: 0.99, prediction: 1, aimTolerance: 0.004, headChance: 0.81, hearing: 1.08, noiseError: 0.01, awareness: 1, step: 0.99, crouch: 0.88, walk: 1.00 },
 ];
 export const maxBotLevel = botDifficultyProfiles.length;
 export let botDifficulty = 3;
@@ -372,7 +372,9 @@ class Actor {
   heardUntil = 0;
   heardTick = -Infinity;
   heardTarget = -1;
-  shotClue?: Pt & { until: number };
+  heardPositions: (Point3 & { tick: number; until: number; gun: boolean })[] = [];
+  knownEnemies?: EnemyTrack[];
+  shotClue?: Point3 & { until: number; actor: number; checked?: boolean };
   hitBearing = 0;
   hitBearingUntil = 0;
   heardError = 0;
@@ -418,17 +420,9 @@ class Actor {
   overpeekX = 0;
   overpeekZ = 0;
   overpeekBlocked = 0;
-  jumpPeekUntil = 0;
-  jumpPeekCooldown = 0;
-  jumpPeekTurnTick = 0;
-  jumpPeekOriginX = 0;
-  jumpPeekOriginZ = 0;
-  jumpPeekDirX = 0;
-  jumpPeekDirZ = 0;
-  jumpPeekBlocked = 0;
-  jumpPeekState = 0; // 0=inactive, 1=jumping out, 2=returning to cover
-  jumpPeekConfidence = 0;
-  jumpPeekDecisionTick = 0;
+  chargingPeek = false;
+  jumpCharge = 0;
+  airSeconds = 0;
   diedLastRound = false;
   nadeBought = false; // このラウンドに投げものを買ったか
   finisher = 0;
@@ -502,7 +496,8 @@ function recordDamage(attacker: Actor, victim: Actor, amount: number) {
     attacker.roundDamage[s.round] = (attacker.roundDamage[s.round] ?? 0) + actual;
   }
 }
-type NoiseEvent = { serial: number; actor: number; team: number; id: number; x: number; z: number; tick: number };
+type NoiseEvent = Point3 & { serial: number; actor: number; team: number; id: number; tick: number; remote?: boolean };
+type EnemyTrack = Point3 & { id: number; radius: number; gun: boolean };
 export const botNoiseEvents: NoiseEvent[] = [];
 let noiseSerial = 0;
 export let input = {
@@ -524,10 +519,35 @@ export let input = {
   darkness: 1, // 夜の学校の暗さ（設定から変更）
 };
 export const jumpBufferTicks = 12;
+function resetJumpCharge(a: Actor) {
+  a.jumpCharge = 0;
+  a.chargingPeek = false;
+}
+
+function chargeJump(a: Actor, crouching: boolean, seconds: number) {
+  if (!crouching || a.reload || a.use || a.chargeTicks) return resetJumpCharge(a);
+  if (a.jumpCharge >= 2) return;
+  a.jumpCharge += seconds;
+  if (a.jumpCharge >= 2 - 1e-6) {
+    a.jumpCharge = 2;
+    sound(a, jumpChargeSound);
+  }
+}
+
+function launchJump(a: Actor, pace: number, tuck = false) {
+  const charged = a.jumpCharge >= 2;
+  a.jumpPace = charged ? movementTuning.runSpeed : pace;
+  a.vy = jumpSpeed(a);
+  a.apexCrouch = tuck;
+  a.apexCrouchUsed = false;
+  if (!pace && !charged) sound(a, 11);
+  resetJumpCharge(a);
+}
+
 function jumpSpeed(a: Actor) {
   // 連続ジャンプで脚が既に縮んでいる分だけ、踏み切り時に補う。
   const tucked = clamp((1.6 - a.eye) / (1.6 - crouchEye), 0, 1);
-  return 6.2 + 0.4 * tucked;
+  return (6.2 + 0.4 * tucked) * (a.jumpCharge >= 2 ? 2 : 1);
 }
 let jumpUntil = -1, jumpDeadline = Infinity;
 // Seat state is switched synchronously inside the room's simulation.
@@ -573,6 +593,7 @@ function toggleItem(a: Actor) {
 }
 function dropBomb(a: Actor) {
   if (!s.bomb || s.planted || s.carrier !== a.id || a.use) return false;
+  resetJumpCharge(a);
   const dx = Math.sin(a.yaw), dz = -Math.cos(a.yaw);
   const x = a.x + dx, z = a.z + dz;
   // 壁の向こうや登れない段差には落とさない。
@@ -596,7 +617,10 @@ function updateItems() {
     if (human(a)) {
       const control = controls[a.id / 5];
       if (control?.toggleLight) {
-        if (mapId === "school" && a.hp > 0 && !s.end && !s.matchWinner) a.lightOn = !a.lightOn;
+        if (mapId === "school" && a.hp > 0 && !s.end && !s.matchWinner) {
+          resetJumpCharge(a);
+          a.lightOn = !a.lightOn;
+        }
         control.toggleLight = false;
       }
       const held = !!control?.keys.has("KeyE"),
@@ -793,6 +817,7 @@ function updateDoors() {
   schoolDoors.forEach(([x, z], k) => {
     if (!((before ^ s.doors) & (1 << k))) return;
     const open = !!(s.doors & (1 << k)), id = (doorKinds[k].kind === "slide" ? 30 : 32) + (open ? 0 : 1);
+    resetJumpCharge(openers[k]);
     sound(openers[k], id, false, { x, y: openers[k].y + 1.1, z });
   });
   if (stepDoors(dt, doorPushes).length) removeFloatingMarks();
@@ -902,25 +927,28 @@ export function updateEnemySightings() {
       teamCounts[actor.team]++;
   }
   for (let team = 0; team < teamCounts.length; team++)
-    if (team === p.team || teamCounts[team] > 1) updateTeamSightings(team);
+    if (team === p.team || teamCounts[team] > 1 || (s.bomb && teamCounts[team])) updateTeamSightings(team);
 }
 export function sightingOpacity(lostAt: number, now: number) {
   const age = now - lostAt;
   if (age < 0 || age >= 2) return 0;
   return age <= 1 ? 1 : 2 - age;
 }
-export const m4Sound = 22, smgSound = 23, boriiikSound = 24;
+export const m4Sound = 22, smgSound = 23, boriiikSound = 24, jumpChargeSound = 25;
 export const suppressedRange = (id: number) => id === smgSound ? 12 : id === m4Sound ? 18 : 0;
 const isGunshot = (id: number) => id < 4 || id === boriiikSound || suppressedRange(id) > 0;
 type Point3 = { x: number; y: number; z: number };
 function sound(a: Actor, id: number, quiet = false, origin?: Point3) {
   if (predicting) return;
-  if (!quiet) botNoiseEvents.push({
+  // 持ち替え音はプレイヤーにだけ再生し、ボットの位置情報には使わない。
+  if (!quiet && id !== 9) botNoiseEvents.push({
     serial: ++noiseSerial,
+    remote: !!origin,
     actor: a.id,
     team: a.team,
     id,
     x: origin?.x ?? a.x,
+    y: origin?.y ?? a.y,
     z: origin?.z ?? a.z,
     tick: s.tick,
   });
@@ -1018,6 +1046,7 @@ function dropNade(a: Actor) {
   droppedWeapons.push({ id: nextDropId++, gun: -1, nade: a.nade, ammo: 0, reserve: 0, x, y, z });
 }
 function dropHeldWeapon(a: Actor, gun: number) {
+  resetJumpCharge(a);
   const dx = Math.sin(a.yaw) * Math.cos(a.pitch),
     dy = Math.sin(a.pitch),
     dz = -Math.cos(a.yaw) * Math.cos(a.pitch),
@@ -1159,6 +1188,7 @@ function takeDrop(a: Actor, drop: DroppedWeapon) {
   const index = droppedWeapons.findIndex((candidate) => candidate.id === drop.id);
   if (index < 0 || !canPickUpDroppedWeapon(a, drop)) return false;
   droppedWeapons.splice(index, 1);
+  resetJumpCharge(a);
   if (drop.gun === -1) {
     a.nade = drop.nade;
     return true;
@@ -1250,7 +1280,7 @@ export function inBuyZone(a: Actor) {
     : a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn;
   return Math.hypot(a.x - spawnPoint.x, a.z - spawnPoint.z) <= buyZoneRadius;
 }
-const canShop = () => s.bomb && s.buyTicks > 0 && p.hp > 0 && inBuyZone(p);
+export const canShop = () => s.bomb && s.buyTicks > 0 && p.hp > 0 && inBuyZone(p);
 function purchaseCrackArmor(a: Actor) {
   if (!loadAllows(a, "armor", 125) || a.armor >= 125 || a.cash < crackArmorPrice) return false;
   a.cash -= crackArmorPrice;
@@ -1445,6 +1475,8 @@ function spawn(a: Actor) {
   a.sniperScopeTarget = -1;
   a.sniperScopeUntil = 0;
   a.lastNoiseSerial = noiseSerial;
+  a.heardPositions = [];
+  a.knownEnemies = undefined;
   a.shotClue = undefined;
   a.heardUntil = a.hitBearingUntil = 0;
   a.heardTick = a.seenTick = -Infinity;
@@ -1461,8 +1493,8 @@ function spawn(a: Actor) {
   a.crateUntil = a.crateCooldown = 0;
   a.overpeekUntil = a.overpeekCooldown = a.overpeekBlocked = 0;
   a.overpeekTarget = -1;
-  a.jumpPeekUntil = a.jumpPeekCooldown = a.jumpPeekBlocked = 0;
-  a.jumpPeekState = a.jumpPeekConfidence = a.jumpPeekDecisionTick = 0;
+  resetJumpCharge(a);
+  a.jumpPace = a.airSeconds = 0;
   a.apexCrouch = a.apexCrouchUsed = false;
   a.runSeconds = a.runLead = 0;
   a.stance = a.stanceUntil = a.duoCooldown = a.ambushUntil = 0;
@@ -1933,6 +1965,7 @@ export function shootBot(a: Actor, distance: number, coverError = 0) {
 
 export function shoot(a: Actor, yawError = 0, pitchError = 0) {
   if (a.switchTicks) return;
+  resetJumpCharge(a);
   const g = a.gun,
     shotgun = g === 4,
     r = spread(a),
@@ -2056,6 +2089,7 @@ function advanceCharge(a: Actor) {
 }
 
 function throwNade(a: Actor, lob: boolean, yaw = a.yaw, pitch = a.pitch) {
+  resetJumpCharge(a);
   if (a.nade === HOLE_CHARGE) {
     if (a.reload) cancelReload(a);
     a.knifeEquipped = false;
@@ -2149,6 +2183,7 @@ function detonate(n: Nade) {
   }
 }
 function triggerRemote(n: Nade) {
+  resetJumpCharge(actors[n.owner]);
   n.fuse = 64;
   s.sound(16, n.x, n.y, n.z, false);
 }
@@ -2478,6 +2513,7 @@ function slashWall(a: Actor, fx: number, fz: number) {
   cutWall(a, x, y, z);
 }
 function knifeAttack(a: Actor) {
+  resetJumpCharge(a);
   a.knifeCooldown = knifeStats.cooldownTicks;
   a.knifeSwing = knifeStats.swingTicks;
   a.safe = 0;
@@ -2562,6 +2598,7 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean, dt = phys
     scale = speed / (Math.hypot(side.dir, front.dir) || 1);
   function accelerate({ v, dir }: typeof side) {
     const target = dir * scale;
+    if (!ground && p.jumpPace === movementTuning.runSpeed && !p.airSeconds) return target;
     if (!ground)
       return v + (target - v) * movementTuning.airControlGain;
     if (!dir)
@@ -2592,7 +2629,7 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean, dt = phys
 const crouchEye = 1.07;
 const bodyHeight = (a: Actor) => Math.min(standingHeight, a.eye + 0.15);
 function botCrouching(a: Actor) {
-  return a.crouchShots > 0 || s.tick < a.crouchUntil;
+  return a.chargingPeek || a.crouchShots > 0 || s.tick < a.crouchUntil;
 }
 function updateEye(a: Actor, low: boolean, rate: number) {
   const next = a.eye + ((low ? crouchEye : 1.6) - a.eye) * rate;
@@ -2672,7 +2709,7 @@ function cautiousPace(a: Actor, ux: number, uz: number): Pace {
   }
   const score = pace.terrain + situation + Math.max(heard, sight) + 0.25 * Math.min(heard, sight);
   const threshold = 0.91 - skill * 0.39;
-  if (score >= threshold || heard > 0.48 || sight > 0.55) a.walkUntil = now + 24;
+  if (score >= threshold || heard > 0.48 || sight > 0.55) a.walkUntil = Math.max(a.walkUntil, now + 24);
   if (score > threshold + 0.96) return "slow";
   return now < a.walkUntil ? "walk" : "run";
 }
@@ -2702,26 +2739,124 @@ function matchNearbyPace(a: Actor, mode: Pace): Pace {
   return mode === "run" && s.tick - matched <= 5 ? "walk" : mode;
 }
 
+// Only use a reported location that the next step actually exposes.
+function confirmedOpening(a: Actor, ux: number, uz: number) {
+  const now = s.tick * dt;
+  for (let i = 0; i < s.count; i++) {
+    if (!actors[i].hp || actors[i].team === a.team) continue;
+    const seen = enemySightings[a.team][i], heard = a.heardPositions[i];
+    const clue = !seen.visible && heard && heard.until > s.tick && heard.tick * dt > seen.lostAt
+      ? heard : seen.visible || sightingOpacity(seen.lostAt, now) ? seen : undefined;
+    if (!clue || (clue.x - a.x) * ux + (near(a, clue).z - a.z) * uz < 0) continue;
+    const point = openingAhead(a, ux, uz, clue);
+    if (point) return point;
+  }
+}
+
+function cornerPace(a: Actor, ux: number, uz: number): Pace | undefined {
+  const pace = a.pace, now = s.tick;
+  let confirmed: Point3 | undefined;
+  if (!pace.peek && now >= pace.nextPeek) {
+    pace.nextPeek = now + 8;
+    if (!actors.some((b, i) => i < s.count && b.hp > 0 && b.team !== a.team)) return;
+    const tracks = a.knownEnemies;
+    confirmed = confirmedOpening(a, ux, uz);
+    const point = confirmed ?? (tracks
+      ? openingAhead(a, ux, uz, undefined, p => inKnownArea(tracks, p))
+      : openingAhead(a, ux, uz, a.shotClue));
+    if (point) pace.peek = { ...point, ux, uz, until: 0 };
+  }
+  const peek = pace.peek;
+  if (!peek) return;
+  const quiet = footstepTuning.quietSeconds;
+  if (ux * peek.ux + uz * peek.uz < 0.7 || hasLineOfSight(a, peek.x, peek.y + 1.5, peek.z) ||
+      (peek.until && (now >= peek.until || a.runSeconds + dt + 1e-8 >= quiet))) {
+    pace.peek = undefined;
+    pace.nextPeek = now + 12;
+    a.walkUntil = Math.max(a.walkUntil, now + 96);
+    if (!a.shotClue && !a.knownEnemies) {
+      a.preAim = peek;
+      a.preAimUntil = now + 40;
+    }
+    return "walk";
+  }
+  if (!peek.until) {
+    // 歩行でも走行時間は蓄積する。足音の判定を変えず、必要なら壁の手前で静止する。
+    const ticks = Math.min(Math.ceil(1.5 / movementTuning.runSpeed / dt), Math.ceil(quiet / dt) - 1);
+    if (ticks < 1) {
+      pace.peek = undefined;
+      return "walk";
+    }
+    if (a.runSeconds + ticks * dt + 1e-8 >= quiet) return "stop";
+    peek.until = now + ticks;
+    if (!a.safe && !a.reload && isGrounded(a) && (confirmed ?? confirmedOpening(a, ux, uz))) {
+      if (Math.random() < 1 / 3) launchJump(a, 0);
+      else if (Math.random() < 1 / 4) {
+        a.chargingPeek = true;
+        a.jumpCharge = 0;
+        return "stop";
+      }
+    }
+  }
+  return "run";
+}
+
 function botSpeed(a: Actor, x: number, z: number, requested: number) {
   const pace = a.pace, length = Math.hypot(x, z);
   pace.tick = s.tick;
+  if (a.chargingPeek) {
+    const peek = pace.peek;
+    if (!requested || !length || !peek || x * peek.ux + z * peek.uz < length * 0.7 ||
+        a.blind || a.tag || pace.urgent === s.tick || !isGrounded(a)) {
+      resetJumpCharge(a);
+    } else if (a.jumpCharge < 2) {
+      pace.solo = pace.mode = "stop";
+      return 0;
+    } else {
+      launchJump(a, movementTuning.crouchSpeed);
+      pace.peek = undefined;
+      pace.solo = pace.mode = "run";
+      return movementTuning.runSpeed;
+    }
+  }
   if (!requested || !length) {
+    pace.peek = undefined;
     pace.solo = pace.mode = "stop";
     return 0;
   }
   if (pace.contact === s.tick || a.tag || a.flash || s.tick < a.strafeUntil ||
       a.ctPost?.sprintTick === s.tick || a.rally?.plan.defuser !== undefined ||
       (a.team === 2 && attackersEliminated())) {
+    pace.peek = undefined;
+    pace.quietRestart = false;
     pace.solo = pace.mode = "run";
     return movementTuning.runSpeed;
   }
   const urgent = pace.urgent === s.tick || a.chargeDodgeTick === s.tick || s.end ||
     a.botJumpUntil > s.tick || a.apexCrouch || a.apexCrouchUsed;
+  if (urgent || (a.vy && !pace.peek?.until) || a.knifeSwing || a.passing?.tick === s.tick || botCrouching(a) || a.eye < 1.3) {
+    pace.peek = undefined;
+  } else {
+    const peek = cornerPace(a, x / length, z / length);
+    if (peek) {
+      pace.solo = pace.mode = peek;
+      return peek === "run" ? movementTuning.runSpeed : peek === "walk" ? movementTuning.walkSpeed : 0;
+    }
+  }
   let mode: Pace = urgent ? "run" : cautiousPace(a, x / length, z / length);
   if (botCrouching(a) || a.eye < 1.3) mode = "slow";
   else if (requested <= movementTuning.walkSpeed && mode === "run") mode = "walk";
   pace.solo = mode;
   pace.mode = matchNearbyPace(a, mode);
+  // 歩行中も走行時間が蓄積する。通常の走り直しだけ、最初の一歩が鳴らないよう静止して回復する。
+  if (pace.mode !== "run") pace.quietRestart = true;
+  else if (!urgent && pace.quietRestart &&
+      a.runSeconds + footstepTuning.stepDistance / movementTuning.runSpeed >= footstepTuning.quietSeconds) {
+    pace.mode = "stop";
+    return 0;
+  } else {
+    pace.quietRestart = false;
+  }
   return pace.mode === "slow" ? slowSpeed : pace.mode === "walk" ? movementTuning.walkSpeed :
     urgent ? requested : movementTuning.runSpeed;
 }
@@ -2742,11 +2877,18 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
       }
     }
     v = botSpeed(a, x, z, v);
-    if (!grounded && a.jumpPace) v = Math.min(v, a.jumpPace);
+    if (a.jumpPace && v) v = a.jumpPace === movementTuning.runSpeed ? a.jumpPace : Math.min(v, a.jumpPace);
     running = v > movementTuning.walkSpeed;
     const scale = (v * (1 - 0.48 * Math.min(1, a.tag / 28))) / (Math.hypot(x, z) || 1);
-    a.vx = x * scale;
-    a.vz = z * scale;
+    // ??????????????????????????????????
+    const reversing = !grounded && a.target < 0 && v && a.vx * x + a.vz * z < 0;
+    if (reversing) {
+      a.vx += (x * scale - a.vx) * movementTuning.airControlGain;
+      a.vz += (z * scale - a.vz) * movementTuning.airControlGain;
+    } else {
+      a.vx = x * scale;
+      a.vz = z * scale;
+    }
   }
   if (Math.hypot(a.vx, a.vz) < 1e-8) a.vx = a.vz = 0;
   const nx = a.x + a.vx * dt,
@@ -2768,7 +2910,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
   // 寄り道先や立ち往生の記録は元の階の座標なので、階が移ったら捨てる
   if (climbed) a.navDetourUntil = a.navStuckTicks = 0;
   const floor = floorAt(a.x, a.z, a.y);
-  if (grounded && Math.abs(ground - (climbed ? climbed * FLOOR : 0) - floor) <= 0.22) {
+  if (grounded && a.vy <= 0 && Math.abs(ground - (climbed ? climbed * FLOOR : 0) - floor) <= 0.22) {
     a.y = floor;
     a.vy = 0;
     a.apexCrouch = false;
@@ -2779,6 +2921,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
       a.apexCrouch = false;
       a.apexCrouchUsed = true;
     }
+    a.airSeconds += dt;
     a.vy -= 18 * dt;
     const ceiling = a.vy > 0 ? ceilingAt(a.x, a.z, actorRadius, a.y + bodyHeight(a)) : Infinity;
     a.y += a.vy * dt;
@@ -2787,14 +2930,17 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
       a.vy = 0;
     }
     if (a.y <= floor) {
-      if (a.vy < -3) sound(a, 10);
+      if (a.airSeconds > 0.3 + 1e-6 && a.vy < -3) sound(a, 10);
       a.vy = 0;
       a.y = floor;
       a.apexCrouch = false;
       a.apexCrouchUsed = false;
     }
   }
-  if (a.y === floor && a.vy === 0) a.jumpPace = 0;
+  if (a.y === floor && a.vy === 0) {
+    a.jumpPace = a.airSeconds = 0;
+    chargeJump(a, a === p ? input.keys.has("ControlLeft") || input.keys.has("ControlRight") : botCrouching(a), dt);
+  } else resetJumpCharge(a);
   if (a.y === floor) updateFootsteps(a, running, floor, dt);
 }
 
@@ -2823,10 +2969,9 @@ function updateFootsteps(a: Actor, running: boolean, floor: number, seconds: num
   a.step += pace * seconds;
   if (a.step >= 2 * stepDistance) a.step -= stepDistance;
 
-  if (!human(a) && a.pace.mode === "walk" && pace > 0.1 && a.step >= stepDistance) {
-    sound(a, mapId !== "school" && floor > 0 ? 15 : 4);
-    a.step = 0;
-  } else if (
+  // BOTは走る指示でも被弾や壁で歩行速度以下になれば足音を出さない。
+  if (!human(a) && excess <= 1e-6) return;
+  if (
     a.runSeconds + 1e-8 >= quietSeconds &&
     a.runLead >= quietLead &&
     a.step >= stepDistance &&
@@ -2939,11 +3084,7 @@ function botJumpPace(a: Actor) {
   return speed > 0.1 && speed <= movementTuning.walkSpeed + 0.05 ? movementTuning.walkSpeed : 0;
 }
 function startCrouchJump(a: Actor) {
-  a.jumpPace = botJumpPace(a);
-  a.vy = jumpSpeed(a);
-  a.apexCrouch = true;
-  a.apexCrouchUsed = false;
-  sound(a, 11);
+  launchJump(a, botJumpPace(a), true);
 }
 // 経路上の石段や低い木箱は、目的地が箱の先でも通常のジャンプしゃがみで越える。
 function crossJumpStep(a: Actor, dx: number, dz: number, speed: number) {
@@ -3369,15 +3510,14 @@ function takeOff() {
   if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z, p.y)) return;
   discardJump();
   const k = input.keys;
-  p.jumpPace = k.has("ControlLeft") || k.has("ControlRight") ? movementTuning.crouchSpeed
-    : k.has("ShiftLeft") || k.has("ShiftRight") ? movementTuning.walkSpeed : 0;
-  p.vy = jumpSpeed(p);
-  p.apexCrouch = false;
-  p.apexCrouchUsed = false;
+  const low = k.has("ControlLeft") || k.has("ControlRight");
+  if (!low) resetJumpCharge(p);
+  launchJump(p, low ? movementTuning.crouchSpeed
+    : k.has("ShiftLeft") || k.has("ShiftRight") ? movementTuning.walkSpeed : 0);
   latency?.jump(s.tick);
-  sound(p, 11);
 }
 function startReload(a: Actor) {
+  resetJumpCharge(a);
   a.reload = reloadTimeOf(a.gun);
   sound(a, 6);
 }
@@ -3420,6 +3560,7 @@ function player(locked: boolean, now?: number) {
   const k = input.keys;
   look();
   if (locked) {
+    resetJumpCharge(p);
     discardJump();
     latency?.cancel();
     input.taps.clear();
@@ -3435,6 +3576,7 @@ function player(locked: boolean, now?: number) {
   // Quartenは右クリックで2.5倍のスコープ（zoom = 3）
   else if (!p.knifeEquipped && !p.nadeEquipped && input.zoom && p.gun === 6)
     s.zoom = s.zoom ? 0 : 3;
+  if (input.zoom && !p.knifeEquipped && !p.nadeEquipped && (isSniper(p.gun) || p.gun === 6)) resetJumpCharge(p);
   if (network.active) {
     if (network.moveThisStep) onlineMovement();
   } else localMovement(k, now);
@@ -3477,102 +3619,6 @@ function playerAttack() {
     shoot(p);
   if (input.pickup && !p.chargeTicks) tryPickup(p);
 }
-function botEnemyConfidence(
-  a: Actor,
-  personallyVisible: boolean,
-  shared: EnemySighting | undefined,
-  now: number,
-) {
-  if (personallyVisible) return 1;
-  let confidence = 0;
-  if (shared) {
-    const ageSeconds = shared.visible ? 0 : Math.max(0, now * dt - shared.lostAt);
-    const teammateVisualConfidence = Math.min(1, 0.55 + ((levelOf(a, "confidence") - 1) / 4) * 0.45);
-    confidence = Math.max(
-      confidence,
-      teammateVisualConfidence * Math.exp(-ageSeconds / 3.8),
-    );
-  }
-  if (Number.isFinite(a.heardTick) && a.heardTick >= 0) {
-    const ageSeconds = Math.max(0, (now - a.heardTick) * dt);
-    confidence = Math.max(
-      confidence,
-      0.66 * Math.exp(-ageSeconds / 12),
-    );
-  }
-  return confidence;
-}
-
-function startBotJumpPeek(a: Actor, targetX: number, targetZ: number, confidence: number, now: number) {
-  const ground = floorAt(a.x, a.z, a.y);
-  if (a.jumpPeekState !== 0 || now < a.jumpPeekCooldown ||
-      a.y > ground + 0.025 || a.vy > 0.05) return false;
-  const dx = targetX - a.x,
-    dz = targetZ - a.z,
-    distance = Math.hypot(dx, dz);
-  if (distance < 2.5 || distance > 28) return false;
-  a.jumpPeekOriginX = a.x;
-  a.jumpPeekOriginZ = a.z;
-  a.jumpPeekDirX = dx / distance;
-  a.jumpPeekDirZ = dz / distance;
-  a.jumpPeekConfidence = confidence;
-  a.jumpPeekState = 1;
-  a.jumpPeekTurnTick = now + 44;
-  a.jumpPeekUntil = now + 112;
-  a.jumpPeekBlocked = 0;
-  a.jumpPeekCooldown = now + 1024 + Math.round((1 - profileOf(a).awareness) * 512);
-
-  a.y = ground;
-  a.jumpPace = botJumpPace(a);
-  a.vy = jumpSpeed(a);
-  a.apexCrouch = false;
-  a.apexCrouchUsed = false;
-  sound(a, 11);
-  return true;
-}
-
-function updateBotJumpPeek(a: Actor, now: number, speed: number) {
-  if (a.jumpPeekState === 0) return false;
-  if (now >= a.jumpPeekUntil) {
-    a.jumpPeekState = 0;
-    a.jumpPeekBlocked = 0;
-    a.apexCrouch = false;
-    return false;
-  }
-  if (a.jumpPeekState === 1 && (a.vy <= 0 || now >= a.jumpPeekTurnTick))
-    a.jumpPeekState = 2;
-  let dx: number, dz: number;
-  if (a.jumpPeekState === 1) {
-    dx = a.jumpPeekDirX;
-    dz = a.jumpPeekDirZ;
-  } else {
-    dx = a.jumpPeekOriginX - a.x;
-    dz = a.jumpPeekOriginZ - a.z;
-    const remaining = Math.hypot(dx, dz);
-    if (remaining < 0.14) {
-      // 空中で復帰地点に着いたら、行き過ぎて反転せず着地まで待つ。
-      move(a);
-      if (a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) a.jumpPeekState = 0;
-      a.jumpPeekBlocked = 0;
-      return true;
-    }
-    if (remaining > 1e-6) { dx /= remaining; dz /= remaining; }
-  }
-  const beforeX = a.x, beforeZ = a.z;
-  move(a, dx, dz, speed);
-  if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001)
-    a.jumpPeekBlocked++;
-  else
-    a.jumpPeekBlocked = 0;
-  if (a.jumpPeekBlocked >= 4) {
-    a.jumpPeekState = 0;
-    a.jumpPeekBlocked = 0;
-    a.apexCrouch = false;
-    return false;
-  }
-  return true;
-}
-
 const elite = (a: Actor) => levelOf(a, "elite") >= 6;
 type Known = { id: number; x: number; z: number };
 const vitality = (a: Actor) => a.hp + a.armor;
@@ -3588,7 +3634,7 @@ function aimToward(a: Actor, x: number, z: number) {
     pitch = navigationPitch(a, x, floorAt(x, z) + 1.5, z);
   const at = near(a, { x, y: 0, z });
   a.aimYaw = approachAngle(a.aimYaw, Math.atan2(at.x - a.x, -(at.z - a.z)), rate);
-  a.aimPitch += clamp(pitch - a.aimPitch, -rate, rate);
+  a.aimPitch += clamp(pitch - a.aimPitch, -rate / 2, rate / 2);
   a.yaw = a.aimYaw;
   a.pitch = a.aimPitch;
 }
@@ -3733,7 +3779,8 @@ function updateRally(a: Actor, now: number) {
   }
   // 解除中は集合を待たず射線を取りに行く。札幌では雪を切り開く。
   if (plan.defuser !== undefined) {
-    a.jumpPeekState = a.crateUntil = 0;
+    if (a.chargingPeek) resetJumpCharge(a);
+    a.crateUntil = 0;
     clearBotScope(a);
     if (mapId === "sapporo") {
       if (!yieldRecoveryLane(a)) followRecoveryRoute(a, plan.target);
@@ -3777,6 +3824,57 @@ function updateQuickSwap(a: Actor) {
   a.skippedDrops.add(best.id);
   return false;
 }
+// 生存者ごとに最新の目撃か聞き取った音を一つだけ採用する。
+// 未確認の敵が一人でもいれば、通常のクリアリングを続ける。
+function locateEnemies(a: Actor): EnemyTrack[] | undefined {
+  const records = enemySightings[a.team], now = s.tick * dt;
+  const tracks: EnemyTrack[] = [];
+  let best = Infinity;
+  for (let id = 0; id < s.count; id++) {
+    const enemy = actors[id];
+    if (enemy.team === a.team || enemy.hp <= 0) continue;
+    const seen = records[id], heard = a.heardPositions[id];
+    const seenAt = seen.visible ? now : seen.lostAt;
+    const useSound = heard && heard.tick * dt > seenAt && s.tick < heard.until;
+    if (!useSound && !seen.visible && !sightingOpacity(seenAt, now)) return;
+    const { x, y, z } = useSound ? heard : seen;
+    const age = now - (useSound ? heard.tick * dt : seenAt);
+    const radius = age * movementTuning.runSpeed * movementTuning.knifeSpeedMultiplier;
+    const track = { id, x, y, z, radius, gun: !!useSound && heard.gun };
+    const at = near(a, track);
+    const score = a.shotClue?.actor === id && track.gun ? -1 :
+      Math.hypot(at.x - a.x, at.z - a.z, at.y - a.y) + radius;
+    if (score < best) {
+      best = score;
+      tracks.unshift(track);
+    } else tracks.push(track);
+  }
+  return tracks.length ? tracks : undefined;
+}
+
+function inKnownArea(tracks: EnemyTrack[], point: Pt) {
+  return tracks.some(t => Math.hypot(t.x - point.x, t.z - point.z) <= t.radius + actorRadius);
+}
+
+// 最終位置の左右を交互に確認する。壁越しに無関係な角まで視線を移さない。
+function searchAround(a: Actor, track: EnemyTrack): Point3 {
+  if (track.radius < actorRadius) return track;
+  const at = near(a, track), dx = at.x - a.x, dz = at.z - a.z;
+  const length = Math.hypot(dx, dz) || 1;
+  const side = (Math.floor(s.tick / 64) + a.id) % 4;
+  const offsets = side === 0 ? [-1, -0.5, 0, 0.5, 1] :
+    side === 2 ? [1, 0.5, 0, -0.5, -1] : [0, -0.5, 0.5, -1, 1];
+  for (const offset of offsets) {
+    const d = offset * track.radius / length;
+    const x = track.x - dz * d, z = track.z + dx * d;
+    const y = floorAt(x, z, track.y);
+    if (Math.abs(y - track.y) > 1.2 || blocked(x, z, y)) continue;
+    const point = near(a, { x, y, z });
+    if (hasLineOfSight(a, point.x, point.y + 1.5, point.z)) return { x, y, z };
+  }
+  return track;
+}
+
 function guessEnemy(a: Actor, now: number): Pt | undefined {
   if (now - a.seenTick < 192) return { x: a.seenX, z: a.seenZ };
   let best: Pt | undefined,
@@ -3897,15 +3995,19 @@ function steerAim(a: Actor, yaw: number, pitch: number) {
     if (Math.abs(angleDelta(a.yaw, a.hitBearing)) < 0.05) a.hitBearingUntil = 0;
     return;
   }
-  const shot = a.shotClue && now < a.shotClue.until && (isRecoveringBomb(a) || isRetaking(a))
-    ? a.shotClue : undefined;
-  if (!shot && now >= a.preAimUntil) {
+  const focus = a.knownEnemies?.[0];
+  const shot = a.shotClue;
+  if (focus) {
+    a.preAim = shot && !shot.checked && shot.actor === focus.id && focus.gun
+      ? focus : searchAround(a, focus);
+    a.preAimUntil = 0;
+  } else if (!shot && !a.pace.peek && now >= a.preAimUntil) {
     a.preAim = predictAim(a, now);
     a.preAimUntil = now + preAimTicks(a);
   }
   let wantYaw = a.yaw,
     wantPitch = isRecoveringBomb(a) ? 0 : a.pitch;
-  const point: (Pt & { y?: number }) | undefined = shot ?? a.preAim;
+  const point: (Pt & { y?: number }) | undefined = focus ? a.preAim : shot ?? a.pace.peek ?? a.preAim;
   if (point) {
     const height = (point.y ?? floorAt(point.x, point.z)) + (1.52 - (maxBotLevel - levelOf(a, "preAim")) * 0.03);
     const at = near(a, { x: point.x, y: height, z: point.z });
@@ -3914,7 +4016,7 @@ function steerAim(a: Actor, yaw: number, pitch: number) {
   }
   const rate = profileOf(a).aimRate * dt;
   a.yaw = a.aimYaw = approachAngle(yaw, wantYaw, rate);
-  a.pitch = a.aimPitch = pitch + clamp(wantPitch - pitch, -rate, rate);
+  a.pitch = a.aimPitch = pitch + clamp(wantPitch - pitch, -rate / 2, rate / 2);
 }
 function knifeRush(a: Actor) {
   if (!isEmpty(a, a.gun) || a.blind) return false;
@@ -3964,12 +4066,22 @@ function blindFireAim(a: Actor) {
     const seen = enemySightings[a.team][i];
     if (seen.visible || s.tick * dt - seen.lostAt < 1.5) clues.push(seen);
   }
-  if (plan && s.tick < plan.until) return coveredAim(a, plan);
-  if (s.tick < a.heardUntil && (s.tick - a.heardTick) * dt < 1.5)
+  if (plan && a.knownEnemies && !inKnownArea(a.knownEnemies, plan)) plan.until = 0;
+  if (plan && s.tick < plan.until) {
+    if (!a.shotClue || Math.hypot(plan.x - a.shotClue.x, plan.z - a.shotClue.z) < 1.5)
+      return coveredAim(a, plan);
+    plan.until = 0;
+    return;
+  }
+  if (a.shotClue) {
+    clues.length = 0;
+    clues.push(a.shotClue);
+  } else if (s.tick < a.heardUntil && (s.tick - a.heardTick) * dt < 1.5)
     clues.unshift({ x: a.heardX, z: a.heardZ });
   const skill = 1 - (maxBotLevel - level) / Math.max(1, maxBotLevel - blindFireMinLevel),
     error = 0.65 - 0.60 * skill;
   for (const clue of clues) {
+    if (a.knownEnemies && !inKnownArea(a.knownEnemies, clue)) continue;
     if (!coveredAim(a, clue)) continue;
     const x = clue.x + (Math.random() * 2 - 1) * error,
       z = clue.z + (Math.random() * 2 - 1) * error,
@@ -4080,11 +4192,14 @@ function checkingFlank(a: Actor) {
   if (s.tick < a.hitBearingUntil) return true;
   const shot = a.shotClue;
   if (!shot || s.tick >= shot.until) return false;
-  // 時間が少ないときや遠くの銃声には、移動を続けたまま振り向く。
-  if (s.time <= (s.planted ? defuseTicks : plantTicks) + botItemEquipTicks + objectiveBuffer * 128) return false;
+  const focus = a.knownEnemies?.[0];
+  if (focus && (shot.checked || focus.id !== shot.actor || !focus.gun)) return false;
   const at = near(a, { ...shot, y: 0 });
-  return Math.hypot(at.x - a.x, at.z - a.z) < 20 &&
-    Math.abs(angleDelta(a.yaw, Math.atan2(at.x - a.x, a.z - at.z))) > 0.6;
+  const facing = Math.abs(angleDelta(a.yaw, Math.atan2(at.x - a.x, a.z - at.z))) <= 0.18;
+  if (facing) shot.checked = true;
+  // 時間が少ないときや遠くの銃声には、移動を続けたまま振り向く。
+  if (s.bomb && s.time <= (s.planted ? defuseTicks : plantTicks) + botItemEquipTicks + objectiveBuffer * 128) return false;
+  return Math.hypot(at.x - a.x, at.z - a.z) < 20 && !facing;
 }
 
 function useRecoveryRoute(a: Actor, goal: Pt) {
@@ -4098,7 +4213,7 @@ function useRecoveryRoute(a: Actor, goal: Pt) {
 // 回収は移動先だけを決める。索敵・照準・射撃は通常の戦闘処理に任せる。
 function moveToDroppedBomb(a: Actor) {
   if (s.time <= 15 * 128) a.pace.urgent = s.tick;
-  a.crateUntil = a.jumpPeekState = 0;
+  a.crateUntil = 0;
   a.crateCooldown = s.tick + 1;
   if (yieldRecoveryLane(a)) return;
   const goal = { x: s.bx, z: s.bz };
@@ -4188,7 +4303,7 @@ function pursueObjective(a: Actor) {
     }
   }
 
-  a.crateUntil = a.jumpPeekState = 0;
+  a.crateUntil = 0;
   a.crateCooldown = s.tick + 1;
   const drop = a.defuseDrop;
   if (s.planted && drop) {
@@ -4227,7 +4342,6 @@ function pursueObjective(a: Actor) {
 }
 function hearNoises(a: Actor) {
   const now = s.tick, profile = profileOf(a);
-  const retrieving = isRecoveringBomb(a), retaking = isRetaking(a);
   if (a.lastNoiseSerial < noiseSerial) {
     for (const noise of botNoiseEvents) {
       if (
@@ -4242,7 +4356,7 @@ function hearNoises(a: Actor) {
         // 床を1枚隔てるごとに、遠くの音と同じように聞こえる
         distance = Math.hypot(dx, dz) + (mapId === "school" ? Math.abs(bandOfZ(noise.z) - bandOfZ(a.z)) * 6 : 0),
         radius = suppressedRange(noise.id) ||
-          (noise.id < 4 || noise.id >= 16 ? 100 : 24 * (rankedBots ? profile.hearing : 1));
+          (noise.id < 4 || (noise.id >= 16 && noise.id !== jumpChargeSound) ? 100 : 24 * (rankedBots ? profile.hearing : 1));
       if (distance > radius) continue;
       a.heardTarget = noise.actor;
       a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
@@ -4260,16 +4374,23 @@ function hearNoises(a: Actor) {
         a.nadeSound = { kind: objective ? "objective" : "sound",
           x: a.heardX, z: a.heardZ, tick: noise.tick };
       }
-      if ((retrieving || retaking) && isGunshot(noise.id)) {
-        a.preAimUntil = 0;
-        a.shotClue = { x: a.heardX, z: a.heardZ,
-          until: noise.tick + Math.ceil(Math.PI / (profile.aimRate * dt)) + 24 };
-      }
       a.heardUntil = now + Math.round((1.2 + profile.awareness * 2.4) * 128);
+      // 離れた場所の爆発やドアの音を本人の位置として数えない。
+      if (!noise.remote) a.heardPositions[noise.actor] = {
+        x: a.heardX, y: noise.y, z: a.heardZ, tick: noise.tick,
+        until: noise.tick + (a.heardUntil - now), gun: isGunshot(noise.id),
+      };
+      if (isGunshot(noise.id)) {
+        // 足音や移動先で上書きせず、発砲時の推定位置を角から出るまで覚える。
+        a.preAimUntil = 0;
+        a.shotClue = { actor: noise.actor, x: a.heardX, y: noise.y, z: a.heardZ,
+          until: Math.max(a.heardUntil, noise.tick + Math.ceil(Math.PI / (profile.aimRate * dt)) + 24) };
+      }
       if (s.bomb && (noise.id === 16 || noise.id === 17)) joinRally(a, noise, now);
     }
     a.lastNoiseSerial = noiseSerial;
   }
+  if (a.shotClue && (now >= a.shotClue.until || !actors[a.shotClue.actor]?.hp)) a.shotClue = undefined;
 }
 // 自分が投げたフラッシュは、爆発の直前に背を向けてよける。
 // 目くらましの判定は人間と同じ（flashActor）。変えるのは視線だけ。
@@ -4288,6 +4409,8 @@ function ownFlashBurst(a: Actor) {
 export function updateBot(a: Actor) {
   const clearRetake = a.team === 2 && attackersEliminated();
   if (!clearRetake) hearNoises(a);
+  a.knownEnemies = clearRetake ? undefined : locateEnemies(a);
+  if (!a.chargingPeek && a.knownEnemies && a.pace.peek && !inKnownArea(a.knownEnemies, a.pace.peek)) a.pace.peek = undefined;
   const plan = a.rally?.plan;
   if (plan?.defuser !== undefined && (!s.planted || s.tick >= plan.until ||
       !actors[plan.defuser].hp || !actors[plan.defuser].use)) a.rally = undefined;
@@ -4301,7 +4424,7 @@ export function updateBot(a: Actor) {
   if (a.chargeTicks) {
     const rate = profileOf(a).aimRate * dt;
     a.yaw = approachAngle(a.yaw, a.aimYaw, rate);
-    a.pitch += clamp(a.aimPitch - a.pitch, -rate, rate);
+    a.pitch += clamp(a.aimPitch - a.pitch, -rate / 2, rate / 2);
     move(a);
     advanceCharge(a);
     return;
@@ -4326,12 +4449,14 @@ export function updateBot(a: Actor) {
     busy = false;
   } else {
     order = goPing(a);
-    busy = (!order && (!isRetaking(a) || shouldSave(a)) && pursueObjective(a)) || knifeRush(a);
+    const checkShot = a.shotClue && checkingFlank(a);
+    busy = (!order && !checkShot && (!isRetaking(a) || shouldSave(a)) && pursueObjective(a)) || knifeRush(a);
   }
   if (busy || a.blind) {
     clearBotScope(a);
     a.crouchShots = a.strafeUntil = 0;
     if (!busy) move(a, 0, 0, 0);
+    else if ((a.knownEnemies || a.shotClue || a.pace.peek) && !a.blind && !a.knifeEquipped && !clearRetake) steerAim(a, yaw, pitch);
   } else {
     const watching = thinkBot(a, order);
     if (a.chargeTicks) return;
@@ -4340,16 +4465,17 @@ export function updateBot(a: Actor) {
       a.yaw = covered.yaw;
       a.pitch = covered.pitch;
       a.preAimUntil = 0;
-    } else if (!watching && (!a.knifeSwing || a.target >= 0 || a.hitBearingUntil > s.tick)) steerAim(a, yaw, pitch);
+    } else if ((!watching || ((a.knownEnemies || a.shotClue || a.pace.peek) && !interrupt)) &&
+        (!a.knifeSwing || a.target >= 0 || a.hitBearingUntil > s.tick)) steerAim(a, yaw, pitch);
   }
   const rate = profileOf(a).aimRate * dt;
   a.yaw = a.aimYaw = approachAngle(yaw, a.yaw, rate);
   if (covered || a.seenTick === s.tick || a.knifeSwing || a.flash === 6) {
     a.lookPitchSpeed = 0;
-    a.pitch = a.aimPitch = pitch + clamp(a.pitch - pitch, -rate, rate);
+    a.pitch = a.aimPitch = pitch + clamp(a.pitch - pitch, -rate / 2, rate / 2);
   } else {
     // 移動先が切り替わっても上下の視線を急反転させない。
-    const step = clamp(a.pitch - pitch, -0.85 * dt, 0.85 * dt);
+    const step = clamp(a.pitch - pitch, -0.425 * dt, 0.425 * dt);
     a.lookPitchSpeed += (step - a.lookPitchSpeed) * 0.12;
     a.pitch = a.aimPitch = pitch + a.lookPitchSpeed;
   }
@@ -4373,7 +4499,7 @@ function thinkBot(a: Actor, order?: Point3) {
   if (post && !post.arrived && insideSite(a, post.site)) post.arrived = true;
   const deploying = post && !post.arrived;
   const defuser = a.rally?.plan.defuser;
-  if (defuser !== undefined || deploying || retrieving || retaking || (now + a.id) % profile.scanTicks === 0) {
+  if (defuser !== undefined || a.shotClue || a.pace.peek || deploying || retrieving || retaking || (now + a.id) % profile.scanTicks === 0) {
     for (let j = 0; j < s.count; j++) {
       if (defuser !== undefined && j !== defuser) continue;
       const b = actors[j];
@@ -4415,13 +4541,18 @@ function thinkBot(a: Actor, order?: Point3) {
   if (personallyVisible) {
     a.pace.contact = now;
     if (a.throwWatch) a.throwWatch.until = now;
-    a.jumpPeekState = a.botJumpUntil = 0;
+    if (a.chargingPeek) resetJumpCharge(a);
+    a.botJumpUntil = 0;
     a.duo = undefined;
     if (a.rally?.plan.defuser === undefined || now >= a.rally.plan.until) a.rally = undefined;
   } else {
     a.crouchShots = a.strafeUntil = 0;
     if (defuser !== undefined) return updateRally(a, now);
     if (dodgeNade(a)) return;
+    if ((a.shotClue || retrieving || retaking) && checkingFlank(a)) {
+      move(a);
+      return;
+    }
   }
   if (!personallyVisible) {
     // 索敵・被弾反応・プリエイムは通常どおり。指示で変えるのは移動先だけ。
@@ -4446,10 +4577,6 @@ function thinkBot(a: Actor, order?: Point3) {
       else moveBotTo(a, post.x, post.z, movementTuning.runSpeed, "ctHold");
       if (a.vx || a.vz) aimToward(a, a.x + a.vx, a.z + a.vz);
       return true;
-    }
-    if ((retrieving || retaking) && checkingFlank(a)) {
-      move(a);
-      return;
     }
     predictiveThrow(a);
     if (retaking && pursueObjective(a)) return;
@@ -4477,10 +4604,11 @@ function thinkBot(a: Actor, order?: Point3) {
   let shared: EnemySighting | undefined,
     sharedId = -1;
   const teamSightings = enemySightings[a.team];
+  const focus = a.knownEnemies?.[0];
   if (!personallyVisible && teamSightings) {
     let best = Infinity;
     for (let j = 0; j < s.count; j++) {
-      if (actors[j].team === a.team) continue;
+      if (actors[j].team === a.team || actors[j].hp <= 0) continue;
       const sighting = teamSightings[j];
       if (!sighting.visible && now * dt - sighting.lostAt > 2.5) continue;
       const distance = (sighting.x - a.x) ** 2 + (sighting.z - a.z) ** 2;
@@ -4495,43 +4623,13 @@ function thinkBot(a: Actor, order?: Point3) {
   const sniperScoped = isBotScoped(a, now);
 
   const alert = alertPoint(a);
-  const enemyConfidence = Math.max(alert ? 0.85 : 0, botEnemyConfidence(a, personallyVisible, shared, now));
-  if (a.jumpPeekState === 0 && now >= a.jumpPeekDecisionTick &&
-      now >= a.jumpPeekCooldown && !personallyVisible && !a.safe &&
-      !(s.bomb && s.planted && a.team === 2)) {
-    a.jumpPeekDecisionTick = now + 32;
-    const hasLocationClue = !!alert || shared !== undefined ||
-      (Number.isFinite(a.heardTick) && a.heardTick >= 0);
-    if (hasLocationClue && enemyConfidence >= 0.22 && enemyConfidence <= 1) {
-      const clueX = shared?.x ?? alert?.x ?? a.heardX;
-      const clueZ = shared?.z ?? alert?.z ?? a.heardZ;
-      const confidenceFit = 0.45 + 0.55 *
-        (1 - Math.min(1, Math.abs(enemyConfidence - 0.55) / 0.55));
-      const chance = 0.055 * profile.awareness * confidenceFit;
-      if (Math.random() < chance)
-        startBotJumpPeek(a, clueX, clueZ, enemyConfidence, now);
-    } else if (!hasLocationClue && Math.random() < 0.0015 * profile.awareness) {
-      const directionX = Math.sin(a.yaw),
-        directionZ = -Math.cos(a.yaw);
-      startBotJumpPeek(
-        a,
-        a.x + directionX * 8,
-        a.z + directionZ * 8,
-        0,
-        now,
-      );
-    }
-  }
-  const knownId = personallyVisible ? b!.id : shared ? sharedId : now < a.heardUntil ? a.heardTarget : -1,
+  const knownId = personallyVisible ? b!.id : focus ? focus.id : shared ? sharedId : now < a.heardUntil ? a.heardTarget : -1,
     known: Known | undefined = knownId < 0 || actors[knownId].hp <= 0 ? undefined : {
       id: knownId,
-      x: personallyVisible ? b!.x : shared?.x ?? a.heardX,
-      z: personallyVisible ? b!.z : shared?.z ?? a.heardZ,
+      x: personallyVisible ? b!.x : focus?.x ?? shared?.x ?? a.heardX,
+      z: personallyVisible ? b!.z : focus?.z ?? shared?.z ?? a.heardZ,
     };
-  const investigateX = personallyVisible ? b!.x : shared?.x ??
-    (now < a.heardUntil ? a.heardX : undefined),
-    investigateZ = personallyVisible ? b!.z : shared?.z ??
-      (now < a.heardUntil ? a.heardZ : undefined),
+  const investigateX = known?.x, investigateZ = known?.z,
     bombObjective = s.bomb && !s.planted,
     route = !personallyVisible ? attackRoute(a) : undefined,
     investigating = !route && investigateX !== undefined && investigateZ !== undefined &&
@@ -4569,11 +4667,8 @@ function thinkBot(a: Actor, order?: Point3) {
       desiredYaw,
       profile.aimRate * dt,
     );
-    a.aimPitch += clamp(
-      desiredPitch - a.aimPitch,
-      -profile.aimRate * dt * 0.72,
-      profile.aimRate * dt * 0.72,
-    );
+    const pitchStep = profile.aimRate * dt * 0.36;
+    a.aimPitch += clamp(desiredPitch - a.aimPitch, -pitchStep, pitchStep);
     a.yaw = a.aimYaw;
     a.pitch = a.aimPitch;
     if (personallyVisible && a.reaction > 0) {
@@ -4621,7 +4716,8 @@ function thinkBot(a: Actor, order?: Point3) {
       // Stop before measuring spread. Only a shot can start the next step.
       move(a, 0, 0, 0);
       const aimReady = Math.abs(angleDelta(a.yaw, trueYaw)) <= profile.aimTolerance &&
-        Math.abs(a.pitch - (desiredPitch - a.errorPitch)) <= profile.aimTolerance;
+        Math.abs(a.pitch - (desiredPitch - a.errorPitch)) <= profile.aimTolerance &&
+        Math.abs(a.pitch - desiredPitch) <= pitchStep;
       const sniperStable = !isSniper(a.gun) || (sniperScoped &&
         a.y <= floorAt(a.x, a.z, a.y) + 0.02 && Math.abs(a.vy) <= 0.08);
       const settled = !a.strafeUntil || now >= a.strafeUntil + 10;
@@ -4642,13 +4738,12 @@ function thinkBot(a: Actor, order?: Point3) {
     if (!sniperScoped && updateRally(a, now)) return;
     if (elite(a) && (!sniperScoped || a.stance < 0) && eliteMove(a, known, now)) return;
     if (sniperScoped) move(a, 0, 0, 0);
-    else if (updateBotJumpPeek(a, now, 3.25)) return;
     else if (s.planted && a.team !== 1) moveBotTo(a, s.bx, s.bz, movementTuning.runSpeed);
     else moveBotTo(a, investigateX!, investigateZ!, movementTuning.runSpeed);
     return;
   }
-  const clueX = shared?.x ?? (now < a.heardUntil ? a.heardX : alert?.x);
-  const clueZ = shared?.z ?? (now < a.heardUntil ? a.heardZ : alert?.z);
+  const clueX = known?.x ?? alert?.x;
+  const clueZ = known?.z ?? alert?.z;
   const hasClue = clueX !== undefined && clueZ !== undefined;
   if (updateRally(a, now)) return;
   if (updateChallenge(a)) return;
@@ -4660,7 +4755,6 @@ function thinkBot(a: Actor, order?: Point3) {
     a.aimTarget = -1;
     a.target = -1;
   }
-  if (updateBotJumpPeek(a, now, 3.25)) return;
   if (s.bomb && !(s.planted && a.team === 2) &&
       s.carrier !== a.id && updateBotPickup(a)) return;
   if (updateTAttack(a, now, clueX, clueZ)) return;
@@ -4825,7 +4919,8 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
   const lookVisible = look
     ? hasLineOfSight(a, look.x, floorAt(look.x, look.z) + 1.5, look.z)
     : false;
-  if (!look || !lookVisible || now >= look.until) {
+  if (a.knownEnemies) look = undefined;
+  else if (!look || !lookVisible || now >= look.until) {
     const found = preaimTarget(a, heading,
       (i) => (tRound.cleared.get(a.id + ":" + i) ?? 0) > now);
     look = found && { ...found, until: now + preAimTicks(a) };
@@ -4844,7 +4939,7 @@ function updateTAttack(a: Actor, now: number, clueX?: number, clueZ?: number) {
     rate = profileAimRateForHold(a) * dt;
   a.aimYaw = approachAngle(a.aimYaw, Math.atan2(aimX - a.x, -(aimZ - a.z)) + preAimOffset(a), rate);
   const pitch = navigationPitch(a, aimX, floorAt(aimX, aimZ) + 1.5, aimZ);
-  a.aimPitch += clamp(pitch - a.aimPitch, -rate * 0.75, rate * 0.75);
+  a.aimPitch += clamp(pitch - a.aimPitch, -rate * 0.375, rate * 0.375);
   a.yaw = a.aimYaw;
   a.pitch = a.aimPitch;
 
@@ -4970,8 +5065,8 @@ function updateCtHold(a: Actor, now: number, hasClue: boolean, clueX?: number, c
   a.aimYaw = approachAngle(a.aimYaw, desiredYaw, preAimRate * dt);
   a.aimPitch += clamp(
     desiredPitch - a.aimPitch,
-    -preAimRate * dt * 0.75,
-    preAimRate * dt * 0.75,
+    -preAimRate * dt * 0.375,
+    preAimRate * dt * 0.375,
   );
   a.yaw = a.aimYaw;
   a.pitch = a.aimPitch;
@@ -5180,6 +5275,7 @@ function objective(planter: number) {
     if (a.team === 1) t++;
     else ct++;
     if (!s.planted && s.carrier < 0 && a.team === 1 && !shouldSave(a) && canTakeBomb(a)) {
+      resetJumpCharge(a);
       s.carrier = i;
       s.bombDrop = undefined;
       a.recoveredBomb = true;
@@ -5191,6 +5287,7 @@ function objective(planter: number) {
       a.y === floorAt(a.x, a.z, a.y) &&
       (s.planted || usingBomb(a))
     ) {
+      resetJumpCharge(a);
       if (a.use === 0) sound(a, s.planted ? 16 : 17);
       if (++a.use >= (s.planted ? defuseTicks : plantTicks)) {
         if (s.planted) {
@@ -5318,6 +5415,7 @@ export function tick(now?: number) {
     if (!holdingItem(a) && !a.chargeTicks && a !== p && isEmpty(a, a.gun)) switchFromEmpty(a);
     if (a.finisher) updateFinisher(a);
     if (a.finisher || a.heldBy >= 0) {
+      resetJumpCharge(a);
       if (!human(a)) putAwayItem(a);
       cancelCharge(a);
       cancelReload(a);
@@ -5533,8 +5631,9 @@ export function restoreMatch(save: ReturnType<typeof matchSnapshot>, rolls: BotL
       const leader = save.actors[a.duo.ids[0]].duo;
       if (leader?.ids[1] === a.id) a.duo = leader;
     }
-    Object.assign(actors[a.id], { pace: newPace(), ctPost: undefined, nadeSound: undefined, allyLoss: undefined,
-      throwWatch: undefined, reserveNade: undefined }, a);
+    Object.assign(actors[a.id], { ctPost: undefined, nadeSound: undefined, allyLoss: undefined,
+      heardPositions: [], knownEnemies: undefined,
+      throwWatch: undefined, reserveNade: undefined }, a, { pace: { ...newPace(), ...a.pace } });
     // 旧セーブには購入前の記録がないため、現在額で代用しない。
     actors[a.id].roundStartCash = a.roundStartCash ?? null;
     // 旧セーブで解除装置を落としていたCTにも戻す。

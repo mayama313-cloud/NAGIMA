@@ -1,6 +1,6 @@
 import { matchSounds, type Equipment } from "./equipment.ts";
 import audioFiles, { local } from "virtual:audio-files";
-import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound, boriiikSound, stepGain } from "./game.ts";
+import { state as s, p, viewActor, suppressedRange, m4Sound, smgSound, boriiikSound, jumpChargeSound, stepGain } from "./game.ts";
 import { trace, mapId } from "./world.ts";
 import { lift, surfaceAt, rooms, bandRow, bandOfZ } from "./mapData.ts";
 import { schoolSounds } from "./schoolsound.ts";
@@ -65,7 +65,7 @@ function synth(id: number) {
     ][id],
     notes = [110, 130.81, 82.41, 98];
 
-  let lp = 0;
+  let lp = 0, wind = 0, phase = 0;
 
   for (let i = 0; i < v.length; i++) {
     const t = i / rate,
@@ -73,7 +73,12 @@ function synth(id: number) {
 
     lp = 0.8 * lp + 0.2 * noise;
 
-    if (id === 8) {
+    if (id === jumpChargeSound) {
+      const sweep = Math.exp(-((t - 0.11) ** 2) / 0.006);
+      wind += (noise - wind) * (0.025 + 0.17 * sweep);
+      phase += 2 * Math.PI * (180 + 520 * sweep) / rate;
+      v[i] = (wind + 0.09 * Math.sin(phase)) * sweep * Math.min(1, t * 60);
+    } else if (id === 8) {
       const n = notes[Math.floor(t / 4)],
         q = t % 0.5;
 
@@ -310,7 +315,7 @@ s.sound = (
   const step = id === 4 || id === 15;
   // 銃声と、設置・解除の開始音はマップ全体に届く
   const door = !!school && id >= 30;
-  const far = id < 4 || id === boriiikSound || (id >= 16 && !suppressed && !door);
+  const far = id < 4 || id === boriiikSound || (id >= 16 && id !== jumpChargeSound && !suppressed && !door);
   const range = suppressed || (door ? 22 : 24);
 
   const at = place(x, y, z), heard = place(ear.x, ear.y + ear.eye, ear.z);

@@ -36,7 +36,7 @@ import {
   bruteArmorPrice,
   buyCrackArmor,
   crackArmorPrice,
-  inBuyZone,
+  inBuyZone, canShop,
   isPrimary,
   shotgunCone,
   aimedDroppedWeapon,
@@ -276,10 +276,23 @@ shopButton("buy-ak", "buy-quarten", "Quarten");
 shopButton("buy-awp", "buy-boriiik", guns[BORIIIK]);
 nadeNames.forEach((name, type) => shopButton("buy-brute", "buy-nade" + type, name));
 shopButton("buy-brute", "buy-crack", "クラックアーマー");
+const shopArmor = [
+  { id: "buy-armor", name: "アーマー", value: 50, price: armorPrice, command: 40, buy: buyArmor },
+  { id: "buy-brute", name: "ブルートアーマー", value: 100, price: bruteArmorPrice, command: 41, buy: buyBruteArmor },
+  { id: "buy-crack", name: "クラックアーマー", value: 125, price: crackArmorPrice, command: 42, buy: buyCrackArmor },
+].map(item => {
+  const button = el(item.id) as HTMLButtonElement;
+  const group = document.createElement("div"), request = document.createElement("button");
+  group.className = "armorChoices";
+  request.className = "allyRequest";
+  request.id = item.id + "-ally";
+  group.append(button, request);
+  return { ...item, button, group, request };
+});
 // 購入画面を「武器」「アーマー」「投げもの」に分けて並べ直す
 const shopGroups: [string, string[]][] = [
   ["武器", ["buy-pistol", "buy-deagle", "buy-smg", "buy-birdstone", "buy-m4", "buy-ak", "buy-quarten", "buy-boriiik", "buy-awp"]],
-  ["アーマー", ["buy-armor", "buy-brute", "buy-crack"]],
+  ["アーマー", shopArmor.map(item => item.id)],
   ["投げもの（1ラウンドに1つ購入）", nadeNames.map((_, type) => "buy-nade" + type)],
 ];
 const shopRoot = document.createElement("div");
@@ -292,7 +305,7 @@ for (const [title, ids] of shopGroups) {
   heading.textContent = title;
   heading.style.cssText = "margin:0 0 4px;font-size:14px;text-align:left";
   items.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px";
-  items.append(...ids.map(el));
+  items.append(...ids.map(id => shopArmor.find(item => item.id === id)?.group ?? el(id)));
   section.append(heading, items);
   shopRoot.append(section);
 }
@@ -329,21 +342,37 @@ function refreshShopTeam() {
   for (; i < shopRows.length; i++) shopRows[i].row.hidden = true;
 }
 // オンラインは味方の代理購入に未対応
-const canAfford = (price: number) => p.cash >= price || (!online && !!allyDonor(price));
-const shortLabel = (price: number) => !online && allyDonor(price) ? " 右クリックで味方が購入" : " 資金不足";
+const shortLabel = (price: number) =>
+  " " + dollars(price - p.cash) + "不足" + (!online && allyDonor(price) ? "・右クリックで味方が購入" : "");
+function setPurchaseState(button: HTMLButtonElement, price: number, owned: boolean) {
+  const allyOnly = !online && p.cash < price && !!allyDonor(price);
+  button.disabled = !canShop() || owned || (p.cash < price && !allyOnly);
+  button.classList.toggle("allyOnly", !button.disabled && allyOnly);
+}
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
   el("shopBalance").textContent = loadLabel(p) + " / 所持金 " + dollars(p.cash);
   refreshShopTeam();
-  for (const [id, value] of [["buy-armor", 50], ["buy-brute", 100], ["buy-crack", 125]] as const)
-    el(id).hidden = !loadAllows(p, "armor", value);
+  for (const { id, name, value, price, button, group, request } of shopArmor) {
+    group.hidden = button.hidden = !loadAllows(p, "armor", value);
+    const owned = p.armor >= value;
+    setPurchaseState(button, price, owned);
+    const donor = !online && allyDonor(price);
+    request.hidden = group.hidden || !!online || owned;
+    request.disabled = !canShop() || !donor;
+    request.textContent = donor ? names[donor.id] + " に頼む" : "支払える味方なし";
+    request.setAttribute("aria-label", name + "を" + request.textContent);
+    el(id + "-detail").textContent = dollars(price) + (owned
+      ? " 装備済み (AR " + p.armor + ")"
+      : " AR " + value + (p.cash < price ? shortLabel(price) : " (購入後 " + dollars(p.cash - price) + ")"));
+  }
   el("shopStatus").textContent = message;
   for (const item of shopWeapons) {
     const price = weaponPrices[item.gun],
       owned = p.primaryGun === item.gun || p.sideGun === item.gun,
       button = el(item.id) as HTMLButtonElement;
     button.hidden = !loadAllows(p, "weapons", item.gun);
-    button.disabled = !s.buyTicks || !canAfford(price) || owned;
+    setPurchaseState(button, price, owned);
     el(item.id + "-detail").textContent = owned
       ? dollars(price) + " 所持中"
       : p.cash < price
@@ -353,7 +382,7 @@ function refreshShop(message = "") {
   nadePrices.forEach((price, type) => {
     const button = el("buy-nade" + type) as HTMLButtonElement;
     button.hidden = !loadAllows(p, "nades", type);
-    button.disabled = !s.buyTicks || !canAfford(price) || p.nade >= 0 || p.nadeBought;
+    setPurchaseState(button, price, p.nade >= 0 || p.nadeBought);
     el("buy-nade" + type + "-detail").textContent = p.nade === type
       ? dollars(price) + " 所持中"
       : p.nadeBought
@@ -366,56 +395,38 @@ function refreshShop(message = "") {
   });
   for (const section of shopRoot.querySelectorAll("section"))
     section.hidden = !section.querySelector("button:not([hidden])");
-  (el("buy-crack") as HTMLButtonElement).disabled =
-    !s.buyTicks || !canAfford(crackArmorPrice) || p.armor >= 125;
-  el("buy-crack-detail").textContent = p.armor >= 125
-    ? dollars(crackArmorPrice) + " 装備済み (AR 125)"
-    : p.cash < crackArmorPrice
-      ? dollars(crackArmorPrice) + shortLabel(crackArmorPrice)
-      : dollars(crackArmorPrice) + " AR 125 (購入後 " + dollars(p.cash - crackArmorPrice) + ")";
-  const armorButton = el("buy-armor") as HTMLButtonElement;
-  armorButton.disabled = !s.buyTicks || !canAfford(armorPrice) || p.armor >= 50;
-  (el("buy-brute") as HTMLButtonElement).disabled =
-    !s.buyTicks || !canAfford(bruteArmorPrice) || p.armor >= 100;
-  el("buy-brute-detail").textContent = p.armor >= 100
-    ? dollars(bruteArmorPrice) + " 装備済み (AR 100)"
-    : p.cash < bruteArmorPrice
-      ? dollars(bruteArmorPrice) + shortLabel(bruteArmorPrice)
-      : dollars(bruteArmorPrice) + " AR 100 (購入後 " + dollars(p.cash - bruteArmorPrice) + ")";
-  el("buy-armor-detail").textContent = p.armor >= 50
-    ? dollars(armorPrice) + " 装備済み (AR " + p.armor + ")"
-    : p.cash < armorPrice
-      ? dollars(armorPrice) + shortLabel(armorPrice)
-      : dollars(armorPrice) + " AR 50 (購入後 " + dollars(p.cash - armorPrice) + ")";
 }
-nadeNames.forEach((name, type) => {
-  el("buy-nade" + type).onclick = () =>
-    online ? online.queue(30 + type) : refreshShop(buyNade(type) ? name + " を購入しました" : "購入できません");
-});
-for (const item of shopWeapons)
-  el(item.id).onclick = () =>
-    online ? online.queue(20 + item.gun) : refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
-el("buy-crack").onclick = () =>
-  online ? online.queue(42) : refreshShop(buyCrackArmor() ? "クラックアーマーを購入しました" : "購入できません");
-el("buy-brute").onclick = () =>
-  online ? online.queue(41) : refreshShop(buyBruteArmor() ? "ブルートアーマーを購入しました" : "購入できません");
-el("buy-armor").onclick = () =>
-  online ? online.queue(40) : refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
-// 右クリック：お金がある味方に代わりに買ってもらう
-function onAllyBuy(id: string, price: number, name: string, buy: () => boolean) {
-  el(id).oncontextmenu = event => {
-    event.preventDefault();
+function bindPurchase(id: string, price: number, name: string, command: number, buy: () => boolean) {
+  const button = el(id);
+  button.onclick = () => {
+    if (!s.buyTicks) return refreshShop("購入時間終了");
+    if (!p.hp) return refreshShop("死亡中は購入できません");
+    if (!inBuyZone(p)) return refreshShop("購入エリアに戻ってください");
+    if (p.cash < price) return refreshShop(name + "（" + dollars(price) + "）" + shortLabel(price));
+    if (online) return online.queue(command);
+    if (buy()) return refreshShop(name + " を購入しました");
+    refreshShop();
+    el("shopStatus").textContent = button.hidden
+      ? "このロードでは購入できません"
+      : name + " " + el(id + "-detail").textContent;
+  };
+  const request = () => {
     if (online) return refreshShop("味方の代理購入はオンラインでは使えません");
     const donor = buyByAlly(price, buy);
     refreshShop(donor ? names[donor.id] + " が" + name + "を買ってくれました" : "味方に代理購入してもらえません");
   };
+  button.oncontextmenu = event => {
+    event.preventDefault();
+    request();
+  };
+  return request;
 }
 for (const item of shopWeapons)
-  onAllyBuy(item.id, weaponPrices[item.gun], guns[item.gun], () => buyWeapon(item.gun));
-nadeNames.forEach((name, type) => onAllyBuy("buy-nade" + type, nadePrices[type], name, () => buyNade(type)));
-onAllyBuy("buy-armor", armorPrice, "アーマー", buyArmor);
-onAllyBuy("buy-brute", bruteArmorPrice, "ブルートアーマー", buyBruteArmor);
-onAllyBuy("buy-crack", crackArmorPrice, "クラックアーマー", buyCrackArmor);
+  bindPurchase(item.id, weaponPrices[item.gun], guns[item.gun], 20 + item.gun, () => buyWeapon(item.gun));
+nadeNames.forEach((name, type) =>
+  bindPurchase("buy-nade" + type, nadePrices[type], name, 30 + type, () => buyNade(type)));
+for (const item of shopArmor)
+  item.request.onclick = bindPurchase(item.id, item.price, item.name, item.command, item.buy);
 const moveKeys = [
   "KeyW", "KeyA", "KeyS", "KeyD",
   "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",

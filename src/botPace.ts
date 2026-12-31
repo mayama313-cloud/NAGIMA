@@ -1,15 +1,41 @@
-import { blocked, mapInfo } from "./world.ts";
+import { blocked, clearSight, mapInfo, near } from "./world.ts";
 import type { Pt } from "./tactics.ts";
 
 export const syncRadius = 5;
 export const slowSpeed = 1.85;
 export type Pace = "run" | "walk" | "slow" | "stop";
+type Point = Pt & { y: number };
+const peekReach = 1.25;
 export function newPace() {
   return {
     mode: "stop" as Pace, solo: "run" as Pace, tick: -1,
     contact: -1, urgent: -1, terrain: 0, nextCheck: 0, syncTick: -10,
+    quietRestart: false,
+    nextPeek: 0, peek: undefined as (Point & { ux: number; uz: number; until: number }) | undefined,
     sound: undefined as (Pt & { tick: number; gun: boolean }) | undefined,
   };
+}
+
+// 実際の敵の座標は使わず、一歩先で初めて射線が通る場所を探す。
+export function openingAhead(a: Point & { eye: number }, ux: number, uz: number, clue?: Point,
+  allowed?: (p: Point) => boolean) {
+  const x = a.x + ux * peekReach, z = a.z + uz * peekReach, eye = a.y + a.eye;
+  if (!clearSight(a.x, eye, a.z, x - a.x, 0, z - a.z)) return;
+  const opens = (p: Point) =>
+    !clearSight(a.x, eye, a.z, p.x - a.x, p.y + 1.5 - eye, p.z - a.z) &&
+    clearSight(x, eye, z, p.x - x, p.y + 1.5 - eye, p.z - z);
+  if (clue) {
+    const target = near(a, clue);
+    return opens(target) ? target : undefined;
+  }
+  for (const side of [-1, 1]) {
+    // 連続した壁や開けた通路では走り直さない。
+    if (clearSight(a.x, eye, a.z, -uz * side * 3, 0, ux * side * 3)) continue;
+    for (const distance of [5, 3]) {
+      const target = { x: x - uz * side * distance, y: a.y, z: z + ux * side * distance };
+      if ((!allowed || allowed(target)) && opens(target)) return target;
+    }
+  }
 }
 
 // Sample both sides now and ahead. A wall ending or beginning beside the route

@@ -499,6 +499,28 @@ output {
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
+.armorChoices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.armorChoices .shopItem {
+  flex: 1;
+}
+.allyRequest {
+  padding: 7px 4px;
+  color: #83ffcc;
+  font-size: 12px;
+}
+.allyRequest:disabled {
+  cursor: default;
+  color: #bbced3;
+}
+.shopItem.allyOnly small {
+  color: #ffd384;
+  font-size: 12px;
+}
 .shopItem:disabled {
   cursor: default;
   opacity: 0.48;
