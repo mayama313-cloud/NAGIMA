@@ -39,6 +39,28 @@ export function pathLength(from: Pt, to: Pt) {
   }
   return Infinity;
 }
+// 爆風の外周にある退避先を全員で共有する。校舎の各階は同じ空間に投影する。
+let exits: { x: number; z: number; radius: number; points: Pt[] } | undefined;
+export function escapeRoute(from: Pt, x: number, z: number, radius: number) {
+  if (!exits || exits.x !== x || exits.z !== z || exits.radius !== radius) {
+    const points = cells.filter(c => {
+      const d = dist(c, near(c, { x, y: 0, z }));
+      return d >= radius && d < radius + 1.5;
+    });
+    exits = { x, z, radius, points };
+  }
+  let goal: Pt | undefined, length = Infinity;
+  for (const point of exits.points) {
+    if (dist(from, near(from, { ...point, y: 0 })) >= length) continue;
+    const travel = pathLength(from, point);
+    if (travel < length) {
+      goal = point;
+      length = travel;
+    }
+  }
+  return goal && { goal, length };
+}
+
 export function sees(a: Pt, b: Pt) {
   const y = floorAt(a.x, a.z) + 1.6;
   return clearSight(a.x, y, a.z, b.x - a.x, floorAt(b.x, b.z) + 1.5 - y, b.z - a.z);

@@ -3,6 +3,7 @@ import { loads } from "./loads.ts";
 import * as grenades from "./grenade.ts";
 import * as world from "./world.ts";
 export { g, grenades, world };
+export { Recorder } from "./replay.ts";
 
 const actorFields =
   "team x y z vx vy vz bufferedJump jumpCharge jumpPace airSeconds yaw pitch eye hp armor dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step runSeconds runLead safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil bombEquipped kitEquipped hasKit".split(

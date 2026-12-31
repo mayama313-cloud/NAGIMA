@@ -22,6 +22,8 @@ export class Room {
       aim: null,
       pending: [],
       ready: false,
+      replayOffset: 0,
+      wantsReplay: false,
       delta: new Delta(),
       last: Date.now(),
       lastTime: 0,
@@ -40,6 +42,14 @@ export class Room {
       if (seat.ws !== ws) return;
       try {
         if (typeof data === "string") {
+          if (data === "replay-v1") {
+            seat.wantsReplay = true;
+            return;
+          }
+          if (data === "replay-next" && seat.replayOffset && this.game?.recording) {
+            this.sendReplay(seat);
+            return;
+          }
           if (this.banning && !seat.confirmed) {
             if (this.seats.length !== 2 || data.length > 128) return;
             const message = JSON.parse(data);
@@ -97,6 +107,18 @@ export class Room {
       this.run();
     }
     return true;
+  }
+  // Only transfer after the last authoritative tick. Bound outstanding
+  // data on slow connections by waiting for each batch acknowledgement.
+  sendReplay(seat) {
+    const { tape, parts } = this.game.recording;
+    const from = seat.replayOffset;
+    if (from && from >= parts.length) return;
+    const batch = parts.slice(from, from + 8);
+    seat.replayOffset = from + batch.length || 1;
+    seat.ws.send(JSON.stringify({ replayBatch: batch.length, tape: from ? undefined : tape }));
+    for (const bytes of batch) seat.ws.send(bytes);
+    this.finishAt = Date.now() + 15000;
   }
   sendLobby(seat) {
     if (seat.ws?.readyState !== 1) return;
@@ -162,6 +184,7 @@ export class Room {
             s.lastTime,
           ),
         );
+        if (s.wantsReplay && this.game.recording && !s.replayOffset) this.sendReplay(s);
       }
     } else {
       this.playing = false;

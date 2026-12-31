@@ -4,7 +4,8 @@ import { drawMap, rubyRP } from "./mapBan.ts";
 import { MapBanUI } from "./mapBanUI.ts";
 import { loads, findLoad } from "./loads.ts";
 import { nadeNames } from "./grenade.ts";
-import { state, p, adr, actors, guns } from "./game.ts";
+import { state, p, actors, guns } from "./game.ts";
+import { resultTable } from "./scoreboard.ts";
 const el = (id: string) => document.getElementById(id)!;
 
 let arena: HTMLIFrameElement | undefined;
@@ -123,25 +124,32 @@ export function showReady(resume: boolean, canCancel = false, onCancel?: () => v
   btn.textContent = "キャンセル（RP変動なし）";
 }
 
-export function showResult(result: Result) {
-  const { before, after, won, penalty, protectedLoss, canceled } = result;
+export function showResult(result?: Result, online = false) {
+  const won = result ? result.won : state.matchWinner === p.team;
   const ourScore = p.team === 1 ? state.t : state.ct;
-  const delta = after - before;
   if (cancelButton) cancelButton.hidden = true;
-  el("rankTitle").textContent = canceled
-    ? "キャンセル ±0 RP"
-    : (won ? "勝利" : "敗北") + " " + (delta > 0 ? "+" : "") + delta + " RP";
-  el("rankDetail").textContent = canceled
+  const mode = result ? "RANKED" : online ? "ONLINE" : "LOCAL";
+  el("rankMode").textContent = mode + "　 /　 5 VS 5　 ·　 爆破";
+  const delta = result ? result.after - result.before : 0;
+  const change = result ? "　" + (delta > 0 ? "+" : "") + delta + " RP" : "";
+  el("rankTitle").textContent = result?.canceled ? "キャンセル ±0 RP" :
+    result?.penalty ? "敗北" + change :
+    (won ? "勝利" : "敗北") + "　" + ourScore + " − " + (state.t + state.ct - ourScore) + change;
+  el("rankDetail").textContent = result?.canceled
     ? mapNames[mapId] + " 1ラウンド目のためRPは減りません"
-    : (penalty ? "中断データを復元できませんでした。離脱ペナルティ −30 RP（降格保護・下限適用）" :
-      mapNames[mapId] + " " + ourScore + " − " + (state.t + state.ct - ourScore) +
-      "  /  " + p.kills + " K " + p.deaths + " D " + Math.round(adr(p)) + " ADR") +
-      (result.roundBonus ? "  /  ラウンド差ボーナス +" + result.roundBonus + " RP" : "") +
-      (protectedLoss ? " 降格保護を使用" : "");
+    : (result?.penalty ? "中断データを復元できませんでした。離脱ペナルティ −30 RP（降格保護・下限適用）" :
+      mapNames[mapId] + "　/　全" + state.round + "ラウンド") +
+      (result?.roundBonus ? "  /  ラウンド差ボーナス +" + result.roundBonus + " RP" : "") +
+      (result?.protectedLoss ? " 降格保護を使用" : "");
+  const teams = el("resultTeams");
+  teams.hidden = !state.matchWinner || !!result?.penalty || !!result?.canceled;
+  if (!teams.hidden) teams.replaceChildren(resultTable(p.team), resultTable(3 - p.team));
   el("rankLoads").hidden = true;
   el("rankPlay").hidden = true;
   el("rankBack").textContent = "タイトルに戻る";
-  el("rankGauge").hidden = false;
+  el("rankGauge").hidden = !result;
+  if (!result) return;
+  const { before, after } = result;
   el("rankScore").textContent = rankAt(after).name + " " + after + " RP";
   // Interpolate absolute RP so promotion fills the old tier, then starts the new one.
   const start = performance.now() + 300;

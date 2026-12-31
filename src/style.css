@@ -622,6 +622,78 @@ output {
 #rankFill { height: 9px; background: linear-gradient(90deg, #f59235, #ffda72); }
 #rankNext { text-align: right; }
 #rankError { color: #ff9980; }
+main:has(#resultTeams:not([hidden])) {
+  justify-content: center;
+  padding: 12px;
+  background: #031017ad;
+}
+main:has(#resultTeams:not([hidden])) > :is(header, footer),
+body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
+#rankPanel:has(#resultTeams:not([hidden])) {
+  width: min(880px, 100%);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  background: #07161df7;
+  border: 1px solid #ffffff26;
+  border-top: 3px solid #ffc451;
+  box-shadow: 0 16px 80px #0008;
+  padding: clamp(16px, 3vh, 32px) clamp(14px, 3vw, 36px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+#rankPanel:has(#resultTeams:not([hidden])) h2 {
+  margin: 8px 0 4px;
+  font-size: clamp(22px, 4vw, 36px);
+}
+#rankDetail { color: #c0d1d8; }
+#rankPanel:has(#resultTeams:not([hidden])) #rankDetail { margin: 0; }
+#rankPanel:has(#resultTeams:not([hidden])) #rankGauge { margin: 16px 0; }
+#rankPanel:has(#resultTeams:not([hidden])) #rankBack {
+  display: block;
+  width: min(100%, 230px);
+  margin: 18px 0 0 auto;
+  text-align: center;
+  background: #ffc451;
+  color: #0b191d;
+}
+#rankPanel:has(#resultTeams:not([hidden])) #rankBack:hover { background: #ffdb88; }
+#rankError:empty { display: none; }
+#resultTeams {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+#resultTeams table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff05;
+  text-align: right;
+  font-size: 15px;
+}
+#resultTeams .allies { --side: #81e4d6; }
+#resultTeams .opponents { --side: #ff9687; }
+#resultTeams caption {
+  color: var(--side);
+  text-align: left;
+  font-size: 16px;
+  font-weight: bold;
+  padding: 0 0 8px;
+  border-bottom: 2px solid currentColor;
+}
+#resultTeams small { display: inline; margin: 0 0 0 10px; font-size: 12px; }
+#resultTeams :is(th, td) {
+  padding: clamp(6px, 1vh, 10px) clamp(6px, 1vw, 12px);
+  border-bottom: 1px solid #ffffff14;
+}
+#resultTeams th:first-child { text-align: left; }
+#resultTeams thead { color: #a5bbc5; font-size: 12px; }
+#resultTeams .self {
+  background: #ffc45118;
+  color: #ffd274;
+  font-weight: bold;
+  box-shadow: inset 3px 0 #ffc451;
+}
 @media (max-width: 980px) {
   .tech { display: none; }
   header { gap: 8px; }
@@ -696,4 +768,64 @@ output {
   #banMaps span, .banActions button { padding: 9px; }
   #banHint { margin-bottom: 12px; }
   .banActions { margin-top: 14px; }
+}
+
+#historyDialog {
+  width: min(1080px, 95vw);
+  height: min(760px, 93dvh);
+  background: #081820;
+  color: #edf5f4;
+  border: 1px solid #58717b;
+  border-top: 3px solid #ffc451;
+  padding: clamp(12px, 3vw, 32px);
+  font-variant-numeric: tabular-nums;
+}
+#historyDialog[open] { display: flex; flex-direction: column; }
+#historyDialog::backdrop { background: #02090dd9; }
+.archiveBar, .transportActions, .transportInfo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.archiveBar h2 { margin: 0 auto 0 0; }
+#historyStatus, #saveStatus { color: #b7cdd4; font-size: 13px; }
+#saveStatus:not(:empty) { display: block; margin-top: 16px; }
+.archiveBody { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; gap: 18px; }
+#historyList, #historyDetail { overflow: auto; scrollbar-color: #977b50 #10232a; }
+#historyList > div { display: flex; margin-bottom: 6px; }
+#historyList button { white-space: pre-line; line-height: 1.8; font-size: 13px; flex: 1; }
+#historyList button:first-child { flex: 0; font-size: 22px; }
+#historyList [aria-pressed=true] { color: #ff6868; }
+#historyDetail { padding: 0 18px 18px; background: #112730; }
+#historyDetail:empty { display:none; }
+#historyDetail div { padding: 6px; border-bottom: 1px solid #ffffff20; }
+#historyDetail .mine, #transport b { color: #ffc451; }
+#historyDetail button { margin: 18px 10px 0 0; }
+#historyDialog iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #07161d; }
+#transport, #watchStatus {
+  position: fixed; z-index: 8; background: #06131cec; padding: 12px 22px;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+#watchStatus { left: 12px; top: 12px; white-space: pre-line; line-height: 1.7; }
+#watchTint.aim::after {
+  content: "+"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font: bold 18px monospace; color: #f2ffec; text-shadow: 0 0 2px black;
+}
+#watchTint { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+#transport { bottom: 0; left: 0; right: 0; border-top: 1px solid #709098; }
+#transport button, #transport select { padding: 8px 12px; }
+#transport .yellow { width: auto; margin: 0; }
+#replayTime, #saveStatus { width: auto; }
+#transport select, #historyMode { width: auto; background: #142d36; }
+.transportActions { justify-content: center; gap: 6px; }
+.transportInfo { color: #aeccd4; font-size: 12px; }
+#replayTime { margin-left: auto; color: white; }
+#seekReplay { display: block; width: 100%; margin: 0 0 8px; accent-color: #ffc451; cursor: ew-resize; }
+#trackMarks { position: relative; height: 31px; margin: 5px 8px 0; }
+#trackMarks span { position: absolute; border-left: 1px solid #adccd9; padding-left: 3px; height: 100%; font-size: 10px; }
+#trackMarks button {
+  position: absolute; bottom: 0; transform: translateX(-50%);
+  background: #ff4343; padding: 0; width: 7px; height: 7px; border-radius: 50%;
+}
+#trackMarks button:hover { background: white; z-index: 1; }
+@media(max-width:760px) {
+  .archiveBody { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  header { flex-wrap: wrap; }
+  #transport button, #transport select { padding: 5px; }
 }

@@ -1,3 +1,4 @@
+import type { Recording } from "./replay.ts";
 import type { Channel, ChatMessage } from "./chat.ts";
 import {
   actors,
@@ -24,6 +25,8 @@ const pose = ({ x, y, z, yaw, pitch }: typeof p) => ({ x, y, z, yaw, pitch });
 const buttons = ["shot", "zoom", "jump", "reload", "pickup", "drop", "toggleLight"] as const;
 const time = () => performance.timeOrigin + performance.now();
 export class Online {
+  recording?: Recording;
+  onReplay = () => {};
   ready = false;
   live = false;
   closed = false;
@@ -133,14 +136,39 @@ export class Online {
       }
       timer = window.setTimeout(send, Math.max(1, next - performance.now()));
     };
-    ws.onopen = send;
+    ws.onopen = () => {
+      ws.send("replay-v1");
+      send();
+    };
+    let transfer: Recording | undefined, remaining = 0;
     ws.onmessage = ({ data }) => {
       if (ws !== this.socket) return;
       const received = performance.now();
       this.receiveMs = received - this.lastPacket;
       this.lastPacket = received;
+      if (typeof data !== "string" && remaining && transfer) {
+        transfer.parts.push(new Uint8Array(data));
+        if (!--remaining) {
+          const bytes = transfer.parts.reduce((n, part) => n + part.length, 0);
+          if (bytes < transfer.tape.bytes) ws.send("replay-next");
+          else {
+            this.recording = transfer;
+            this.onReplay();
+          }
+        }
+        return;
+      }
       if (typeof data === "string") {
         const info = JSON.parse(data);
+        if ("replayBatch" in info) {
+          if (info.tape) transfer = { tape: info.tape, parts: [] };
+          remaining = info.replayBatch;
+          if (!remaining) {
+            this.recording = transfer;
+            this.onReplay();
+          }
+          return;
+        }
         if (info.chat) {
           this.onChat(info.chat);
           return;

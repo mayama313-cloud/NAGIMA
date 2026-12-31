@@ -13,7 +13,7 @@ import {
   cameraPosition,
   c4Age, c4Radius, c4ExpansionTicks,
   network,
-  viewActor,
+  viewActor, replayHooks,
   finisherTicks,
   finisherCutAt,
   actors,
@@ -1017,7 +1017,7 @@ function syncTracers(title: boolean) {
       mesh.visible = false;
       continue;
     }
-    if (mesh.userData.serial !== tracer.serial) {
+    if (mesh.userData.serial !== tracer.serial || replayHooks.viewer) {
       const from = tracer.gun === -1 ? tracer : muzzlePosition(tracer);
       tracerDirection.set(
         tracer.endX - from.x,
@@ -1037,7 +1037,7 @@ function syncTracers(title: boolean) {
       mesh.quaternion.setFromUnitVectors(tracerAxis, tracerDirection.normalize());
       const charge = tracer.gun === -1, width = charge ? 0.055 : 0.015;
       mesh.scale.set(width, width, length);
-      mesh.material = charge ? chargeMaterial : tracerMaterials[tracer.team === p.team ? 0 : 1];
+      mesh.material = charge ? chargeMaterial : tracerMaterials[tracer.team === (replayHooks.viewer ?? p).team ? 0 : 1];
       mesh.userData.serial = tracer.serial;
     }
     mesh.visible = true;
@@ -1605,7 +1605,7 @@ export function draw(title: boolean, seconds: number) {
   } else if (title) {
     cam.position.set(-1, 4.8, 18);
     cam.rotation.set(0.024, -0.13, 0);
-  } else if (viewer !== p) {
+  } else if (viewer !== p || replayHooks.viewer) {
     cam.position.set(viewer.x, viewer.y + viewer.eye, viewer.z);
     cam.rotation.set(viewer.pitch, -viewer.yaw, 0);
   } else {
@@ -1666,7 +1666,7 @@ export function draw(title: boolean, seconds: number) {
     }
     if (a.gun >= 0) ensureWeapon(a.gun);
     b.guns.forEach((model, g) => (model.visible = !holdingItem(a) && !charge?.model.visible && a.gun === g));
-    b.dress(a.team === p.team ? friendly : hostile);
+    b.dress(a.team === viewer.team ? friendly : hostile);
     legPose(drop, a.step, Math.hypot(a.vx, a.vz)).forEach((pose, side) => {
       const [thigh, shin, shoe] = (side ? b.right : b.left).children;
       placeBone(thigh, pose.hip, pose.knee);

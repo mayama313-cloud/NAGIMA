@@ -35,6 +35,34 @@ function place(a, b, distance) {
   });
 }
 
+test("bots wait for progressively less residual spread at longer ranges", t => {
+  setup(t);
+  g.setBotDifficulty(6);
+  Math.random = () => 0.5;
+  const bot = actors[1];
+  for (const gun of [0, 2, 4, g.SMG]) {
+    for (const [distance, expected] of [[8, 0.006], [18, 0.002], [28, 0.001]]) {
+      place(bot, p, distance);
+      Object.assign(bot, { gun, target: p.id, aimTarget: p.id, aimHead: false });
+      bot.ammo[gun] = 10;
+      // Hold each spread long enough to finish aiming, then let it recover.
+      let firedAt;
+      for (const bloom of [0.006, 0.002, 0.001, 0]) {
+        bot.bloom = bloom;
+        for (let i = 0; i < 20 && bot.ammo[gun] === 10; i++) {
+          s.tick++;
+          g.updateBot(bot);
+        }
+        if (bot.ammo[gun] < 10) {
+          firedAt = bloom;
+          break;
+        }
+      }
+      assert.equal(firedAt, expected, g.guns[gun] + " at " + distance + "m");
+    }
+  }
+});
+
 test("first shots after bot acquisition retain a chance to hit and miss at every distance", t => {
   setup(t);
   const bot = actors[1], far = [];

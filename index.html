@@ -28,10 +28,11 @@
         ><span class="tech">LOCAL　 /　128 TICK　 <i></i></span
         ><button id="ranked">ランクマッチ<small id="rating"></small></button>
         <button id="online">オンライン対戦</button>
+        <button id="history">履歴</button>
         <button id="preferences">⚙　設定</button>
       </header>
       <section id="rankPanel" hidden>
-        <div class="over">RANKED　 /　 5 VS 5　 ·　 爆破</div>
+        <div class="over" id="rankMode">RANKED　 /　 5 VS 5　 ·　 爆破</div>
         <h2 id="rankTitle"></h2>
         <p id="rankDetail"></p>
         <section id="rankLoads" hidden aria-labelledby="loadTitle">
@@ -45,7 +46,10 @@
           <div class="rankTrack"><div id="rankFill"></div></div>
           <div id="rankNext"></div>
         </div>
+        <div id="resultTeams" hidden></div>
         <button class="yellow" id="rankPlay">出撃する</button>
+        <output id="saveStatus"></output>
+        <button id="saveReplay" hidden>保存しない</button>
         <button id="rankBack">タイトルに戻る</button>
         <p role="alert" id="rankError"></p>
       </section>
@@ -116,6 +120,7 @@
         <div id="hint"></div>
       </section>
       <section id="settings" hidden>
+        <button id="endDM" hidden>デスマッチを終了</button>
         <h2>設定　/　SETTINGS</h2>
         <label
           >マウス感度<input
@@ -224,6 +229,19 @@
         <button id="banLock" class="yellow" disabled>BANを確定</button>
       </div>
     </dialog>
-    <script type="module" src="/src/main.ts"></script>
+    <dialog id="historyDialog" aria-label="試合履歴">
+      <div class="archiveBar">
+        <h2>試合履歴</h2>
+        <select id="historyMode" aria-label="モード">
+          <option value="">全モード</option><option>爆破</option><option>ランク</option>
+          <option>オンライン</option><option>デスマッチ</option>
+        </select>
+        <label><input type="checkbox" id="onlyHeart"> ♥ お気に入り</label>
+        <button id="historyClose">閉じる</button>
+      </div>
+      <p id="historyStatus" role="status"></p>
+      <div class="archiveBody"><div id="historyList"></div><section id="historyDetail"></section></div>
+    </dialog>
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

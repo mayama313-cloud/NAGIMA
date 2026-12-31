@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <title>凪間 リプレイ記録のFPS比較</title>
+  <style>
+    body {
+      margin: 0;
+      background: #071419;
+      color: white;
+    }
+    output {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      background: #071419e0;
+      padding: 12px;
+      white-space: pre;
+    }
+  </style>
+  <body>
+    <output>準備中…</output>
+    <script type="module">
+      import { draw, resize } from "../src/view.ts";
+      import { start, tick } from "../src/game.ts";
+      import { Recorder } from "../src/replay.ts";
+      const label = document.querySelector("output");
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      window.onresize = resize;
+      async function measure(recording, duration) {
+        let seed = 123;
+        Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+        const recorder = recording ? new Recorder("爆破") : null;
+        start(true, 1);
+        recorder?.capture();
+        let now = await frame(),
+          begin = now,
+          steps = 0,
+          frames = 0;
+        while (now - begin < duration) {
+          if (document.hidden) throw Error("計測中はタブを表示してください");
+          while (steps < Math.floor(((now - begin) * 128) / 1000)) {
+            tick();
+            recorder?.capture();
+            steps++;
+          }
+          draw(false, 0);
+          frames++;
+          now = await frame();
+        }
+        recorder?.finish();
+        return (frames * 1000) / (now - begin);
+      }
+      try {
+        await measure(true, 4000);
+        const runs = [[], []];
+        for (const mode of [0, 1, 1, 0]) {
+          label.textContent =
+            "計測中　" + (mode ? "記録あり" : "記録なし") + "　" + (runs.flat().length + 1) + " / 4";
+          runs[mode].push(await measure(mode, 15000));
+        }
+        const [off, on] = runs.map(([a, b]) => (a + b) / 2);
+        label.textContent =
+          "128 tick / 秒　" +
+          innerWidth +
+          " × " +
+          innerHeight +
+          "　各15秒 × 2\n記録なし " +
+          off.toFixed(2) +
+          " FPS\n記録あり " +
+          on.toFixed(2) +
+          " FPS\n差 " +
+          (on - off).toFixed(2) +
+          " FPS";
+      } catch (error) {
+        label.textContent = error.message;
+      }
+    </script>
+  </body>
+</html>

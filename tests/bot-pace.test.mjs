@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   actors, p, state as s, start, botDifficulty, setBotDifficulty, addMapPing, dt, footstepTuning,
-  botNoiseEvents, enemySightings, jumpChargeSound, stepGain, updateBot, movementTuning,
+  botNoiseEvents, enemySightings, jumpChargeSound, stepGain, updateBot, movementTuning, input, tick,
 } from "../src/game.ts";
 import { clueRisk, slowSpeed } from "../src/botPace.ts";
 import { clearSight } from "../src/world.ts";
@@ -94,7 +94,44 @@ for (const [source, rolls, outcome] of [
       assert.equal(bot.vy > 0, outcome === "jump");
     }
     assert.ok(bot.vx > 0 && bot.vz < 0);
-    if (source !== "expired") assert.ok(Math.abs(Math.hypot(bot.vx, bot.vz) - movementTuning.runSpeed) < 1e-6);
+    if (source !== "expired") {
+      const gain = outcome === "jump" ? movementTuning.airControlGain : 1;
+      assert.ok(Math.abs(Math.hypot(bot.vx, bot.vz) - movementTuning.runSpeed * gain) < 1e-6);
+    }
+  });
+}
+
+for (const [action, vx, vz, jumpPace] of [
+  ["release", 4, 0, 0],
+  ["turn", 4, 0, 0],
+  ["reverse", 0, 4, 0],
+  ["walk jump", 4, 0, movementTuning.walkSpeed],
+  ["crouch jump", 4, 0, movementTuning.crouchSpeed],
+  ["charged turn", 4, 0, movementTuning.runSpeed],
+  ["tagged", 0, 0, 0],
+  ["knife", 0, 0, 0],
+]) {
+  test("air control matches the player on " + action, t => {
+    start(true, 1);
+    Object.assign(s, { count: 2, buyTicks: 0, carrier: -1, bx: 0.5, bz: 11.5 });
+    input.keys.clear();
+    input.taps.clear();
+    t.after(() => input.keys.clear());
+    if (action !== "release") input.keys.add("KeyW");
+    const bot = actors[1];
+    // The bot follows the straight lane north to the bomb. Blindness removes its movement input.
+    for (const a of [p, bot]) Object.assign(a, {
+      team: 1, hp: 100, safe: 0, gun: 2, nade: -1, yaw: 0, eye: 1.6,
+      x: 0.5, z: a === p ? 16.5 : 19.5, y: 0.65, vy: 1, vx, vz, airSeconds: 0.1, jumpPace,
+      blind: action === "release" ? 50 : 0, tag: action === "tagged" ? 28 : 0,
+      knifeEquipped: action === "knife", knifeSwing: action === "knife" ? 10 : 0,
+    });
+    tick();
+    for (const key of ["vx", "vz", "y", "vy", "airSeconds"])
+      assert.ok(Math.abs(bot[key] - p[key]) < 1e-9, key + " " + bot[key] + " vs " + p[key]);
+    if (vx) assert.ok(bot.vx > 0);
+    if (vz) assert.ok(bot.vz > 0);
+    if (jumpPace) assert.ok(Math.hypot(bot.vx, bot.vz) <= jumpPace + 1e-9);
   });
 }
 

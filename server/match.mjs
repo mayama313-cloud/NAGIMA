@@ -3,7 +3,7 @@ import { keys } from "../src/wire.ts";
 const clamp = (x, max) => Math.min(max, Math.max(0, x));
 const poseFields = ["x", "y", "z", "vx", "vz", "yaw", "eye", "step"];
 export function createMatch(map) {
-  const { g, snapshot, grenades, world } = engineFor(map);
+  const { Recorder, g, snapshot, grenades, world } = engineFor(map);
   const { actors, state, network } = g;
   const history = [],
     cues = [];
@@ -14,7 +14,9 @@ export function createMatch(map) {
   g.names[5] = "P2";
   // Build the map's expensive sightline cache before the tick clock starts.
   world.getCtAngles();
+  const recorder = new Recorder("オンライン");
   g.start(true, 1);
+  recorder.capture();
   state.sound = (id, x, y, z, _self, _ally, actor = -1) =>
     cues.push([id, x, y, z, actor]);
   const lag = [];
@@ -143,6 +145,10 @@ export function createMatch(map) {
         for (const seat of seats) control(seat, now);
         g.selectSeat(0);
         g.tick(now);
+        if (!this.recording) {
+          recorder.capture();
+          if (state.matchWinner && !g.escapingC4()) this.recording = recorder.finish();
+        }
         network.moveThisStep = false;
       }
     },
