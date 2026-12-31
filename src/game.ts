@@ -179,16 +179,16 @@ export const knifeStats = {
 };
 export const visionTuning = { playerRange: 32, playerFov: 85 };
 export const botDifficultyProfiles = [
-  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 30, aimRate: 1.6, initialError: 0.34, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.1, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
-  { reactionSeconds: 0.31, scanTicks: 11,viewRange: 35, aimRate: 1.9, initialError: 0.31, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.2, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
-  { reactionSeconds: 0.27, scanTicks: 9,  viewRange: 40, aimRate: 2.3, initialError: 0.28, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.24, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
-  { reactionSeconds: 0.24, scanTicks: 7,  viewRange: 45, aimRate: 2.7, initialError: 0.24, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.28, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
-  { reactionSeconds: 0.20, scanTicks: 5,  viewRange: 50, aimRate: 3.4, initialError: 0.2, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.33, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
-  { reactionSeconds: 0.17, scanTicks: 3,  viewRange: 60, aimRate: 4.4, initialError: 0.14, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.4, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
-  { reactionSeconds: 0.14, scanTicks: 2, viewRange: 63, aimRate: 4.9, initialError: 0.08, tracking: 0.96, prediction: 0.97, aimTolerance: 0.007, headChance: 0.5, hearing: 1.02, noiseError: 0.04, awareness: 1, step: 0.96, crouch: 0.76, walk: 0.96 },
-  { reactionSeconds: 0.12, scanTicks: 1, viewRange: 66, aimRate: 5.4, initialError: 0.02, tracking: 0.97, prediction: 0.98, aimTolerance: 0.006, headChance: 0.61, hearing: 1.04, noiseError: 0.03, awareness: 1, step: 0.97, crouch: 0.80, walk: 0.97 },
-  { reactionSeconds: 0.11, scanTicks: 1, viewRange: 69, aimRate: 5.9, initialError: 0.007, tracking: 0.98, prediction: 0.99, aimTolerance: 0.005, headChance: 0.73, hearing: 1.06, noiseError: 0.02, awareness: 1, step: 0.98, crouch: 0.84, walk: 1.00 },
-  { reactionSeconds: 0.09, scanTicks: 1, viewRange: 72, aimRate: 6.4, initialError: 0.004, tracking: 0.99, prediction: 1, aimTolerance: 0.004, headChance: 0.81, hearing: 1.08, noiseError: 0.01, awareness: 1, step: 0.99, crouch: 0.88, walk: 1.00 },
+  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 30, aimRate: 2.3, initialError: 0.64, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.1, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
+  { reactionSeconds: 0.31, scanTicks: 11,viewRange: 35, aimRate: 2.9, initialError: 0.61, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.2, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
+  { reactionSeconds: 0.27, scanTicks: 9,  viewRange: 40, aimRate: 3.3, initialError: 0.54, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.24, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
+  { reactionSeconds: 0.24, scanTicks: 7,  viewRange: 45, aimRate: 3.7, initialError: 0.45, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.28, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
+  { reactionSeconds: 0.20, scanTicks: 5,  viewRange: 50, aimRate: 4.4, initialError: 0.36, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.33, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
+  { reactionSeconds: 0.17, scanTicks: 3,  viewRange: 60, aimRate: 5.4, initialError: 0.27, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.4, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
+  { reactionSeconds: 0.14, scanTicks: 2, viewRange: 63, aimRate: 5.9, initialError: 0.18, tracking: 0.96, prediction: 0.97, aimTolerance: 0.007, headChance: 0.5, hearing: 1.02, noiseError: 0.04, awareness: 1, step: 0.96, crouch: 0.76, walk: 0.96 },
+  { reactionSeconds: 0.12, scanTicks: 1, viewRange: 66, aimRate: 6.4, initialError: 0.08, tracking: 0.97, prediction: 0.98, aimTolerance: 0.006, headChance: 0.61, hearing: 1.04, noiseError: 0.03, awareness: 1, step: 0.97, crouch: 0.80, walk: 0.97 },
+  { reactionSeconds: 0.11, scanTicks: 1, viewRange: 69, aimRate: 7.9, initialError: 0.03, tracking: 0.98, prediction: 0.99, aimTolerance: 0.005, headChance: 0.73, hearing: 1.06, noiseError: 0.02, awareness: 1, step: 0.98, crouch: 0.84, walk: 1.00 },
+  { reactionSeconds: 0.09, scanTicks: 1, viewRange: 72, aimRate: 8.4, initialError: 0.01, tracking: 0.99, prediction: 1, aimTolerance: 0.004, headChance: 0.81, hearing: 1.08, noiseError: 0.01, awareness: 1, step: 0.99, crouch: 0.88, walk: 1.00 },
 ];
 export const maxBotLevel = botDifficultyProfiles.length;
 export let botDifficulty = 3;
@@ -533,9 +533,12 @@ function chargeJump(a: Actor, crouching: boolean, seconds: number) {
   }
 }
 
+// スーパージャンプ中の移動速度（走りの1.5倍）。通信で誤差が出るので幅を持って比べる
+const superJumpPace = () => movementTuning.runSpeed * 1.5;
+const superJumping = (a: Actor) => Math.abs(a.jumpPace - superJumpPace()) < 0.001;
 function launchJump(a: Actor, pace: number, tuck = false) {
   const charged = a.jumpCharge >= 2;
-  a.jumpPace = charged ? movementTuning.runSpeed : pace;
+  a.jumpPace = charged ? superJumpPace() : pace;
   a.vy = jumpSpeed(a);
   a.apexCrouch = tuck;
   a.apexCrouchUsed = false;
@@ -546,7 +549,7 @@ function launchJump(a: Actor, pace: number, tuck = false) {
 function jumpSpeed(a: Actor) {
   // 連続ジャンプで脚が既に縮んでいる分だけ、踏み切り時に補う。
   const tucked = clamp((1.6 - a.eye) / (1.6 - crouchEye), 0, 1);
-  return (6.2 + 0.4 * tucked) * (a.jumpCharge >= 2 ? 2 : 1);
+  return (6.2 + 0.4 * tucked) * (a.jumpCharge >= 2 ? 1.5 : 1);
 }
 let jumpUntil = -1, jumpDeadline = Infinity;
 // Seat state is switched synchronously inside the room's simulation.
@@ -959,6 +962,12 @@ function emitSound(...args: Parameters<typeof s.sound>) {
 
 function sound(a: Actor, id: number, quiet = false, origin?: Point3) {
   if (predicting) return;
+  // 溜め完了の音は本人だけに聞こえ、ボットにも気づかれない。
+  // オンラインは受け取る側（snapshot.ts）で本人以外の分を捨てる。
+  if (id === jumpChargeSound) {
+    if (network.active || a === p) emitSound(id, a.x, a.y, a.z, true, true, a.id);
+    return;
+  }
   // 持ち替え音はプレイヤーにだけ再生し、ボットの位置情報には使わない。
   if (!quiet && id !== 9) botNoiseEvents.push({
     serial: ++noiseSerial,
@@ -1375,6 +1384,19 @@ export function buyByAlly(price: number, buy: () => boolean) {
   if (!bought) return;
   donor.cash -= price;
   return donor;
+}
+// オンラインの代理購入（サーバーで実行）。code は通常の購入と同じ番号
+export function allyBuy(seat: number, code: number) {
+  selectSeat(seat);
+  try {
+    if (code >= 20 && code < 30) buyByAlly(weaponPrices[code - 20], () => buyWeapon(code - 20));
+    else if (code >= 30 && code < 40) buyByAlly(nadePrices[code - 30], () => buyNade(code - 30));
+    else if (code === 40) buyByAlly(armorPrice, buyArmor);
+    else if (code === 41) buyByAlly(bruteArmorPrice, buyBruteArmor);
+    else if (code === 42) buyByAlly(crackArmorPrice, buyCrackArmor);
+  } finally {
+    selectSeat(0);
+  }
 }
 export function botBuy(a: Actor) {
   const load = findLoad(a.loadId);
@@ -2156,11 +2178,11 @@ function finishThrow(a: Actor) {
 function flashActor(b: Actor, n: Nade) {
   const at = near(n, b), ex = at.x - n.x, ey = at.y + b.eye - n.y, ez = at.z - n.z,
     d = Math.hypot(ex, ey, ez) || 0.01;
-  if (d > 25 || trace(n.x, n.y + 0.1, n.z, ex, ey - 0.1, ez) < 1 ||
+  if (trace(n.x, n.y + 0.1, n.z, ex, ey - 0.1, ez) < 1 ||
       smokeBlocks(n.x, n.y, n.z, b.x, b.y + b.eye, b.z)) return;
   const dot = -(Math.sin(b.yaw) * Math.cos(b.pitch) * ex + Math.sin(b.pitch) * ey -
       Math.cos(b.yaw) * Math.cos(b.pitch) * ez) / d,
-    seconds = (dot > 0.5 ? 3.2 : dot > -0.2 ? 1.6 : 0.3) * (1 - Math.max(0, d - 10) / 20);
+    seconds = (dot > 0.5 ? 3.2 : dot > -0.2 ? 1.6 : 0.3);
   b.blind = Math.max(b.blind, Math.round(seconds * 128) + (mapId === "school" ? 128 : 0));
   if (b !== p) b.target = b.aimTarget = -1;
 }
@@ -2632,7 +2654,7 @@ function airVelocity(a: Actor, x: number, z: number, seconds: number) {
   const length = Math.hypot(x, z), scale = speed / (length || 1);
   // オンラインではプレイヤーが毎秒120回、ボットが128回更新される。
   const step = network.active ? tickMs / 2000 : physicsDt;
-  const gain = a.jumpPace === movementTuning.runSpeed && !a.airSeconds ? 1
+  const gain = superJumping(a) && !a.airSeconds ? 1
     : seconds === step ? movementTuning.airControlGain
     : 1 - (1 - movementTuning.airControlGain) ** (seconds / step);
   const vx = a.vx + (x * scale - a.vx) * gain;
@@ -2988,7 +3010,9 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
       a.vy = 0;
     }
     if (a.y <= floor) {
-      if (a.airSeconds > 0.3 + 1e-6 && a.vy < -3) sound(a, 10);
+      // スーパージャンプの着地音は周りに出さない
+      if (a.airSeconds > 0.3 + 1e-6 && a.vy < -3 && !(superJumping(a) && (network.active || a !== p)))
+        sound(a, 10);
       a.vy = 0;
       a.y = floor;
       a.apexCrouch = false;
@@ -4461,7 +4485,7 @@ function ownFlashBurst(a: Actor) {
       n.landTick = s.tick;
     }
     // 爆発まで1秒を切ったら振り向き始める
-    if (n.land.ticks - (s.tick - n.landTick!) <= 128 && Math.hypot(n.land.x - a.x, n.land.z - a.z) <= 26)
+    if (n.land.ticks - (s.tick - n.landTick!) <= 128)
       return n.land;
   }
 }

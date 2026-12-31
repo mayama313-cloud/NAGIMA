@@ -150,7 +150,7 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
   for (let i = 0; i < sounds; i++) {
     const cue = cues[i];
     const [sound, x, y, z, actor] = [0, 1, 2, 3, 4].map((j) => num(cue?.[j]));
-    if (source && (actor === id || ![5, 12, 13, 14].includes(sound)))
+    if (source && (actor === id || ![5, 12, 13, 14, g.jumpChargeSound].includes(sound)))
       s.sound(
         sound,
         x,

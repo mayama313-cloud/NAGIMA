@@ -175,7 +175,21 @@ export class Room {
           seat.expected++;
         }
       }
+      // 代理購入（100 + 購入番号）はここで処理し、ゲーム本体には渡さない
+      const allyAcks = new Map();
+      for (const seat of this.seats) {
+        const events = seat.command.events;
+        if (!events.some((e) => e.kind >= 100)) continue;
+        for (const e of events) {
+          if (e.kind < 100 || e.id <= (seat.allyAck ?? 0)) continue;
+          this.game.g.allyBuy(seat.id, e.kind - 100);
+          seat.allyAck = e.id;
+        }
+        allyAcks.set(seat, seat.allyAck);
+        seat.command = { ...seat.command, events: events.filter((e) => e.kind < 100) };
+      }
       this.game.step(this.seats, now);
+      for (const [seat, id] of allyAcks) seat.ack = Math.max(seat.ack, id);
       // 受け手の補間が揺れないように、実行した時刻ではなく予定の時刻を付ける
       const stamp = this.next;
       this.chat?.update(now);

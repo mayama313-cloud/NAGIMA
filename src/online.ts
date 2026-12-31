@@ -253,7 +253,8 @@ export class Online {
       this.events = this.events.filter((e) => e.id > packet.ack);
       const old = pose(p),
         round = s.round,
-        cash = p.cash;
+        cash = p.cash,
+        gear = [p.primaryGun, p.sideGun, p.armor, p.nade].join();
       snapshot(p.id, [], packet.values);
       const reset = !this.live || s.round !== round;
       if (reset || s.end || s.matchWinner) mapPings.length = 0;
@@ -295,7 +296,7 @@ export class Online {
           `受信 ${this.receiveMs.toFixed(1)} ms  tick ${this.tickInterval.toFixed(1)} ms\n` +
           `補正 ${(1000 * this.correction).toFixed(2)} mm`,
       );
-      if (cash !== p.cash) this.onPurchase();
+      if (cash !== p.cash || gear !== [p.primaryGun, p.sideGun, p.armor, p.nade].join()) this.onPurchase();
     };
     ws.onclose = (e) => {
       clearTimeout(timer);

@@ -1,12 +1,6 @@
-import { setupHistory, offerSave, RankedHistory } from "./history.ts";
-import { Recorder } from "./replay.ts";
-let recorder: Recorder | undefined;
-let rankHistory: RankedHistory | undefined;
-let restoring: Promise<void> | undefined;
 import { findLoad } from "./loads.ts";
 import { RankedMatch, readRank } from "./ranked.ts";
 import { setupTitle, inArena, showReady, showResult, showLoadChoices } from "./rankUI.ts";
-import { formatKd, sortByKills } from "./scoreboard.ts";
 import { Online } from "./online.ts";
 let online: Online | undefined;
 import { latency } from "./latency.ts";
@@ -42,7 +36,7 @@ import {
   bruteArmorPrice,
   buyCrackArmor,
   crackArmorPrice,
-  inBuyZone, canShop,
+  inBuyZone,
   isPrimary,
   shotgunCone,
   aimedDroppedWeapon,
@@ -114,7 +108,6 @@ for (let level = 1; level <= botLevelNames.length; level++)
 const ranked = window.parent !== window && new URLSearchParams(location.search).has("ranked");
 let match: RankedMatch | undefined;
 let running = false,
-  resultOpen = false,
   started = false,
   bomb = false,
   team = 1,
@@ -129,7 +122,6 @@ function size() {
 size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
-  el("endDM").hidden = !started || s.bomb || !!online || ranked || resultOpen;
   releaseShortcutLock();
   if (online && !show) {
     home.hidden = settings.hidden = shopPanel.hidden = true;
@@ -238,10 +230,8 @@ function enter(code: string, create = false) {
   if (create) {
     try { rp = readRank().rp; } catch { /* 保存データがなくても通常の部屋は作成できる。 */ }
   }
-  el("history").hidden = true;
   online = new Online(code, token, create, toxicEnabled(), rp);
   online.onChat = chat.receive;
-  online.onReplay = receiveReplay;
   online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
   el("ready").onclick = lockGame;
 }
@@ -286,23 +276,10 @@ shopButton("buy-ak", "buy-quarten", "Quarten");
 shopButton("buy-awp", "buy-boriiik", guns[BORIIIK]);
 nadeNames.forEach((name, type) => shopButton("buy-brute", "buy-nade" + type, name));
 shopButton("buy-brute", "buy-crack", "クラックアーマー");
-const shopArmor = [
-  { id: "buy-armor", name: "アーマー", value: 50, price: armorPrice, command: 40, buy: buyArmor },
-  { id: "buy-brute", name: "ブルートアーマー", value: 100, price: bruteArmorPrice, command: 41, buy: buyBruteArmor },
-  { id: "buy-crack", name: "クラックアーマー", value: 125, price: crackArmorPrice, command: 42, buy: buyCrackArmor },
-].map(item => {
-  const button = el(item.id) as HTMLButtonElement;
-  const group = document.createElement("div"), request = document.createElement("button");
-  group.className = "armorChoices";
-  request.className = "allyRequest";
-  request.id = item.id + "-ally";
-  group.append(button, request);
-  return { ...item, button, group, request };
-});
 // 購入画面を「武器」「アーマー」「投げもの」に分けて並べ直す
 const shopGroups: [string, string[]][] = [
   ["武器", ["buy-pistol", "buy-deagle", "buy-smg", "buy-birdstone", "buy-m4", "buy-ak", "buy-quarten", "buy-boriiik", "buy-awp"]],
-  ["アーマー", shopArmor.map(item => item.id)],
+  ["アーマー", ["buy-armor", "buy-brute", "buy-crack"]],
   ["投げもの（1ラウンドに1つ購入）", nadeNames.map((_, type) => "buy-nade" + type)],
 ];
 const shopRoot = document.createElement("div");
@@ -315,7 +292,7 @@ for (const [title, ids] of shopGroups) {
   heading.textContent = title;
   heading.style.cssText = "margin:0 0 4px;font-size:14px;text-align:left";
   items.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px";
-  items.append(...ids.map(id => shopArmor.find(item => item.id === id)?.group ?? el(id)));
+  items.append(...ids.map(el));
   section.append(heading, items);
   shopRoot.append(section);
 }
@@ -351,38 +328,21 @@ function refreshShopTeam() {
   }
   for (; i < shopRows.length; i++) shopRows[i].row.hidden = true;
 }
-// オンラインは味方の代理購入に未対応
-const shortLabel = (price: number) =>
-  " " + dollars(price - p.cash) + "不足" + (!online && allyDonor(price) ? "・右クリックで味方が購入" : "");
-function setPurchaseState(button: HTMLButtonElement, price: number, owned: boolean) {
-  const allyOnly = !online && p.cash < price && !!allyDonor(price);
-  button.disabled = !canShop() || owned || (p.cash < price && !allyOnly);
-  button.classList.toggle("allyOnly", !button.disabled && allyOnly);
-}
+const canAfford = (price: number) => p.cash >= price || !!allyDonor(price);
+const shortLabel = (price: number) => allyDonor(price) ? " 右クリックで味方が購入" : " 資金不足";
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
   el("shopBalance").textContent = loadLabel(p) + " / 所持金 " + dollars(p.cash);
   refreshShopTeam();
-  for (const { id, name, value, price, button, group, request } of shopArmor) {
-    group.hidden = button.hidden = !loadAllows(p, "armor", value);
-    const owned = p.armor >= value;
-    setPurchaseState(button, price, owned);
-    const donor = !online && allyDonor(price);
-    request.hidden = group.hidden || !!online || owned;
-    request.disabled = !canShop() || !donor;
-    request.textContent = donor ? names[donor.id] + " に頼む" : "支払える味方なし";
-    request.setAttribute("aria-label", name + "を" + request.textContent);
-    el(id + "-detail").textContent = dollars(price) + (owned
-      ? " 装備済み (AR " + p.armor + ")"
-      : " AR " + value + (p.cash < price ? shortLabel(price) : " (購入後 " + dollars(p.cash - price) + ")"));
-  }
+  for (const [id, value] of [["buy-armor", 50], ["buy-brute", 100], ["buy-crack", 125]] as const)
+    el(id).hidden = !loadAllows(p, "armor", value);
   el("shopStatus").textContent = message;
   for (const item of shopWeapons) {
     const price = weaponPrices[item.gun],
       owned = p.primaryGun === item.gun || p.sideGun === item.gun,
       button = el(item.id) as HTMLButtonElement;
     button.hidden = !loadAllows(p, "weapons", item.gun);
-    setPurchaseState(button, price, owned);
+    button.disabled = !s.buyTicks || !canAfford(price) || owned;
     el(item.id + "-detail").textContent = owned
       ? dollars(price) + " 所持中"
       : p.cash < price
@@ -392,7 +352,7 @@ function refreshShop(message = "") {
   nadePrices.forEach((price, type) => {
     const button = el("buy-nade" + type) as HTMLButtonElement;
     button.hidden = !loadAllows(p, "nades", type);
-    setPurchaseState(button, price, p.nade >= 0 || p.nadeBought);
+    button.disabled = !s.buyTicks || !canAfford(price) || p.nade >= 0 || p.nadeBought;
     el("buy-nade" + type + "-detail").textContent = p.nade === type
       ? dollars(price) + " 所持中"
       : p.nadeBought
@@ -405,38 +365,57 @@ function refreshShop(message = "") {
   });
   for (const section of shopRoot.querySelectorAll("section"))
     section.hidden = !section.querySelector("button:not([hidden])");
+  (el("buy-crack") as HTMLButtonElement).disabled =
+    !s.buyTicks || !canAfford(crackArmorPrice) || p.armor >= 125;
+  el("buy-crack-detail").textContent = p.armor >= 125
+    ? dollars(crackArmorPrice) + " 装備済み (AR 125)"
+    : p.cash < crackArmorPrice
+      ? dollars(crackArmorPrice) + shortLabel(crackArmorPrice)
+      : dollars(crackArmorPrice) + " AR 125 (購入後 " + dollars(p.cash - crackArmorPrice) + ")";
+  const armorButton = el("buy-armor") as HTMLButtonElement;
+  armorButton.disabled = !s.buyTicks || !canAfford(armorPrice) || p.armor >= 50;
+  (el("buy-brute") as HTMLButtonElement).disabled =
+    !s.buyTicks || !canAfford(bruteArmorPrice) || p.armor >= 100;
+  el("buy-brute-detail").textContent = p.armor >= 100
+    ? dollars(bruteArmorPrice) + " 装備済み (AR 100)"
+    : p.cash < bruteArmorPrice
+      ? dollars(bruteArmorPrice) + shortLabel(bruteArmorPrice)
+      : dollars(bruteArmorPrice) + " AR 100 (購入後 " + dollars(p.cash - bruteArmorPrice) + ")";
+  el("buy-armor-detail").textContent = p.armor >= 50
+    ? dollars(armorPrice) + " 装備済み (AR " + p.armor + ")"
+    : p.cash < armorPrice
+      ? dollars(armorPrice) + shortLabel(armorPrice)
+      : dollars(armorPrice) + " AR 50 (購入後 " + dollars(p.cash - armorPrice) + ")";
 }
-function bindPurchase(id: string, price: number, name: string, command: number, buy: () => boolean) {
-  const button = el(id);
-  button.onclick = () => {
-    if (!s.buyTicks) return refreshShop("購入時間終了");
-    if (!p.hp) return refreshShop("死亡中は購入できません");
-    if (!inBuyZone(p)) return refreshShop("購入エリアに戻ってください");
-    if (p.cash < price) return refreshShop(name + "（" + dollars(price) + "）" + shortLabel(price));
-    if (online) return online.queue(command);
-    if (buy()) return refreshShop(name + " を購入しました");
-    refreshShop();
-    el("shopStatus").textContent = button.hidden
-      ? "このロードでは購入できません"
-      : name + " " + el(id + "-detail").textContent;
-  };
-  const request = () => {
-    if (online) return refreshShop("味方の代理購入はオンラインでは使えません");
+nadeNames.forEach((name, type) => {
+  el("buy-nade" + type).onclick = () =>
+    online ? online.queue(30 + type) : refreshShop(buyNade(type) ? name + " を購入しました" : "購入できません");
+});
+for (const item of shopWeapons)
+  el(item.id).onclick = () =>
+    online ? online.queue(20 + item.gun) : refreshShop(buyWeapon(item.gun) ? guns[item.gun] + " を購入しました" : "購入できません");
+el("buy-crack").onclick = () =>
+  online ? online.queue(42) : refreshShop(buyCrackArmor() ? "クラックアーマーを購入しました" : "購入できません");
+el("buy-brute").onclick = () =>
+  online ? online.queue(41) : refreshShop(buyBruteArmor() ? "ブルートアーマーを購入しました" : "購入できません");
+el("buy-armor").onclick = () =>
+  online ? online.queue(40) : refreshShop(buyArmor() ? "アーマーを購入しました" : "購入できません");
+// 右クリック：お金がある味方に代わりに買ってもらう
+// code は左クリックの購入で送る番号と同じ。オンラインは +100 で代理購入になる
+function onAllyBuy(id: string, code: number, price: number, name: string, buy: () => boolean) {
+  el(id).oncontextmenu = event => {
+    event.preventDefault();
+    if (online) return online.queue(100 + code);
     const donor = buyByAlly(price, buy);
     refreshShop(donor ? names[donor.id] + " が" + name + "を買ってくれました" : "味方に代理購入してもらえません");
   };
-  button.oncontextmenu = event => {
-    event.preventDefault();
-    request();
-  };
-  return request;
 }
 for (const item of shopWeapons)
-  bindPurchase(item.id, weaponPrices[item.gun], guns[item.gun], 20 + item.gun, () => buyWeapon(item.gun));
-nadeNames.forEach((name, type) =>
-  bindPurchase("buy-nade" + type, nadePrices[type], name, 30 + type, () => buyNade(type)));
-for (const item of shopArmor)
-  item.request.onclick = bindPurchase(item.id, item.price, item.name, item.command, item.buy);
+  onAllyBuy(item.id, 20 + item.gun, weaponPrices[item.gun], guns[item.gun], () => buyWeapon(item.gun));
+nadeNames.forEach((name, type) => onAllyBuy("buy-nade" + type, 30 + type, nadePrices[type], name, () => buyNade(type)));
+onAllyBuy("buy-armor", 40, armorPrice, "アーマー", buyArmor);
+onAllyBuy("buy-brute", 41, bruteArmorPrice, "ブルートアーマー", buyBruteArmor);
+onAllyBuy("buy-crack", 42, crackArmorPrice, "クラックアーマー", buyCrackArmor);
 const moveKeys = [
   "KeyW", "KeyA", "KeyS", "KeyD",
   "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
@@ -675,6 +654,9 @@ function drawBigMap() {
   text("左クリックを押したまま 上：行け／下：警戒  M：閉じる",
     cx, top + size + 22, white, small, "center");
 }
+function formatKd(kills: number, deaths: number) {
+  return deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
+}
 function formatWeapon(a: (typeof actors)[number]) {
   const active = a.knifeEquipped ? "KNIFE" : guns[a.gun];
   const extras: string[] = [];
@@ -738,7 +720,7 @@ function drawTeamTable(
     }
     text(String(a.kills), colK, y + 24, alive ? white : "#9cb0ba", small, "center");
     text(String(a.deaths), colD, y + 24, alive ? white : "#9cb0ba", small, "center");
-    text(formatKd(a), colKd, y + 24, alive ? white : "#9cb0ba", small, "center");
+    text(formatKd(a.kills, a.deaths), colKd, y + 24, alive ? white : "#9cb0ba", small, "center");
     text(adr(a).toFixed(1), colAdr, y + 24, alive ? gold : "#cfa556", small, "center");
     if (s.bomb) {
       const cash = isAlly ? a.cash : a.roundStartCash;
@@ -752,6 +734,17 @@ function drawTeamTable(
     } else if (isAlly) {
       text(formatWeapon(a), right, y + 24, alive ? "#7dffb3" : "#7fa38e", small, "right");
     }
+  });
+}
+function sortByKills(list: (typeof actors)[number][]) {
+  return [...list].sort((a, b) => {
+    if (b.kills !== a.kills) return b.kills - a.kills;
+    const adrDiff = adr(b) - adr(a);
+    if (Math.abs(adrDiff) > 1e-6) return adrDiff;
+    const kdA = a.deaths === 0 ? a.kills : a.kills / a.deaths;
+    const kdB = b.deaths === 0 ? b.kills : b.kills / b.deaths;
+    if (kdB !== kdA) return kdB - kdA;
+    return a.id - b.id;
   });
 }
 function drawStatsOverlay() {
@@ -877,7 +870,6 @@ function handleCancelMatch() {
   options(false);
   try {
     showResult(match.cancel());
-    void rankHistory?.clear();
   } catch {
     saveError();
   }
@@ -907,7 +899,7 @@ document.addEventListener("fullscreenchange", syncShortcutLock);
 // 全画面でない時や未対応ブラウザでは Ctrl+W を止められないので、閉じる前に確認を出す
 let leavingOnPurpose = false;
 window.addEventListener("beforeunload", (e) => {
-  if (!started || resultOpen || match?.finished || leavingOnPurpose) return;
+  if (!started || match?.finished || leavingOnPurpose) return;
   e.preventDefault();
   e.returnValue = "";
 });
@@ -977,7 +969,7 @@ document.addEventListener("pointerlockchange", async () => {
   resetInput();
   menu.hidden = running;
   music(!running);
-  if (resultOpen || (ranked && (!match || match.finished || p.loadId === ""))) {
+  if (ranked && (!match || match.finished || p.loadId === "")) {
     if (running) document.exitPointerLock();
     return;
   }
@@ -992,9 +984,7 @@ document.addEventListener("pointerlockchange", async () => {
     if (!online && (!started || changed)) {
       s.primary = first;
       s.side = second;
-      recorder = new Recorder(bomb ? "爆破" : "デスマッチ");
       start(bomb, team);
-      recorder.capture();
       chat.reset();
       started = true;
       prepared = false;
@@ -1179,7 +1169,7 @@ document.addEventListener("keydown", (e) => {
     }
   }
   if (!running) {
-    if (!resultOpen && e.code === "Escape" && el("lobby").hidden) options(false);
+    if (e.code === "Escape" && el("lobby").hidden) options(false);
     return;
   }
   if (!active(e)) return;
@@ -1728,69 +1718,29 @@ function overlay() {
     }
   }
 }
-let transferTimeout = 0;
-function receiveReplay() {
-  if (!resultOpen || !online?.recording) return;
-  clearTimeout(transferTimeout);
-  offerSave(online.recording, p.id);
-}
-el("endDM").onclick = () => {
-  if (started && !s.bomb && !ranked && !online && !resultOpen) finishMatch();
-};
-function finishMatch() {
-  resultOpen = true;
-  running = shop = backgroundSimulation = false;
-  resetInput();
-  chat.reset();
-  scope.style.display = "none";
-  c.clearRect(0, 0, hud.width, hud.height);
-  if (document.pointerLockElement) document.exitPointerLock();
-  menu.hidden = false;
-  options(false);
-  home.hidden = el("lobby").hidden = true;
-  el("rankPanel").hidden = false;
-  try {
-    showResult(match?.finish(), !!online);
-    if (!s.bomb) {
-      el("rankMode").textContent = "LOCAL　 /　 FFA";
-      el("rankTitle").textContent = "デスマッチ終了";
-      el("rankDetail").textContent = mapNames[mapId] + "　K " + p.kills + "　KD " + formatKd(p);
-    }
-  } catch (error) {
-    if (!match) throw error;
-    saveError();
-  }
-  if (recorder) {
-    void rankHistory?.clear();
-    offerSave(recorder.finish(), p.id);
-    recorder = undefined;
-  } else if (online) {
-    const back = el("rankBack") as HTMLButtonElement;
-    back.disabled = true;
-    el("saveStatus").textContent = "サーバーの記録を受信中…";
-    transferTimeout = window.setTimeout(() => {
-      back.disabled = false;
-      el("saveStatus").textContent = "記録を受信できませんでした。サーバーのバージョンと接続をご確認ください。";
-    }, 30000);
-    receiveReplay();
-  }
-  el("rankBack").focus({ preventScroll: true });
-}
 function simulate() {
-  if (resultOpen) return;
-  // オンラインではメニューを開いている間も試合が進む。
-  if (online?.live && s.matchWinner && !escapingC4()) return finishMatch();
   if (!running && !backgroundSimulation) return;
   const now = performance.now();
   acc += Math.min(125, now - last);
   last = now;
   while (acc >= dt * 1000) {
-    if (!online) {
-      tick(now);
-      recorder?.capture();
+    if (!online) tick(now);
+    if (match && s.matchWinner) {
+      running = shop = backgroundSimulation = false;
+      resetInput();
+      chat.reset();
+      scope.style.display = "none";
+      c.clearRect(0, 0, hud.width, hud.height);
+      if (document.pointerLockElement) document.exitPointerLock();
+      menu.hidden = false;
+      options(false);
+      try {
+        showResult(match.finish());
+      } catch {
+        saveError();
+      }
+      return;
     }
-    // 爆風が通り過ぎてから最終デス数を確定する。
-    if (!online && s.matchWinner && !escapingC4()) return finishMatch();
     if (match && s.tick % 256 === 0) checkpoint();
     // スポーンから離れたら、購入画面を閉じてゲームに戻る
     if (shop && !shopPanel.hidden && s.buyTicks > 0 && !inBuyZone(p)) {
@@ -1849,7 +1799,7 @@ function dmrScope() {
   c.restore();
 }
 function frame(now: number) {
-  if (inArena() || preparing || (el("historyDialog") as HTMLDialogElement).open) {
+  if (inArena() || preparing) {
     requestAnimationFrame(frame);
     return;
   }
@@ -1908,17 +1858,16 @@ function checkpoint() {
   try {
     match.save();
     el("rankError").textContent = "";
-    if (!restoring && recorder) return rankHistory?.save(recorder);
   } catch {
     saveError();
   }
 }
 if (ranked) {
-  home.hidden = el("ranked").hidden = el("online").hidden = el("history").hidden = true;
+  home.hidden = el("ranked").hidden = el("online").hidden = true;
   el("rankPanel").hidden = false;
   let selection = "";
   el("rankPlay").onclick = () => {
-    if (restoring || !match || match.finished) return;
+    if (!match || match.finished) return;
     if (p.loadId === "") {
       try {
         if (!match.selectLoad(selection)) return;
@@ -1930,10 +1879,9 @@ if (ranked) {
     }
     lockGame();
   };
-  el("rankBack").onclick = async () => {
+  el("rankBack").onclick = () => {
     backgroundSimulation = false;
-    await restoring;
-    await checkpoint();
+    checkpoint();
     window.parent.postMessage("rankExit", location.origin);
   };
   window.addEventListener("pagehide", checkpoint);
@@ -1943,19 +1891,7 @@ if (ranked) {
   try {
     const data = readRank();
     const session = new RankedMatch(data);
-    recorder = new Recorder("ランク");
     const result = session.begin(data);
-    if (!result) {
-      recorder.capture();
-      rankHistory = new RankedHistory(session.ticket.id);
-      if (data.active) {
-        const play = el("rankPlay") as HTMLButtonElement;
-        restoring = rankHistory.resume(recorder).finally(() => {
-          restoring = undefined;
-          play.disabled = p.loadId === "" && !selection;
-        });
-      }
-    }
     match = session;
     if (result) showResult(result);
     else {
@@ -1963,23 +1899,8 @@ if (ranked) {
       chat.reset();
       showReady(!!data.active && p.loadId !== "", session.canCancel(), handleCancelMatch);
       if (p.loadId === "") showLoadChoices(id => { selection = id; });
-      if (restoring) (el("rankPlay") as HTMLButtonElement).disabled = true;
     }
   } catch {
     saveError();
   }
-} else {
-  el("rankBack").onclick = () => {
-    if (online) return el("leaveRoom").click();
-    el("saveReplay").onclick = null;
-    el("saveReplay").hidden = true;
-    el("saveStatus").textContent = "";
-    resultOpen = started = prepared = false;
-    el("resultTeams").hidden = true;
-    options(false);
-    choose(bomb, team);
-    el("play").focus();
-  };
-  el("history").hidden = !!room;
-  if (!room) { setupTitle(music); setupHistory(music); }
-}
+} else if (!room) setupTitle(music);
