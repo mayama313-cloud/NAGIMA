@@ -159,6 +159,12 @@ export class Room {
       // Exactly one command per seat per tick. When the queue runs dry
       // retain the held controls and leave the input acknowledgement alone.
       for (const seat of this.seats) {
+        // 溜まった入力は、1tickに1つずつ余分に捨てて遅れを解消する。
+        // 未処理の操作（events）は後の入力にも含まれるので失われない。
+        if (seat.pending.length > 4) {
+          seat.pending.shift();
+          seat.expected = Math.max(seat.expected, seat.pending[0].seq);
+        }
         const head = seat.pending[0];
         if (head && head.seq <= seat.expected) {
           seat.command = seat.pending.shift();
@@ -213,7 +219,8 @@ export class Room {
       return;
     }
     this.next = playing ? this.next + tickMs : now + 100;
-    if (this.next <= now) this.next = now + 1;
+    // タイマーが少し遅れても tick を捨てず、すぐ次を実行して追いつく
+    if (this.next < now - 100) this.next = now + 1;
     this.timer = setTimeout(this.run, Math.max(1, this.next - Date.now()));
   };
 }
