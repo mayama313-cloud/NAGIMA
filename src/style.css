@@ -823,6 +823,7 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
   position: absolute; bottom: 0; transform: translateX(-50%);
   background: #ff4343; padding: 0; width: 7px; height: 7px; border-radius: 50%;
 }
+#trackMarks button.mine { background: #ffdf32; }
 #trackMarks button:hover { background: white; z-index: 1; }
 @media(max-width:760px) {
   .archiveBody { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }

@@ -1981,5 +1981,5 @@ if (ranked) {
     el("play").focus();
   };
   el("history").hidden = !!room;
-  if (!room) { setupTitle(music); setupHistory(); }
+  if (!room) { setupTitle(music); setupHistory(music); }
 }

@@ -15,6 +15,8 @@ export type ReplayEvent = {
   victim?: number;
 };
 export type Tape = {
+  // Older recordings (and the prefix of resumed V1 matches) have no sound section.
+  audioFrom?: number;
   version: number;
   map: typeof mapId;
   mode: Mode;
@@ -32,6 +34,7 @@ export type Tape = {
   error?: string;
 };
 export type Recording = { tape: Tape; parts: Uint8Array[] };
+export type SoundCue = { frame: number; id: number; actor: number; x: number; y: number; z: number };
 
 // V1 layout is independent of the network packet and object property order.
 // Integer fields are exact. Positions use mm and angles use 1/10000 radians.
@@ -72,9 +75,11 @@ export class Recorder {
   private last = 0;
   private holes = 0;
   private data = new Uint8Array(page);
+  private sounds: number[] = [];
   private pos = 0;
   constructor(mode: Mode) {
     this.tape = {
+      audioFrom: 0,
       version: 1,
       map: mapId,
       mode,
@@ -89,6 +94,11 @@ export class Recorder {
       t: 0,
       ct: 0,
       bytes: 0,
+    };
+    g.replayHooks.sound = (id, x, y, z, _self, _ally, actor = -1) => {
+      if (this.tape.error) return;
+      // Low four bits encode the actor (0 = world), sound -1 stops a reload.
+      this.sounds.push((id + 1) * 16 + actor + 1, Math.round(x * 100), Math.round(y * 100), Math.round(z * 100));
     };
     g.replayHooks.event = (kind, actor, item, victim) => {
       if (!this.tape.error) this.tape.events.push({ tick: g.state.tick, kind, actor, item, victim });
@@ -165,6 +175,9 @@ export class Recorder {
       for (const row of list) this.fields(row, keys);
     }
     this.write(0);
+    this.write(this.sounds.length / 4);
+    for (const n of this.sounds) this.write((n << 1) ^ (n >> 31));
+    this.sounds.length = 0;
   }
   // Full pages never change. Persist only new pages plus the unfinished tail
   // alongside the ranked checkpoint, without copying the entire match.
@@ -190,6 +203,8 @@ export class Recorder {
     )
       return false;
     this.tape = t;
+    t.audioFrom ??= t.frames;
+    this.sounds.length = 0;
     this.parts = parts;
     this.prev = saved.prev;
     this.holes = saved.holes;
@@ -198,6 +213,7 @@ export class Recorder {
     return true;
   }
   finish(): Recording {
+    g.replayHooks.sound = undefined;
     g.replayHooks.event = undefined;
     const t = this.tape;
     t.scores = g.actors
@@ -221,6 +237,7 @@ export class Reader {
   private offsets: number[] = [];
   private zoom: number[] = [];
   frame = -1;
+  readonly sounds: SoundCue[] = [];
   constructor(t: Tape, data: Uint8Array) {
     if (t.version !== 1) throw Error("未対応のリプレイ形式 v" + t.version);
     if (t.map !== mapId) throw Error("記録されたマップを読み込めません");
@@ -240,13 +257,23 @@ export class Reader {
     }
     throw Error("記録が破損しています");
   }
-  private delta(sign: number) {
+  private signed() {
+    const n = this.read();
+    return (n >>> 1) ^ -(n & 1);
+  }
+  private delta(sign: number, collect = false) {
     let i = -1;
     for (let gap = this.read(); gap; gap = this.read()) {
       i += gap;
       if (i < 0 || i > 2000000) throw Error("不正な記録です");
-      const d = this.read();
-      this.values[i] = (this.values[i] || 0) + sign * ((d >>> 1) ^ -(d & 1));
+      this.values[i] = (this.values[i] || 0) + sign * this.signed();
+    }
+    if (sign < 0 || this.frame < (this.tape.audioFrom ?? Infinity)) return;
+    const count = this.read();
+    if (count < 0 || count > 4096) throw Error("音の記録が不正です");
+    for (let j = 0; j < count; j++) {
+      const code = this.signed(), x = this.signed() / 100, y = this.signed() / 100, z = this.signed() / 100;
+      if (collect) this.sounds.push({ frame: this.frame, id: (code >> 4) - 1, actor: (code & 15) - 1, x, y, z });
     }
   }
   private get() {
@@ -255,9 +282,18 @@ export class Reader {
   private fields(row: any, keys: string[]) {
     for (const k of keys) row[k] = flags.has(k) ? !!this.get() : this.get() / (scale[k] || 1);
   }
-  seek(frame: number, seat: number) {
+  seek(frame: number, seat: number, forwardAudio = false) {
+    this.sounds.length = 0;
     frame = Math.min(this.tape.frames - 1, Math.max(0, Math.trunc(frame)));
     const key = Math.floor(frame / block);
+    // A continuous step can straddle two keys. Never collect events during a seek or a stall.
+    const collect = forwardAudio && frame > this.frame && frame - this.frame <= hz / 4;
+    if (collect && this.frame >= 0 && this.frame < key * block) {
+      while (this.frame < key * block - 1) {
+        this.frame++;
+        this.delta(1, true);
+      }
+    }
     if (key !== Math.floor(this.frame / block)) {
       this.frame = key * block - 1;
       this.pos = this.tape.keys[key];
@@ -265,7 +301,7 @@ export class Reader {
     }
     while (this.frame < frame) {
       this.offsets[++this.frame % block] = this.pos;
-      this.delta(1);
+      this.delta(1, collect);
     }
     while (this.frame > frame) {
       const at = this.offsets[this.frame-- % block];

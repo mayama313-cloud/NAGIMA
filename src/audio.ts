@@ -291,7 +291,7 @@ export function stopReloadSound(actorId?: number) {
   }
 }
 
-let foot = 1;
+let foot = 1, soundRate = 1;
 
 s.sound = (
   id: number,
@@ -417,7 +417,7 @@ s.sound = (
       : 0;
 
   src.playbackRate.value =
-    (1 + pitch) * (id === smgSound ? 1.28 : id === boriiikSound ? 1.18 : ally && step && !self ? 1.12 : 1);
+    soundRate * (1 + pitch) * (id === smgSound ? 1.28 : id === boriiikSound ? 1.18 : ally && step && !self ? 1.12 : 1);
 
   // 命中音は銃声に埋もれないように大きめ
   const baseGain = id === 5
@@ -611,7 +611,7 @@ function updateFlights(ear?: ReturnType<typeof viewActor>) {
     pan.positionZ.value = at.z;
     const blocked = trace(n.x, n.y, n.z, dx, dy, dz) < 0.96;
     const approach = (dx * n.vx + dy * n.vy + dz * n.vz) / Math.max(1, distance);
-    source.playbackRate.setTargetAtTime(0.88 + Math.min(speed, 24) * 0.008 + approach * 0.004, now, 0.025);
+    source.playbackRate.setTargetAtTime(soundRate * (0.88 + Math.min(speed, 24) * 0.008 + approach * 0.004), now, 0.025);
     filter.frequency.setTargetAtTime(blocked ? 950 : 8200 - distance * 300, now, 0.025);
     const level = 0.24 * Math.min(1, speed / 15) * (1 - (distance / 16) ** 2);
     gain.gain.setTargetAtTime(blocked ? level * 0.22 : level, now, 0.018);
@@ -630,15 +630,41 @@ document.addEventListener("visibilitychange", () => {
 
 // チャイム、教室の時計、屋上の風
 let lastRound = -1, lastTick = 0, ticks = 0, wind: GainNode | undefined;
+const environment = new Set<AudioBufferSourceNode>();
+function startEnvironment(source: AudioBufferSourceNode) {
+  environment.add(source);
+  source.addEventListener("ended", () => environment.delete(source));
+  source.playbackRate.value = soundRate;
+  source.start();
+}
+
+// The replay runs in its own document and owns this entire mixer.
+export function stopReplayAudio() {
+  stopReloadSound();
+  for (const n of nodes) {
+    if (n.started) n.source?.stop();
+    n.source = null;
+    n.started = false;
+    n.until = 0;
+  }
+  for (const f of flights.values()) f.source.stop();
+  flights.clear();
+  for (const source of environment) source.stop();
+  environment.clear();
+  wind = undefined;
+  lastRound = s.round;
+  lastTick = ctx.currentTime;
+}
+
 function play(buffer: AudioBuffer, level: number) {
   const source = ctx.createBufferSource(), gain = ctx.createGain();
   source.buffer = buffer;
   gain.gain.value = level;
   source.connect(gain).connect(main);
-  source.start();
+  startEnvironment(source);
   return source;
 }
-function ambience(v: ReturnType<typeof viewActor>) {
+function ambience(v: ReturnType<typeof viewActor>, rate: number) {
   if (!school || ctx.state !== "running") return;
   if (s.round !== lastRound) {
     lastRound = s.round;
@@ -651,10 +677,10 @@ function ambience(v: ReturnType<typeof viewActor>) {
     wind = ctx.createGain();
     wind.gain.value = 0;
     source.connect(wind).connect(main);
-    source.start();
+    startEnvironment(source);
   }
   wind.gain.setTargetAtTime(bandOfZ(v.z) === 3 ? 0.3 : 0.015, ctx.currentTime, 0.4);
-  if (ctx.currentTime - lastTick < 1) return;
+  if (ctx.currentTime - lastTick < 1 / rate) return;
   lastTick = ctx.currentTime;
   ticks++;
   const ear = lift(v.x, v.y + v.eye, v.z);
@@ -672,11 +698,13 @@ function ambience(v: ReturnType<typeof viewActor>) {
     chain.filter.frequency.value = 9000;
     source.connect(chain.pan);
     source.onended = () => chain.gain.disconnect();
-    source.start();
+    startEnvironment(source);
   }
 }
 
-export function listen() {
+export function listen(rate = 1) {
+  // Event spacing follows the playhead. Limit stretching, but shorten tails at high speed.
+  soundRate = Math.max(0.75, rate);
   const l = ctx.listener,
     v = viewActor(),
     ear = place(v.x, v.y + v.eye, v.z);
@@ -684,7 +712,7 @@ export function listen() {
   l.positionX.value = ear.x;
   l.positionY.value = ear.y;
   l.positionZ.value = ear.z;
-  ambience(v);
+  ambience(v, rate);
 
   l.forwardX.value = Math.sin(v.yaw) * Math.cos(v.pitch);
   l.forwardY.value = Math.sin(v.pitch);

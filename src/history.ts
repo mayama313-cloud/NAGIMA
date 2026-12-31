@@ -214,7 +214,7 @@ function score(t: Tape, i: number) {
     s.adr
   );
 }
-export function setupHistory() {
+export function setupHistory(menuMusic?: (on: boolean) => void) {
   const dialog = el("historyDialog") as HTMLDialogElement;
   const mode = el("historyMode") as HTMLSelectElement,
     heart = el("onlyHeart") as HTMLInputElement;
@@ -291,6 +291,8 @@ export function setupHistory() {
         }
         const play = button("▶　リプレイを再生", () => {
           player = document.createElement("iframe");
+          menuMusic?.(false);
+          player.allow = "autoplay";
           player.title = "リプレイ";
           player.src =
             location.pathname +
@@ -319,6 +321,7 @@ export function setupHistory() {
     }
   }
   function stop() {
+    if (player) menuMusic?.(true);
     player?.remove();
     player = undefined;
   }

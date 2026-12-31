@@ -1,5 +1,5 @@
 import { findLoad, gunNames, type Load } from "./loads.ts";
-import { tickMs } from "./wire.ts";
+import { keys as wireKeys, tickMs } from "./wire.ts";
 import { latency } from "./latency.ts";
 import {
   floorAt,
@@ -625,8 +625,8 @@ function updateItems() {
       const held = !!control?.keys.has("KeyE"),
         pressed = held && !itemKeyHeld[i];
       itemKeyHeld[i] = held;
-      // 扉の前では扉の操作を優先する
-      if (pressed && a.hp > 0 && !(mapId === "school" && doorNear(a))) toggleItem(a);
+      // オンラインで扉も E を使う間だけ、扉の前では扉の操作を優先する
+      if (pressed && a.hp > 0 && !(mapId === "school" && onlineUsesE() && doorNear(a))) toggleItem(a);
     }
   }
 }
@@ -790,25 +790,40 @@ function inViewCone(a: Actor, dx: number, dy: number, dz: number, distance: numb
   return dot >= distance * Math.cos((fov * Math.PI) / 360);
 }
 
-// 学校の扉：人は操作キー(E)で開け閉め、ボットは近づくと開ける
+// 学校の扉：人は扉の開閉キー(V)で開け閉め、ボットは近づくと開ける
+const doorReach = 1.6;
+// オンラインで V が通信されない間は、これまで通り E で開閉する
+const onlineUsesE = () => network.active && !(wireKeys as readonly string[]).includes("KeyV");
 const doorKeyHeld: boolean[] = [];
+const doorHold: number[] = []; // 人が閉めた扉は、ボットが約1秒開け直さない
+const doorGap = (a: Actor, [x, z, w, d]: readonly number[]) =>
+  Math.hypot(Math.max(0, Math.abs(a.x - x) - w / 2), Math.max(0, Math.abs(a.z - z) - d / 2));
 function updateDoors() {
   setDoors(s.doors); // 通信で受け取った状態も反映する
   const before = s.doors, openers: Actor[] = [];
   for (let i = 0; i < s.count; i++) {
     const a = actors[i];
     const isHuman = human(a),
-      held = isHuman && !!controls[a.id / 5]?.keys.has("KeyE"),
+      held = isHuman && !!controls[a.id / 5]?.keys.has(onlineUsesE() ? "KeyE" : "KeyV"),
       pressed = held && !doorKeyHeld[i];
     doorKeyHeld[i] = held;
     if (a.hp <= 0 || (isHuman && !pressed)) continue;
-    schoolDoors.forEach(([x, z, w, d], k) => {
-      const was = s.doors;
-      const gap = Math.hypot(Math.max(0, Math.abs(a.x - x) - w / 2), Math.max(0, Math.abs(a.z - z) - d / 2));
-      if (gap > (isHuman ? 1.4 : 1.2)) return;
-      if (!isHuman) s.doors |= 1 << k;
-      else if (gap > actorRadius) s.doors ^= 1 << k; // 体が扉の位置にある時は閉めない
-      if (was !== s.doors) openers[k] = a;
+    if (isHuman) {
+      // 一番近い扉だけを開閉する。扉に密着していても出入口の中でも操作できる
+      // （閉める時に体が挟まる場合は、doorPushes がどくまで扉を止める）
+      let k = -1, best = doorReach;
+      schoolDoors.forEach((door, n) => {
+        const gap = doorGap(a, door);
+        if (gap <= best) { k = n; best = gap; }
+      });
+      if (k < 0) continue;
+      s.doors ^= 1 << k;
+      doorHold[k] = s.doors & (1 << k) ? 0 : s.tick + 128;
+      openers[k] = a;
+    } else schoolDoors.forEach((door, k) => {
+      if (s.doors & (1 << k) || doorGap(a, door) > 1.2 || (doorHold[k] > s.tick && doorHold[k] - s.tick <= 128)) return;
+      s.doors |= 1 << k;
+      openers[k] = a;
     });
   }
   setDoors(s.doors);
@@ -937,6 +952,11 @@ export const m4Sound = 22, smgSound = 23, boriiikSound = 24, jumpChargeSound = 2
 export const suppressedRange = (id: number) => id === smgSound ? 12 : id === m4Sound ? 18 : 0;
 const isGunshot = (id: number) => id < 4 || id === boriiikSound || suppressedRange(id) > 0;
 type Point3 = { x: number; y: number; z: number };
+function emitSound(...args: Parameters<typeof s.sound>) {
+  replayHooks.sound?.(...args);
+  s.sound(...args);
+}
+
 function sound(a: Actor, id: number, quiet = false, origin?: Point3) {
   if (predicting) return;
   // 持ち替え音はプレイヤーにだけ再生し、ボットの位置情報には使わない。
@@ -952,7 +972,7 @@ function sound(a: Actor, id: number, quiet = false, origin?: Point3) {
     tick: s.tick,
   });
   if (botNoiseEvents.length > 64) botNoiseEvents.shift();
-  s.sound(
+  emitSound(
     id,
     origin?.x ?? a.x,
     origin?.y ?? a.y + (id === 4 || id === 15 ? 0.08 : a.eye),
@@ -1960,8 +1980,8 @@ function addTracer(a: Actor, dx: number, dy: number, dz: number, dist: number, g
 }
 // 距離はm、角度はrad。レベル間を線形補間し、遠方での誤差の増加に上限を設ける。
 export const botAimTuning = {
-  novice: { base: 0.029, perMeter: 0.0018 },
-  expert: { base: 0.020, perMeter: 0.00085 },
+  novice: { base: 0.029, perMeter: 0.0009 },
+  expert: { base: 0.020, perMeter: 0.00043 },
   maxDistance: 60,
   quickScopeRange: 5,
   fullSpreadRange: 10,
@@ -2150,7 +2170,7 @@ function detonate(n: Nade) {
   if (index < 0) return;
   nades.splice(index, 1);
   addBlast(n, s.tick);
-  s.sound(18 + (n.type === REMOTE ? FRAG : n.type), n.x, n.y, n.z, false);
+  emitSound(18 + (n.type === REMOTE ? FRAG : n.type), n.x, n.y, n.z, false);
   const owner = actors[n.owner],
     alive = actors.filter((b) => b.id < s.count && b.hp > 0 && !b.safe);
   if (n.type === FLASH) for (const b of alive) flashActor(b, n);
@@ -2202,7 +2222,7 @@ function detonate(n: Nade) {
 function triggerRemote(n: Nade) {
   resetJumpCharge(actors[n.owner]);
   n.fuse = 64;
-  s.sound(16, n.x, n.y, n.z, false);
+  emitSound(16, n.x, n.y, n.z, false);
 }
 
 export function stepProjectile(n: Nade, seconds: number) {
@@ -5395,10 +5415,10 @@ function objective(planter: number) {
     } else a.use = 0;
   }
   if (s.planted && s.time > 0 && s.time % (s.time < 640 ? 32 : 128) === 0)
-    s.sound(7, s.bx, bombFloor() + 0.2, s.bz, false);
+    emitSound(7, s.bx, bombFloor() + 0.2, s.bz, false);
   if (s.planted && s.time <= 0) {
     win(1);
-    s.sound(18 + FRAG, s.bx, bombFloor() + 0.2, s.bz, false);
+    emitSound(18 + FRAG, s.bx, bombFloor() + 0.2, s.bz, false);
     hitByC4(0);
   } else if (!ct) win(1);
   else if (!s.planted && (!t || s.time <= 0)) win(2);
@@ -5410,6 +5430,7 @@ function spectateTargets() {
   );
 }
 export const replayHooks: {
+  sound?: typeof s.sound;
   viewer?: Actor;
   event?: (kind: "kill" | "buy" | "plant" | "defuse", actor: number, item?: string, victim?: number) => void;
 } = {};
@@ -5668,6 +5689,7 @@ function hasLineOfSight(a: Actor, tx: number, ty: number, tz: number) {
   return trace(ox, oy, oz, tx - ox, ty - oy, tz - oz) >= 1;
 }
 function cancelReload(a: Actor) {
+  if (a.reload) replayHooks.sound?.(-1, 0, 0, 0, false, false, a.id);
   a.reload = 0;
   s.stopReloadSound(a.id);
 }

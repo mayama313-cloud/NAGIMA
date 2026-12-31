@@ -53,6 +53,7 @@ export async function play(id: string) {
   const events = t.events.map((e) => ({
     frame: e.tick - t.start,
     kind: e.kind,
+    actor: e.actor,
     label:
       t.names[e.actor] +
       " " +
@@ -76,6 +77,7 @@ export async function play(id: string) {
   for (const e of events) {
     if (e.kind !== "kill") continue;
     const mark = document.createElement("button");
+    if (e.actor === entry.seat) mark.className = "mine";
     mark.style.left = percent(e.frame);
     const x = (e.frame / Math.max(1, head.end)) * marks.clientWidth;
     let lane = lanes.findIndex((last) => x - last >= 9);
