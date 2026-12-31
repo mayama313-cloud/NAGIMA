@@ -176,13 +176,15 @@ export class Room {
         }
       }
       this.game.step(this.seats, now);
+      // 受け手の補間が揺れないように、実行した時刻ではなく予定の時刻を付ける
+      const stamp = this.next;
       this.chat?.update(now);
       for (const s of this.seats) {
         if (s.ws.readyState !== 1 || s.ws.bufferedAmount > 65536) continue;
-        s.sent = now;
+        s.sent = stamp;
         s.ws.send(
           s.delta.pack(
-            now,
+            stamp,
             s.command,
             s.ack,
             this.game.snapshot(s.id),

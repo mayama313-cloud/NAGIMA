@@ -15,6 +15,7 @@ import {
   clear,
 } from "./game.ts";
 import { mapId, mapNames } from "./world.ts";
+import { nades } from "./grenade.ts";
 import { Delta, keys, encode, tickMs, type Action } from "./wire.ts";
 import { snapshot } from "./snapshot.ts";
 import { MapBanUI } from "./mapBanUI.ts";
@@ -57,7 +58,11 @@ export class Online {
   private renderTime = 0;
   private predictionTime = 0;
   private corrections: { at: number; x: number; y: number; z: number }[] = [];
-  frames: { at: number; poses: ReturnType<typeof pose>[] }[] = [];
+  frames: {
+    at: number;
+    poses: ReturnType<typeof pose>[];
+    nades: Map<number, { x: number; y: number; z: number }>;
+  }[] = [];
   socket?: WebSocket;
   mask = 0;
   jump = false;
@@ -260,7 +265,11 @@ export class Online {
         this.predictionTime = received;
         this.pendingYaw = this.pendingPitch = 0;
       }
-      this.frames.push({ at: packet.now, poses: actors.map(pose) });
+      this.frames.push({
+        at: packet.now,
+        poses: actors.map(pose),
+        nades: new Map(nades.map(({ id, x, y, z }) => [id, { x, y, z }])),
+      });
       if (this.frames.length > 24) this.frames.shift();
       this.history = this.history.filter((h) => h.seq > packet.input);
       for (const h of this.history) {
@@ -436,6 +445,11 @@ export class Online {
           const angle = v.yaw - u.yaw;
           actor.yaw = u.yaw + Math.atan2(Math.sin(angle), Math.cos(angle)) * t;
         }
+      // 投げものも人と同じように、届いた位置の間を補間して動かす
+      for (const n of nades) {
+        const u = a.nades.get(n.id), v = b.nades.get(n.id);
+        if (u && v) for (const key of axes) n[key] = u[key] + (v[key] - u[key]) * t;
+      }
     }
     updateEnemySightings();
   }
