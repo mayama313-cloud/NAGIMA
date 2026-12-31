@@ -9,6 +9,10 @@ export const keys = [
   "ShiftLeft",
   "ShiftRight",
   "KeyE",
+  // mask の 512 は射撃の長押し、1024 は準備完了で使うので空けておく
+  "",
+  "",
+  "KeyV", // ドアの開閉（2048）
 ];
 export type Action = {
   id: number;
