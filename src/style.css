@@ -803,10 +803,6 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
   font-size: 13px; font-variant-numeric: tabular-nums;
 }
 #watchStatus { left: 12px; top: 12px; white-space: pre-line; line-height: 1.7; }
-#watchTint.aim::after {
-  content: "+"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  font: bold 18px monospace; color: #f2ffec; text-shadow: 0 0 2px black;
-}
 #watchTint { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
 #transport { bottom: 0; left: 0; right: 0; border-top: 1px solid #709098; }
 #transport button, #transport select { padding: 8px 12px; }
@@ -816,6 +812,10 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
 .transportActions { justify-content: center; gap: 6px; }
 .transportInfo { color: #aeccd4; font-size: 12px; }
 #replayTime { margin-left: auto; color: white; }
+#transport .transportInfo label { display: flex; align-items: center; gap: 6px; }
+#replayVolume { width: 100px; accent-color: #ffc451; }
+#transport #replayMute { padding: 4px 8px; min-width: 8em; }
+#replayMute[aria-pressed="true"] { color: #ffdf32; }
 #seekReplay { display: block; width: 100%; margin: 0 0 8px; accent-color: #ffc451; cursor: ew-resize; }
 #trackMarks { position: relative; height: 31px; margin: 5px 8px 0; }
 #trackMarks span { position: absolute; border-left: 1px solid #adccd9; padding-left: 3px; height: 100%; font-size: 10px; }

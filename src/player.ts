@@ -1,8 +1,11 @@
 import { Reader, Playhead, speeds, hz } from "./replay.ts";
 import { recording, clock } from "./history.ts";
 import { draw, resize } from "./view.ts";
-import { actors, state, guns } from "./game.ts";
+import { actors, state, guns, jumpChargeSound } from "./game.ts";
 import { inSmoke, nadeNames } from "./grenade.ts";
+import { listen, prepareAudio, replayMixer, stopReloadSound, stopReplayAudio, unlock, volume } from "./audio.ts";
+import { equipmentFor } from "./equipment.ts";
+import { drawCrosshair, replayCrosshair } from "./crosshair.ts";
 
 export async function play(id: string) {
   const [entry, blob] = await recording(id);
@@ -10,12 +13,24 @@ export async function play(id: string) {
   const t = entry.tape,
     reader = new Reader(t, new Uint8Array(await blob.arrayBuffer()));
   const head = new Playhead(t.frames);
+  const crosshair = replayCrosshair(t.crosshair);
+  const hud = document.getElementById("hud") as HTMLCanvasElement;
+  const ctx = hud.getContext("2d")!;
+  const { level, context } = replayMixer();
+  const activate = (e: Event) => {
+    if (e.target !== mute) unlock();
+  };
+  unlock();
+  await prepareAudio(equipmentFor(state.bomb), () => {});
   let seat = entry.seat;
   const bar = document.createElement("div");
   bar.id = "transport";
   bar.innerHTML = `
     <div class="transportInfo"><b>REPLAY</b> 全員の視点・装備・イベントを公開中（ロード非表示）
-    <output id="replayTime"></output></div>
+    <output id="replayTime"></output>
+    <button id="replayMute" aria-pressed="false">ミュート</button>
+    <label>音量 <input id="replayVolume" type="range" min="0" max="1" step="0.01"></label>
+    </div>
     <div id="trackMarks"></div>
     <input type="range" id="seekReplay" min="0" value="0" step="1" aria-label="再生位置">
     <div class="transportActions">
@@ -32,6 +47,27 @@ export async function play(id: string) {
   document.body.append(bar, status, tint);
   document.getElementById("preflight")!.hidden = true;
   const el = (id: string) => document.getElementById(id)!;
+  const slider = el("replayVolume") as HTMLInputElement, mute = el("replayMute");
+  document.addEventListener("pointerdown", activate);
+  document.addEventListener("keydown", activate);
+  slider.value = String(level);
+  let muted = false;
+  function mix() {
+    volume(muted ? 0 : +slider.value);
+    mute.setAttribute("aria-pressed", String(muted));
+    mute.textContent = muted ? "ミュート解除" : context.state === "running" ? "ミュート" : "音声を有効化";
+  }
+  context.onstatechange = mix;
+  slider.oninput = () => {
+    muted = false;
+    mix();
+  };
+  mute.onclick = () => {
+    if (!muted && context.state !== "running") unlock();
+    else muted = !muted;
+    mix();
+  };
+  mix();
   const pov = el("pov") as HTMLSelectElement,
     rate = el("rate") as HTMLSelectElement;
   for (const [i, name] of t.names.entries())
@@ -66,6 +102,7 @@ export async function play(id: string) {
   let last = performance.now(),
     dirty = true;
   function update() {
+    stopReplayAudio();
     dirty = true;
     last = performance.now();
   }
@@ -139,7 +176,12 @@ export async function play(id: string) {
     head.playing = !head.playing;
     update();
   };
-  const exit = () => parent.postMessage("replayExit", location.origin);
+  const exit = () => {
+    head.playing = false;
+    stopReplayAudio();
+    parent.postMessage("replayExit", location.origin);
+  };
+  document.addEventListener("visibilitychange", update);
   el("exitReplay").onclick = exit;
   window.onkeydown = (e) => {
     if (e.key === "Escape") exit();
@@ -148,9 +190,21 @@ export async function play(id: string) {
     resize();
     update();
   };
-  function render() {
-    reader.seek(head.frame, seat);
+  function render(forward = false) {
+    reader.seek(head.frame, seat, forward && !document.hidden);
     const a = actors[seat];
+    if (forward && !document.hidden) {
+      listen(head.rate);
+      for (const { id, actor, x, y, z } of reader.sounds) {
+        const self = actor === seat;
+        if (id === -1) {
+          stopReloadSound(actor);
+          continue;
+        }
+        if (!self && [5, 12, 13, 14, jumpChargeSound].includes(id)) continue;
+        state.sound(id, x, y, z, self, actors[actor]?.team === a.team, actor < 0 ? undefined : actor);
+      }
+    }
     const held = a.bombEquipped
       ? "C4"
       : a.kitEquipped
@@ -197,10 +251,10 @@ export async function play(id: string) {
         ? "#aab2b4f2"
         : "transparent";
     el("scope").style.display = state.zoom ? "block" : "none";
-    tint.classList.toggle(
-      "aim",
-      a.hp > 0 && !a.blind && !a.knifeEquipped && !a.nadeEquipped && !a.bombEquipped && !a.kitEquipped,
-    );
+    if (hud.width !== innerWidth) hud.width = innerWidth;
+    if (hud.height !== innerHeight) hud.height = innerHeight;
+    ctx.clearRect(0, 0, hud.width, hud.height);
+    if (a.hp > 0) drawCrosshair(ctx, a, state.zoom, crosshair);
     seek.value = String(head.frame);
     el("replayTime").textContent = clock(head.frame) + " / " + clock(head.end) + "　tick " + state.tick;
     el("pauseReplay").textContent = head.playing ? "一時停止" : "再生";
@@ -208,15 +262,23 @@ export async function play(id: string) {
     draw(false, 0);
     dirty = false;
   }
-  render();
+  render(true);
   last = performance.now();
   function frame(now: number) {
-    head.advance(Math.max(0, now - last));
+    const elapsed = Math.max(0, now - last);
+    const forward = head.playing && head.direction > 0 && elapsed <= 125;
     last = now;
     try {
-      if (dirty || head.frame !== reader.frame) render();
+      // Apply transport changes silently before advancing from the new position.
+      if (dirty) render();
+      else {
+        head.advance(elapsed);
+        if (head.frame !== reader.frame) render(forward);
+      }
+      if (elapsed > 125 || (forward && !head.playing)) stopReplayAudio();
       requestAnimationFrame(frame);
     } catch (e) {
+      stopReplayAudio();
       status.textContent = "再生を続けられません　" + String(e);
     }
   }

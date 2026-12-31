@@ -1,5 +1,6 @@
 import { mapNames } from "./mapChoice.ts";
 import { hz, type Recorder, type Recording, type Tape, type Mode } from "./replay.ts";
+import { crosshairSnapshot } from "./crosshair.ts";
 
 export type Entry = { id: string; date: number; seat: number; heart: boolean; size: number; tape: Tape };
 export const capacity = 512 * 1024 * 1024;
@@ -149,7 +150,10 @@ async function save(entry: Entry, parts: Uint8Array[]) {
 
 const el = (id: string) => document.getElementById(id)!;
 const message = (e: unknown) => (e instanceof Error ? e.message : "履歴を読み込めません");
-export function offerSave({ tape, parts }: Recording, seat: number) {
+export function offerSave(recording: Recording, seat: number, crosshair?: Tape["crosshair"]) {
+  const { parts } = recording;
+  const tape = { ...recording.tape };
+  if (crosshair) tape.crosshair = crosshairSnapshot(crosshair);
   const button = el("saveReplay") as HTMLButtonElement,
     status = el("saveStatus");
   const back = el("rankBack") as HTMLButtonElement;

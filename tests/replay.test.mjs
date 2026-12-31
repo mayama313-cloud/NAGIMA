@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Recorder, Reader, Playhead, speeds } from "../src/replay.ts";
 import { autoSave, visible, eviction } from "../src/history.ts";
-import { actors, state, start, viewActor, replayHooks, tick, network, input } from "../src/game.ts";
+import { actors, state, start, viewActor, replayHooks, tick, network, input, shoot } from "../src/game.ts";
 import { nades } from "../src/grenade.ts";
 import { walls, carve, brokenList, mapInfo } from "../src/world.ts";
 
@@ -125,6 +125,78 @@ test("kill markers follow the actual kill log and purchases include tick zero", 
   assert.equal(kill.tick, state.tick);
   assert.equal(tape.names[kill.victim], state.log[0].victim);
   assert.equal(tape.names[kill.actor], state.log[0].killer);
+});
+
+test("a shotgun volley plays once from either recorded audio or legacy tracers", () => {
+  for (const legacy of [false, true]) {
+    start(true, 1);
+    const rec = new Recorder("爆破");
+    if (legacy) replayHooks.sound = undefined;
+    const a = actors[0];
+    Object.assign(a, { gun: 4, switchTicks: 0 });
+    rec.capture();
+    const split = rec.checkpoint().tail.length;
+    state.tick++;
+    shoot(a);
+    rec.capture();
+    const { parts, tape } = rec.finish();
+    let bytes = Buffer.concat(parts);
+    if (legacy) {
+      // Both frames end with an empty audio count. Strip those bytes for V1.
+      bytes = Buffer.concat([bytes.subarray(0, split - 1), bytes.subarray(split, -1)]);
+      tape.bytes = bytes.length;
+      delete tape.audioFrom;
+    }
+    const reader = new Reader(tape, bytes);
+    try {
+      reader.seek(0, 5);
+      reader.seek(1, 5, true);
+      assert.equal(reader.sounds.filter(s => s.actor === 0 && s.id === 3).length, 1);
+    } finally {
+      replayHooks.viewer = undefined;
+    }
+  }
+});
+
+test("audio keeps world positions and actor ids across keys, skips, reverse and POV changes", () => {
+  start(true, 1);
+  const rec = new Recorder("爆破");
+  for (let frame = 0; frame <= 1200; frame++) {
+    state.tick = frame;
+    if (frame === 511) replayHooks.sound(4, -1.25, 0.08, 12, false, true, 5);
+    actors[5].bloom = frame === 512 ? 0.015 : 0;
+    if (frame === 512) replayHooks.sound(21, 0, 1, -7, false);
+    if (frame === 513) replayHooks.sound(16, 1, 2, 3, true, true, 0);
+    if (frame === 900) replayHooks.sound(0, 1, 2, 3, true, true, 0);
+    rec.capture();
+  }
+  const { parts, tape } = rec.finish();
+  assert.equal(replayHooks.sound, undefined);
+  const reader = new Reader(tape, Buffer.concat(parts));
+  try {
+    reader.seek(510, 0);
+    reader.seek(514, 0, true);
+    assert.deepEqual(reader.sounds, [
+      { frame: 511, id: 4, actor: 5, x: -1.25, y: 0.08, z: 12 },
+      { frame: 512, id: 21, actor: -1, x: 0, y: 1, z: -7 },
+      { frame: 513, id: 16, actor: 0, x: 1, y: 2, z: 3 },
+    ]);
+    reader.seek(514, 5, true);
+    assert.equal(reader.sounds.length, 0);
+    reader.seek(512, 5, true);
+    assert.equal(viewActor().bloom, 0.015);
+    assert.equal(reader.sounds.length, 0);
+    reader.seek(513, 5);
+    assert.equal(viewActor().bloom, 0);
+    assert.equal(reader.sounds.length, 0);
+    reader.seek(1153, 5, true);
+    assert.equal(reader.sounds.length, 0);
+    reader.seek(899, 5);
+    reader.seek(900, 5, true);
+    assert.equal(reader.sounds[0].id, 0);
+  } finally {
+    replayHooks.viewer = undefined;
+  }
 });
 
 test("rank checkpoint joins consecutive ticks and rejects stale saves", () => {

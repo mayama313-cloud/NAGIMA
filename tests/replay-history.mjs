@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { offerSave, recording, setupHistory } from "../src/history.ts";
 import { Recorder, Reader } from "../src/replay.ts";
+import { crosshairDefaults, replayCrosshair } from "../src/crosshair.ts";
 import { start, tick, state } from "../src/game.ts";
 
 // Exercise the real result and history callbacks with an asynchronous,
@@ -85,9 +86,13 @@ await flush();
 assert.equal(rows.size, 1);
 await el("saveReplay").onclick();
 assert.equal(rows.size + videos.size, 0);
-offerSave(match("ランク"), 0);
+const cfg = { ...crosshairDefaults, color: "#112233", dot: true, shape: "T", vol: 0.3 };
+offerSave(match("ランク"), 0, cfg);
+cfg.color = "#abcdef";
 await flush();
 const [entry, blob] = await recording([...rows.keys()][0]);
+assert.deepEqual(replayCrosshair(entry.tape.crosshair), { ...crosshairDefaults, color: "#112233", dot: true, shape: "T" });
+assert.equal("vol" in entry.tape.crosshair, false);
 const reader = new Reader(entry.tape, new Uint8Array(await blob.arrayBuffer()));
 reader.seek(7, 3);
 assert.equal(state.tick, 7);

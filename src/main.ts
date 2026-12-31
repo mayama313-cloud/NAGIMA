@@ -1,3 +1,9 @@
+import { drawCrosshair } from "./crosshair.ts";
+import { setupHistory, offerSave, RankedHistory } from "./history.ts";
+import { Recorder } from "./replay.ts";
+let recorder: Recorder | undefined;
+let rankHistory: RankedHistory | undefined;
+let restoring: Promise<void> | undefined;
 import { findLoad } from "./loads.ts";
 import { RankedMatch, readRank } from "./ranked.ts";
 import { setupTitle, inArena, showReady, showResult, showLoadChoices } from "./rankUI.ts";
@@ -22,7 +28,7 @@ import {
   clear,
   mouse,
   tick,
-  spread, scopeBlur,
+  scopeBlur,
   guns, SMG, BORIIIK,
   cap,
   names,
@@ -38,7 +44,6 @@ import {
   crackArmorPrice,
   inBuyZone,
   isPrimary,
-  shotgunCone,
   aimedDroppedWeapon,
   viewActor,
   addMapPing,
@@ -50,14 +55,13 @@ import { nadeNames, nadePrices, nadeTuning, nades, REMOTE, HOLE_CHARGE, inSmoke 
 import { draw, resize, warmView } from "./view.ts";
 import { equipmentFor } from "./equipment.ts";
 import {
-  cross,
   initSettings,
   source,
   action,
   keyName,
   cancelCapture,
   applyFullscreen,
-  spreadCircle,
+  liveCrosshair,
   toxicEnabled,
 } from "./settings.ts";
 import { initChat } from "./chatui.ts";
@@ -108,6 +112,7 @@ for (let level = 1; level <= botLevelNames.length; level++)
 const ranked = window.parent !== window && new URLSearchParams(location.search).has("ranked");
 let match: RankedMatch | undefined;
 let running = false,
+  resultOpen = false,
   started = false,
   bomb = false,
   team = 1,
@@ -122,6 +127,7 @@ function size() {
 size();
 window.addEventListener("resize", size);
 function options(show: boolean) {
+  el("endDM").hidden = !started || s.bomb || !!online || ranked || resultOpen;
   releaseShortcutLock();
   if (online && !show) {
     home.hidden = settings.hidden = shopPanel.hidden = true;
@@ -230,8 +236,10 @@ function enter(code: string, create = false) {
   if (create) {
     try { rp = readRank().rp; } catch { /* 保存データがなくても通常の部屋は作成できる。 */ }
   }
+  el("history").hidden = true;
   online = new Online(code, token, create, toxicEnabled(), rp);
   online.onChat = chat.receive;
+  online.onReplay = receiveReplay;
   online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
   el("ready").onclick = lockGame;
 }
@@ -445,7 +453,7 @@ function toggleStats() {
 let mapOpen = false,
   cursorX = 0,
   cursorZ = 0,
-  pinDrag: number | null = null; // 左クリック中の縦の移動量(px)
+  pinDrag: { x: number; y: number } | null = null;
 // 通常画面でホイールを押した時の、照準の先の地点
 let aimPin: { x: number; y: number; z: number } | null = null;
 let selectedLayer = 0;
@@ -471,9 +479,15 @@ function aimPoint() {
   return { x: v.x + dx * near, y: eye + dy * near, z: v.z + dz * near };
 }
 const pinThreshold = 30,
-  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", alert: "#ff3b3b" };
-const dragKind = (dy: number): MapPingKind | null =>
-  dy <= -pinThreshold ? "go" : dy >= pinThreshold ? "alert" : null;
+  pinColors: Record<MapPingKind, string> = { go: "#38d9ff", alert: "#ff3b3b", crouch: "#ffc252" };
+const pinLabels = { go: "↑ 行け", alert: "↓ 警戒", crouch: "→ しゃがめ" };
+function dragKind(): MapPingKind | null {
+  if (!pinDrag) return null;
+  const { x, y } = pinDrag;
+  if (x >= pinThreshold && x > Math.abs(y)) return "crouch";
+  return y <= -pinThreshold ? "go" : y >= pinThreshold ? "alert" : null;
+}
+const pinHint = (kind: MapPingKind | null) => kind ? pinLabels[kind] + "ピン" : "↑ 行け　→ しゃがめ　↓ 警戒";
 const bigMap = () => {
   const size = Math.min(hud.width, hud.height) * 0.76;
   return {
@@ -497,7 +511,8 @@ function toggleMap() {
 }
 function mapMouse(dx: number, dy: number) {
   if (pinDrag !== null) {
-    pinDrag += dy; // ドラッグ中はピンの位置を固定する
+    pinDrag.x += dx;
+    pinDrag.y += dy;
     return;
   }
   const { k } = bigMap();
@@ -505,7 +520,7 @@ function mapMouse(dx: number, dy: number) {
   cursorZ = Math.max(-mapSize / 2, Math.min(mapSize / 2, cursorZ + dy / k));
 }
 function releasePin() {
-  const kind = dragKind(pinDrag ?? 0);
+  const kind = dragKind();
   const at = aimPin ?? { x: cursorX, z: cursorZ, y: mapFloor(cursorX, cursorZ, selectedLayer) };
   if (kind && at.y !== undefined) {
     const pin = addMapPing(kind, at.x, at.z, at.y);
@@ -575,7 +590,7 @@ function drawWorldPins() {
     c.globalAlpha = pinOpacity(x, y);
     drawPin(pin.kind, x, y, 9);
     text(
-      (pin.kind === "go" ? "行け " : "警戒 ") +
+      pinLabels[pin.kind].slice(2) + " " +
         (mapLayer(pin) !== mapLayer(v) ? layerName(mapLayer(pin)) + " " : "") +
         Math.round(Math.hypot(dx, dy, dz)) + "m",
       x, y + 17, pinColors[pin.kind], small, "center",
@@ -645,13 +660,13 @@ function drawBigMap() {
   c.lineTo(x, y + 14);
   c.stroke();
   if (pinDrag !== null) {
-    const kind = dragKind(pinDrag);
+    const kind = dragKind();
     text(
-      kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
+      pinHint(kind),
       x, y - 22, kind ? pinColors[kind] : white, small, "center",
     );
   }
-  text("左クリックを押したまま 上：行け／下：警戒  M：閉じる",
+  text("左クリックを押したまま ↑ 行け／→ しゃがめ／↓ 警戒　M：閉じる",
     cx, top + size + 22, white, small, "center");
 }
 function formatKd(kills: number, deaths: number) {
@@ -870,6 +885,7 @@ function handleCancelMatch() {
   options(false);
   try {
     showResult(match.cancel());
+    void rankHistory?.clear();
   } catch {
     saveError();
   }
@@ -899,7 +915,7 @@ document.addEventListener("fullscreenchange", syncShortcutLock);
 // 全画面でない時や未対応ブラウザでは Ctrl+W を止められないので、閉じる前に確認を出す
 let leavingOnPurpose = false;
 window.addEventListener("beforeunload", (e) => {
-  if (!started || match?.finished || leavingOnPurpose) return;
+  if (!started || resultOpen || match?.finished || leavingOnPurpose) return;
   e.preventDefault();
   e.returnValue = "";
 });
@@ -969,7 +985,7 @@ document.addEventListener("pointerlockchange", async () => {
   resetInput();
   menu.hidden = running;
   music(!running);
-  if (ranked && (!match || match.finished || p.loadId === "")) {
+  if (resultOpen || (ranked && (!match || match.finished || p.loadId === ""))) {
     if (running) document.exitPointerLock();
     return;
   }
@@ -984,7 +1000,9 @@ document.addEventListener("pointerlockchange", async () => {
     if (!online && (!started || changed)) {
       s.primary = first;
       s.side = second;
+      recorder = new Recorder(bomb ? "爆破" : "デスマッチ");
       start(bomb, team);
+      recorder.capture();
       chat.reset();
       started = true;
       prepared = false;
@@ -1056,7 +1074,7 @@ function press(code: string, event: Event) {
     if (mapOpen) switchLayer();
     else {
       aimPin = aimPoint();
-      pinDrag = 0;
+      pinDrag = { x: 0, y: 0 };
     }
     return;
   }
@@ -1080,7 +1098,7 @@ function press(code: string, event: Event) {
   if (!key) return;
   // マップ表示中は、クリックはピン操作にして射撃やズームをしない
   if (mapOpen && key.startsWith("Mouse")) {
-    if (key === "Mouse0") pinDrag = 0;
+    if (key === "Mouse0") pinDrag = { x: 0, y: 0 };
     return;
   }
   input.keys.add(key);
@@ -1169,7 +1187,7 @@ document.addEventListener("keydown", (e) => {
     }
   }
   if (!running) {
-    if (e.code === "Escape" && el("lobby").hidden) options(false);
+    if (!resultOpen && e.code === "Escape" && el("lobby").hidden) options(false);
     return;
   }
   if (!active(e)) return;
@@ -1661,86 +1679,71 @@ function overlay() {
     }
     return;
   }
-  if (s.zoom && s.zoom !== 3) {
-    c.fillStyle = "black";
-    c.fillRect(0, y, w, 1);
-    c.fillRect(x, 0, 1, h);
-  } else if (s.zoom !== 3 && v.blind <= 0) {
-    if (v.nadeEquipped) {
-      // グレネード所持時：大きな十字クロスヘア
-      const gap = 14;
-      const len = 36;
-      c.save();
-      c.lineCap = "round";
-
-      // 縁取り
-      c.strokeStyle = "#000000a6";
-      c.lineWidth = 4.5;
-      c.beginPath();
-      c.moveTo(x - gap - len, y); c.lineTo(x - gap, y);
-      c.moveTo(x + gap, y);       c.lineTo(x + gap + len, y);
-      c.moveTo(x, y - gap - len); c.lineTo(x, y - gap);
-      c.moveTo(x, y + gap);       c.lineTo(x, y + gap + len);
-      c.stroke();
-
-      // 十字本体
-      c.strokeStyle = gold;
-      c.lineWidth = 2.5;
-      c.beginPath();
-      c.moveTo(x - gap - len, y); c.lineTo(x - gap, y);
-      c.moveTo(x + gap, y);       c.lineTo(x + gap + len, y);
-      c.moveTo(x, y - gap - len); c.lineTo(x, y - gap);
-      c.moveTo(x, y + gap);       c.lineTo(x, y + gap + len);
-      c.stroke();
-
-      if (v.chargeTicks) {
-        const beats = Math.ceil(v.chargeTicks / nadeTuning.chargeBeatTicks);
-        c.lineWidth = 3;
-        for (let i = 0; i < 3; i++) {
-          c.strokeStyle = i <= 3 - beats ? (beats === 1 ? "#ffbe49" : "#71fff2") : "#0009";
-          c.beginPath();
-          const angle = -Math.PI / 2 + i * Math.PI * 2 / 3;
-          c.arc(x, y, 24, angle + 0.09, angle + Math.PI * 2 / 3 - 0.09);
-          c.stroke();
-        }
-      }
-      // 中心ドット
-      c.fillStyle = white;
-      c.beginPath();
-      c.arc(x, y, 2, 0, Math.PI * 2);
-      c.fill();
-      c.restore();
-    } else {
-      // 画角76度で、角度(ラジアン)を画面上の半径(px)に直す
-      if (p.gun !== 4 || p.knifeEquipped ||
-          !spreadCircle(c, x, y, (Math.tan(shotgunCone(p)) * h) / 2 / Math.tan((38 * Math.PI) / 180)))
-        cross(c, x, y, spread(p) * h * 0.58);
+  drawCrosshair(c, v, s.zoom, liveCrosshair);
+}
+let transferTimeout = 0;
+function receiveReplay() {
+  if (!resultOpen || !online?.recording) return;
+  clearTimeout(transferTimeout);
+  offerSave(online.recording, p.id, liveCrosshair);
+}
+el("endDM").onclick = () => {
+  if (started && !s.bomb && !ranked && !online && !resultOpen) finishMatch();
+};
+function finishMatch() {
+  resultOpen = true;
+  running = shop = backgroundSimulation = false;
+  resetInput();
+  chat.reset();
+  scope.style.display = "none";
+  c.clearRect(0, 0, hud.width, hud.height);
+  if (document.pointerLockElement) document.exitPointerLock();
+  menu.hidden = false;
+  options(false);
+  home.hidden = el("lobby").hidden = true;
+  el("rankPanel").hidden = false;
+  try {
+    showResult(match?.finish(), !!online);
+    if (!s.bomb) {
+      el("rankMode").textContent = "LOCAL　 /　 FFA";
+      el("rankTitle").textContent = "デスマッチ終了";
+      el("rankDetail").textContent = mapNames[mapId] + "　K " + p.kills + "　KD " + formatKd(p.kills, p.deaths);
     }
+  } catch (error) {
+    if (!match) throw error;
+    saveError();
   }
+  if (recorder) {
+    void rankHistory?.clear();
+    offerSave(recorder.finish(), p.id, liveCrosshair);
+    recorder = undefined;
+  } else if (online) {
+    const back = el("rankBack") as HTMLButtonElement;
+    back.disabled = true;
+    el("saveStatus").textContent = "サーバーの記録を受信中…";
+    transferTimeout = window.setTimeout(() => {
+      back.disabled = false;
+      el("saveStatus").textContent = "記録を受信できませんでした。サーバーのバージョンと接続をご確認ください。";
+    }, 30000);
+    receiveReplay();
+  }
+  el("rankBack").focus({ preventScroll: true });
 }
 function simulate() {
+  if (resultOpen) return;
+  // オンラインではメニューを開いている間も試合が進む。
+  if (online?.live && s.matchWinner && !escapingC4()) return finishMatch();
   if (!running && !backgroundSimulation) return;
   const now = performance.now();
   acc += Math.min(125, now - last);
   last = now;
   while (acc >= dt * 1000) {
-    if (!online) tick(now);
-    if (match && s.matchWinner) {
-      running = shop = backgroundSimulation = false;
-      resetInput();
-      chat.reset();
-      scope.style.display = "none";
-      c.clearRect(0, 0, hud.width, hud.height);
-      if (document.pointerLockElement) document.exitPointerLock();
-      menu.hidden = false;
-      options(false);
-      try {
-        showResult(match.finish());
-      } catch {
-        saveError();
-      }
-      return;
+    if (!online) {
+      tick(now);
+      recorder?.capture();
     }
+    // 爆風が通り過ぎてから最終デス数を確定する。
+    if (!online && s.matchWinner && !escapingC4()) return finishMatch();
     if (match && s.tick % 256 === 0) checkpoint();
     // スポーンから離れたら、購入画面を閉じてゲームに戻る
     if (shop && !shopPanel.hidden && s.buyTicks > 0 && !inBuyZone(p)) {
@@ -1799,7 +1802,7 @@ function dmrScope() {
   c.restore();
 }
 function frame(now: number) {
-  if (inArena() || preparing) {
+  if (inArena() || preparing || (el("historyDialog") as HTMLDialogElement).open) {
     requestAnimationFrame(frame);
     return;
   }
@@ -1818,9 +1821,9 @@ function frame(now: number) {
     else if (mapOpen) drawBigMap();
     else drawWorldPins();
     if (aimPin) {
-      const kind = dragKind(pinDrag ?? 0);
+      const kind = dragKind();
       text(
-        kind === "go" ? "↑ 行けピン" : kind === "alert" ? "↓ 警戒ピン" : "上下に動かして離す",
+        pinHint(kind),
         hud.width / 2, hud.height / 2 - 36,
         kind ? pinColors[kind] : white, small, "center",
       );
@@ -1858,16 +1861,17 @@ function checkpoint() {
   try {
     match.save();
     el("rankError").textContent = "";
+    if (!restoring && recorder) return rankHistory?.save(recorder);
   } catch {
     saveError();
   }
 }
 if (ranked) {
-  home.hidden = el("ranked").hidden = el("online").hidden = true;
+  home.hidden = el("ranked").hidden = el("online").hidden = el("history").hidden = true;
   el("rankPanel").hidden = false;
   let selection = "";
   el("rankPlay").onclick = () => {
-    if (!match || match.finished) return;
+    if (restoring || !match || match.finished) return;
     if (p.loadId === "") {
       try {
         if (!match.selectLoad(selection)) return;
@@ -1879,9 +1883,10 @@ if (ranked) {
     }
     lockGame();
   };
-  el("rankBack").onclick = () => {
+  el("rankBack").onclick = async () => {
     backgroundSimulation = false;
-    checkpoint();
+    await restoring;
+    await checkpoint();
     window.parent.postMessage("rankExit", location.origin);
   };
   window.addEventListener("pagehide", checkpoint);
@@ -1891,7 +1896,19 @@ if (ranked) {
   try {
     const data = readRank();
     const session = new RankedMatch(data);
+    recorder = new Recorder("ランク");
     const result = session.begin(data);
+    if (!result) {
+      recorder.capture();
+      rankHistory = new RankedHistory(session.ticket.id);
+      if (data.active) {
+        const play = el("rankPlay") as HTMLButtonElement;
+        restoring = rankHistory.resume(recorder).finally(() => {
+          restoring = undefined;
+          play.disabled = p.loadId === "" && !selection;
+        });
+      }
+    }
     match = session;
     if (result) showResult(result);
     else {
@@ -1899,8 +1916,23 @@ if (ranked) {
       chat.reset();
       showReady(!!data.active && p.loadId !== "", session.canCancel(), handleCancelMatch);
       if (p.loadId === "") showLoadChoices(id => { selection = id; });
+      if (restoring) (el("rankPlay") as HTMLButtonElement).disabled = true;
     }
   } catch {
     saveError();
   }
-} else if (!room) setupTitle(music);
+} else {
+  el("rankBack").onclick = () => {
+    if (online) return el("leaveRoom").click();
+    el("saveReplay").onclick = null;
+    el("saveReplay").hidden = true;
+    el("saveStatus").textContent = "";
+    resultOpen = started = prepared = false;
+    el("resultTeams").hidden = true;
+    options(false);
+    choose(bomb, team);
+    el("play").focus();
+  };
+  el("history").hidden = !!room;
+  if (!room) { setupTitle(music); setupHistory(music); }
+}

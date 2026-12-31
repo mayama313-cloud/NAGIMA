@@ -889,6 +889,16 @@ function sharedBank() {
 }
 const decoded = sharedBank();
 let selectedMode = "auto";
+export function replayMixer() {
+  music(false);
+  let level = 0.45;
+  try {
+    const cfg = JSON.parse(localStorage.getItem("nagima.settings.v2") || "null")?.cfg;
+    if (["auto", "free", "synth"].includes(cfg?.mode)) selectedMode = cfg.mode;
+    if (Number.isFinite(cfg?.vol)) level = Math.min(1, Math.max(0, cfg.vol));
+  } catch {}
+  return { level, context: ctx };
+}
 const keyFor = (id: number, mode: string) => [ctx.sampleRate, mode, id].join("/");
 async function load(i: number, mode: string, rev: number, signal?: AbortSignal) {
   const paid = mode === "generate" || mode === "redo";

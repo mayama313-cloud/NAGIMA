@@ -1,3 +1,4 @@
+import { cross as paintCross, crosshairDefaults, settingsKey as storage, type Crosshair } from "./crosshair.ts";
 ﻿import { input } from "./game.ts";
 import { selectAudio, volume, localAudio } from "./audio.ts";
 const el = (id: string) => document.getElementById(id)!;
@@ -43,20 +44,10 @@ const defaults = {
   sens: 1,
   mult: 0.75,
   vol: 0.45,
-  color: "#78ffdb",
-  shape: "十字",
-  length: 9,
-  width: 2,
-  gap: 4,
-  outline: true,
-  border: 1,
-  dot: false,
-  dynamic: true,
-  scale: 1,
+  ...crosshairDefaults,
   mode: "auto",
   track: 0,
   fullscreen: false,
-  sgcircle: false,
   toxic: false,
   darkness: 1,
 };
@@ -65,7 +56,6 @@ const groups = [labels, dead];
 const bindings = groups.map((g) =>
   Object.fromEntries(Object.keys(g).map((k) => [k, k])),
 );
-const storage = "nagima.settings.v2";
 function save() {
   try {
     localStorage.setItem(storage, JSON.stringify({ cfg, bindings }));
@@ -79,38 +69,9 @@ export function cross(
   y: number,
   error: number,
 ) {
-  const gap = cfg.gap + (cfg.dynamic ? error * cfg.scale : 0);
-  c.save();
-  c.translate(x, y);
-  for (const extra of cfg.outline ? [cfg.border, 0] : [0]) {
-    c.fillStyle = c.strokeStyle = extra ? "#061115" : cfg.color;
-    c.lineWidth = cfg.width + extra * 2;
-    if (cfg.shape === "円") {
-      c.beginPath();
-      c.arc(0, 0, gap + cfg.length / 2, 0, Math.PI * 2);
-      c.stroke();
-    } else {
-      for (let i = 0; i < 4; i++) {
-        if (i !== 3 || cfg.shape !== "T")
-          c.fillRect(
-            gap - extra,
-            -cfg.width / 2 - extra,
-            cfg.length + 2 * extra,
-            c.lineWidth,
-          );
-        c.rotate(Math.PI / 2);
-      }
-    }
-    if (cfg.dot)
-      c.fillRect(
-        -cfg.width / 2 - extra,
-        -cfg.width / 2 - extra,
-        c.lineWidth,
-        c.lineWidth,
-      );
-  }
-  c.restore();
+  paintCross(c, x, y, error, cfg);
 }
+export const liveCrosshair: Readonly<Crosshair> = cfg;
 el("reticle").innerHTML =
   '<canvas id="preview" width="400" height="130"></canvas>' +
   [
@@ -167,22 +128,6 @@ el("reticle").insertAdjacentHTML(
   '<label>トキシックコメント（チャットの煽り）<input id="toxic" type="checkbox"></label>',
 );
 export const toxicEnabled = () => cfg.toxic;
-// 設定がONならBirdStoneの散弾が収まる円を描いて true を返す
-export function spreadCircle(
-  c: CanvasRenderingContext2D, x: number, y: number, radius: number,
-) {
-  if (!cfg.sgcircle) return false;
-  c.save();
-  for (const [width, color] of [[cfg.width + 2, "#061115"], [cfg.width, cfg.color]] as const) {
-    c.lineWidth = width;
-    c.strokeStyle = color;
-    c.beginPath();
-    c.arc(x, y, radius, 0, Math.PI * 2);
-    c.stroke();
-  }
-  c.restore();
-  return true;
-}
 export function applyFullscreen() {
   if (cfg.fullscreen && !document.fullscreenElement)
     document.documentElement.requestFullscreen?.().catch(() => {});

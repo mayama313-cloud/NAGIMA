@@ -1,5 +1,6 @@
 import * as g from "./game.ts";
-import { nades, zones, blasts } from "./grenade.ts";
+import type { Crosshair } from "./crosshair.ts";
+import { nades, zones, blasts, FRAG, REMOTE } from "./grenade.ts";
 import { mapId, brokenList, restoreWalls, doorPos, setDoors } from "./world.ts";
 
 export const hz = 128,
@@ -15,6 +16,8 @@ export type ReplayEvent = {
   victim?: number;
 };
 export type Tape = {
+  crosshair?: Crosshair;
+  bloomFrom?: number;
   // Older recordings (and the prefix of resumed V1 matches) have no sound section.
   audioFrom?: number;
   version: number;
@@ -80,6 +83,7 @@ export class Recorder {
   constructor(mode: Mode) {
     this.tape = {
       audioFrom: 0,
+      bloomFrom: 0,
       version: 1,
       map: mapId,
       mode,
@@ -174,6 +178,8 @@ export class Recorder {
       this.put(list.length);
       for (const row of list) this.fields(row, keys);
     }
+    // Append firing spread after the V1 fields so existing keyframes remain readable.
+    for (let i = 0; i < s.count; i++) this.put(Math.round(g.actors[i].bloom * 100000));
     this.write(0);
     this.write(this.sounds.length / 4);
     for (const n of this.sounds) this.write((n << 1) ^ (n >> 31));
@@ -204,6 +210,7 @@ export class Recorder {
       return false;
     this.tape = t;
     t.audioFrom ??= t.frames;
+    t.bloomFrom ??= t.frames;
     this.sounds.length = 0;
     this.parts = parts;
     this.prev = saved.prev;
@@ -288,6 +295,9 @@ export class Reader {
     const key = Math.floor(frame / block);
     // A continuous step can straddle two keys. Never collect events during a seek or a stall.
     const collect = forwardAudio && frame > this.frame && frame - this.frame <= hz / 4;
+    const previous = this.frame;
+    const legacy = collect && previous >= 0 && previous + 1 < (this.tape.audioFrom ?? Infinity);
+    const before = legacy ? g.actors.slice(0, g.state.count).map(({ step, use, reload }) => ({ step, use, reload })) : [];
     if (collect && this.frame >= 0 && this.frame < key * block) {
       while (this.frame < key * block - 1) {
         this.frame++;
@@ -343,8 +353,33 @@ export class Reader {
       list.length = n;
       for (let i = 0; i < n; i++) this.fields((list[i] ??= {}), keys);
     }
+    for (let i = 0; i < s.count; i++)
+      g.actors[i].bloom = frame >= (this.tape.bloomFrom ?? Infinity) ? this.get() / 100000 : 0;
     g.replayHooks.viewer = g.actors[seat];
     s.zoom = this.zoom[seat];
+    if (legacy) {
+      // Old tapes only have visual effects and actor state. One shotgun volley has many tracers.
+      const shots = new Set<number>();
+      const inRange = (tick: number) => tick > this.tape.start + previous &&
+        tick <= s.tick && tick - this.tape.start < (this.tape.audioFrom ?? Infinity);
+      for (const { serial, tick, shooter, gun, x, y, z } of g.tracers) {
+        if (!serial || !inRange(tick) || shots.has(shooter)) continue;
+        shots.add(shooter);
+        this.sounds.push({ frame: tick - this.tape.start, actor: shooter, id: gun < 0 ? 18 + FRAG : g.gunSound(gun), x, y, z });
+      }
+      for (const { serial, tick, type, x, y, z } of blasts) {
+        if (serial && inRange(tick))
+          this.sounds.push({ frame: tick - this.tape.start, actor: -1, id: 18 + (type === REMOTE ? FRAG : type), x, y, z });
+      }
+      if (frame < (this.tape.audioFrom ?? Infinity)) before.forEach((old, actor) => {
+        const a = g.actors[actor];
+        if (!a.hp || s.buyTicks) return;
+        const cue = (id: number) => this.sounds.push({ frame, actor, id, x: a.x, y: a.y + (id === 4 ? 0.08 : a.eye), z: a.z });
+        if (!old.use && a.use) cue(s.planted ? 16 : 17);
+        if (!old.reload && a.reload) cue(6);
+        if (old.step > a.step && a.step < 0.5 && Math.hypot(a.vx, a.vz) > 0.5) cue(4);
+      });
+    }
   }
 }
 

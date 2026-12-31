@@ -179,16 +179,16 @@ export const knifeStats = {
 };
 export const visionTuning = { playerRange: 32, playerFov: 85 };
 export const botDifficultyProfiles = [
-  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 30, aimRate: 2.3, initialError: 0.64, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.1, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
-  { reactionSeconds: 0.31, scanTicks: 11,viewRange: 35, aimRate: 2.9, initialError: 0.61, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.2, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
-  { reactionSeconds: 0.27, scanTicks: 9,  viewRange: 40, aimRate: 3.3, initialError: 0.54, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.24, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
-  { reactionSeconds: 0.24, scanTicks: 7,  viewRange: 45, aimRate: 3.7, initialError: 0.45, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.28, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
-  { reactionSeconds: 0.20, scanTicks: 5,  viewRange: 50, aimRate: 4.4, initialError: 0.36, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.33, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
-  { reactionSeconds: 0.17, scanTicks: 3,  viewRange: 60, aimRate: 5.4, initialError: 0.27, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.4, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
-  { reactionSeconds: 0.14, scanTicks: 2, viewRange: 63, aimRate: 5.9, initialError: 0.18, tracking: 0.96, prediction: 0.97, aimTolerance: 0.007, headChance: 0.5, hearing: 1.02, noiseError: 0.04, awareness: 1, step: 0.96, crouch: 0.76, walk: 0.96 },
-  { reactionSeconds: 0.12, scanTicks: 1, viewRange: 66, aimRate: 6.4, initialError: 0.08, tracking: 0.97, prediction: 0.98, aimTolerance: 0.006, headChance: 0.61, hearing: 1.04, noiseError: 0.03, awareness: 1, step: 0.97, crouch: 0.80, walk: 0.97 },
-  { reactionSeconds: 0.11, scanTicks: 1, viewRange: 69, aimRate: 7.9, initialError: 0.03, tracking: 0.98, prediction: 0.99, aimTolerance: 0.005, headChance: 0.73, hearing: 1.06, noiseError: 0.02, awareness: 1, step: 0.98, crouch: 0.84, walk: 1.00 },
-  { reactionSeconds: 0.09, scanTicks: 1, viewRange: 72, aimRate: 8.4, initialError: 0.01, tracking: 0.99, prediction: 1, aimTolerance: 0.004, headChance: 0.81, hearing: 1.08, noiseError: 0.01, awareness: 1, step: 0.99, crouch: 0.88, walk: 1.00 },
+  { reactionSeconds: 0.36, scanTicks: 12, viewRange: 30, aimRate: 3.3, initialError: 0.64, tracking: 0.15, prediction: 0.25, aimTolerance: 0.055, headChance: 0.1, hearing: 0.55, noiseError: 1.0, awareness: 0.25, step: 0.05, crouch: 0.10, walk: 0.05 },
+  { reactionSeconds: 0.31, scanTicks: 11,viewRange: 35, aimRate: 3.9, initialError: 0.61, tracking: 0.32, prediction: 0.40, aimTolerance: 0.042, headChance: 0.2, hearing: 0.70, noiseError: 0.75, awareness: 0.45, step: 0.15, crouch: 0.18, walk: 0.20 },
+  { reactionSeconds: 0.27, scanTicks: 9,  viewRange: 40, aimRate: 4.3, initialError: 0.54, tracking: 0.50, prediction: 0.55, aimTolerance: 0.030, headChance: 0.24, hearing: 0.82, noiseError: 0.50, awareness: 0.65, step: 0.35, crouch: 0.28, walk: 0.45 },
+  { reactionSeconds: 0.24, scanTicks: 7,  viewRange: 45, aimRate: 4.7, initialError: 0.45, tracking: 0.68, prediction: 0.70, aimTolerance: 0.020, headChance: 0.28, hearing: 0.92, noiseError: 0.30, awareness: 0.80, step: 0.60, crouch: 0.38, walk: 0.68 },
+  { reactionSeconds: 0.20, scanTicks: 5,  viewRange: 50, aimRate: 5.4, initialError: 0.36, tracking: 0.84, prediction: 0.85, aimTolerance: 0.013, headChance: 0.33, hearing: 0.98, noiseError: 0.15, awareness: 0.92, step: 0.82, crouch: 0.55, walk: 0.85 },
+  { reactionSeconds: 0.17, scanTicks: 3,  viewRange: 60, aimRate: 6.4, initialError: 0.27, tracking: 0.95, prediction: 0.96, aimTolerance: 0.008, headChance: 0.4, hearing: 1.00, noiseError: 0.05, awareness: 1.00, step: 0.95, crouch: 0.72, walk: 0.95 },
+  { reactionSeconds: 0.14, scanTicks: 2, viewRange: 63, aimRate: 6.9, initialError: 0.18, tracking: 0.96, prediction: 0.97, aimTolerance: 0.007, headChance: 0.5, hearing: 1.02, noiseError: 0.04, awareness: 1, step: 0.96, crouch: 0.76, walk: 0.96 },
+  { reactionSeconds: 0.12, scanTicks: 1, viewRange: 66, aimRate: 7.4, initialError: 0.08, tracking: 0.97, prediction: 0.98, aimTolerance: 0.006, headChance: 0.61, hearing: 1.04, noiseError: 0.03, awareness: 1, step: 0.97, crouch: 0.80, walk: 0.97 },
+  { reactionSeconds: 0.11, scanTicks: 1, viewRange: 69, aimRate: 8.9, initialError: 0.03, tracking: 0.98, prediction: 0.99, aimTolerance: 0.005, headChance: 0.73, hearing: 1.06, noiseError: 0.02, awareness: 1, step: 0.98, crouch: 0.84, walk: 1.00 },
+  { reactionSeconds: 0.09, scanTicks: 1, viewRange: 72, aimRate: 9.4, initialError: 0.01, tracking: 0.99, prediction: 1, aimTolerance: 0.004, headChance: 0.81, hearing: 1.08, noiseError: 0.01, awareness: 1, step: 0.99, crouch: 0.88, walk: 1.00 },
 ];
 export const maxBotLevel = botDifficultyProfiles.length;
 export let botDifficulty = 3;
@@ -952,6 +952,8 @@ export function sightingOpacity(lostAt: number, now: number) {
   return age <= 1 ? 1 : 2 - age;
 }
 export const m4Sound = 22, smgSound = 23, boriiikSound = 24, jumpChargeSound = 25;
+export const gunSound = (gun: number) =>
+  gun === 4 || gun === 6 ? 3 : gun === SMG ? smgSound : gun === 5 ? m4Sound : gun === BORIIIK ? boriiikSound : gun;
 export const suppressedRange = (id: number) => id === smgSound ? 12 : id === m4Sound ? 18 : 0;
 const isGunshot = (id: number) => id < 4 || id === boriiikSound || suppressedRange(id) > 0;
 type Point3 = { x: number; y: number; z: number };
@@ -1758,7 +1760,7 @@ export function spread(a: Actor) {
     ? a.gun === BORIIIK ? accuracyTuning.boriiikUnscopedError : accuracyTuning.unscopedError :
     scopeBlur(a) > 0 ? accuracyTuning.focusingError : 0;
   return (baseSpread[a.gun] ?? 0.001) + a.bloom + Math.hypot(
-    moveError(a.gun, Math.hypot(a.vx, a.vz)),
+    moveError(a.gun, worldSpeed(a)),
     isGrounded(a) ? 0 : accuracyTuning.airborneError,
     scopeError,
   );
@@ -2006,7 +2008,7 @@ export const botAimTuning = {
   expert: { base: 0.020, perMeter: 0.00043 },
   maxDistance: 60,
   quickScopeRange: 5,
-  fullSpreadRange: 10,
+  fullSpreadRange: 5,
 };
 export function botAimError(distance: number, level: number) {
   const { novice, expert, maxDistance } = botAimTuning;
@@ -2073,7 +2075,7 @@ export function shoot(a: Actor, yawError = 0, pitchError = 0) {
     total.hits++;
     totals.set(hit.target, total);
   }
-  sound(a, shotgun || g === 6 ? 3 : g === SMG ? smgSound : g === 5 ? m4Sound : g === BORIIIK ? boriiikSound : g); // QuartenはDeagleの発射音
+  sound(a, gunSound(g));
   a.ammo[g]--;
   a.reload = 0;
   a.cool = delay[g];
@@ -2645,8 +2647,72 @@ function axis(
   return { v, dir };
 }
 const physicsDt = dt;
-function isGrounded(a: Actor, floor = floorAt(a.x, a.z, a.y)) {
-  return a.y <= floor + 0.001 && a.vy <= 0;
+const contact = 0.002;
+const diameter = actorRadius * 2;
+const crouchEye = 1.07;
+const bodyHeight = (a: Actor) => Math.min(standingHeight, a.eye + 0.15);
+const headTop = (a: Actor) => a.y + bodyHeight(a);
+const bodiesOverlap = (a: Actor, b: Actor, y = b.y) =>
+  a.y < y + bodyHeight(b) - contact && y < headTop(a) - contact;
+function riding(a: Actor, x: number, top: number, z: number) {
+  return a.hp > 0 && !a.vy && Math.abs(a.y - top) <= contact &&
+    (a.x - x) ** 2 + (a.z - z) ** 2 < diameter ** 2;
+}
+// A roof over any rider limits how far the entire stack can rise.
+function stackCeiling(a: Actor) {
+  const top = headTop(a);
+  let ceiling = ceilingAt(a.x, a.z, actorRadius, top);
+  for (let i = 0; i < s.count; i++) {
+    const rider = actors[i];
+    if (rider.y > a.y && riding(rider, a.x, top, a.z))
+      ceiling = Math.min(ceiling, stackCeiling(rider) - bodyHeight(rider));
+  }
+  return ceiling;
+}
+function supportBelow(a: Actor) {
+  let best: Actor | undefined;
+  for (let i = 0; i < s.count; i++) {
+    const b = actors[i];
+    if (b === a || b.hp <= 0 || b.y >= a.y || headTop(b) > a.y + contact ||
+        (a.x - b.x) ** 2 + (a.z - b.z) ** 2 >= diameter ** 2) continue;
+    if (!best || headTop(b) > headTop(best)) best = b;
+  }
+  return best;
+}
+function actorFloor(a: Actor) {
+  const floor = floorAt(a.x, a.z, a.y);
+  const below = supportBelow(a);
+  return below ? Math.max(floor, headTop(below)) : floor;
+}
+// Input velocity is relative to the platform. Accuracy uses the entire stack's velocity.
+function worldSpeed(a: Actor) {
+  let vx = a.vx, vz = a.vz, lift = 0;
+  while (!a.vy) {
+    const b = supportBelow(a);
+    if (!b || a.y - headTop(b) > contact) break;
+    vx += b.vx;
+    vz += b.vz;
+    lift = b.vy;
+    a = b;
+  }
+  return Math.hypot(vx, lift, vz);
+}
+function carryRiders(base: Actor, x: number, top: number, z: number) {
+  if (predicting || (x === base.x && z === base.z && top === headTop(base))) return;
+  for (let i = 0; i < s.count; i++) {
+    const a = actors[i];
+    if (a === base || !riding(a, x, top, z)) continue;
+    const oldX = a.x, oldZ = a.z, oldTop = headTop(a);
+    const nx = a.x + (base.x - x), nz = a.z + (base.z - z), y = headTop(base);
+    if (!canMoveTo(nx, nz, y, bodyHeight(a))) continue;
+    a.x = nx;
+    a.z = nz;
+    a.y = Math.max(y, floorAt(nx, nz, y));
+    carryRiders(a, oldX, oldTop, oldZ);
+  }
+}
+function isGrounded(a: Actor, floor = actorFloor(a)) {
+  return a.y <= floor + contact && a.vy <= 0;
 }
 // 空中では移動入力をワールド座標に直し、視点を変えても慣性を保つ。
 function airVelocity(a: Actor, x: number, z: number, seconds: number) {
@@ -2699,13 +2765,12 @@ function playerVelocity(yaw: number, ground: boolean, commit: boolean, dt = phys
   };
 }
 
-const crouchEye = 1.07;
-const bodyHeight = (a: Actor) => Math.min(standingHeight, a.eye + 0.15);
 function botCrouching(a: Actor) {
-  return a.chargingPeek || a.crouchShots > 0 || s.tick < a.crouchUntil;
+  return a.chargingPeek || a.crouchShots > 0 || s.tick < a.crouchUntil || holdingCrouchPin(a);
 }
 function updateEye(a: Actor, low: boolean, rate: number) {
-  const floor = floorAt(a.x, a.z, a.y);
+  const floor = actorFloor(a);
+  const top = headTop(a);
   const grounded = isGrounded(a, floor);
   if (!grounded) rate = 0.24;
   const next = a.eye + ((low ? crouchEye : 1.6) - a.eye) * rate;
@@ -2715,10 +2780,12 @@ function updateEye(a: Actor, low: boolean, rate: number) {
     const head = a.y + a.eye;
     a.y = Math.max(floor, head - next);
     a.eye = head - a.y;
+    carryRiders(a, a.x, top, a.z);
     return;
   }
-  const ceiling = next > a.eye ? ceilingAt(a.x, a.z, actorRadius, a.y + bodyHeight(a)) : Infinity;
+  const ceiling = next > a.eye ? stackCeiling(a) : Infinity;
   a.eye = Math.min(next, ceiling - a.y - 0.15);
+  carryRiders(a, a.x, top, a.z);
 }
 
 function actorCanMoveTo(a: Actor, x: number, z: number) {
@@ -2726,7 +2793,7 @@ function actorCanMoveTo(a: Actor, x: number, z: number) {
   const minimum = actorRadius * 2;
   for (const other of actors) {
     if (other === a || other.id >= s.count || other.hp <= 0 ||
-        Math.abs(other.y - a.y) > 1.4) continue;
+        !bodiesOverlap(a, other)) continue;
     const current = Math.hypot(a.x - other.x, a.z - other.z),
       candidate = Math.hypot(x - other.x, z - other.z);
     if (candidate < minimum &&
@@ -2738,7 +2805,7 @@ function actorCanMoveTo(a: Actor, x: number, z: number) {
 export function cameraPosition(seconds: number, yaw: number) {
   if (!seconds || !p.hp || (s.end && !escapingC4()) || planting(p) || defusing(p) || p.finisher || p.heldBy >= 0)
     return p;
-  const floor = floorAt(p.x, p.z, p.y);
+  const floor = actorFloor(p);
   const launching = input.jump && p.y === floor && p.vy === 0 &&
     (jumpDeadline === Infinity || performance.now() <= jumpDeadline);
   const grounded = !launching && isGrounded(p, floor);
@@ -2879,6 +2946,11 @@ function cornerPace(a: Actor, ux: number, uz: number): Pace | undefined {
 function botSpeed(a: Actor, x: number, z: number, requested: number) {
   const pace = a.pace, length = Math.hypot(x, z);
   pace.tick = s.tick;
+  if (holdingCrouchPin(a) && !a.c4Exit && !s.end && a.chargeDodgeTick !== s.tick) {
+    pace.peek = undefined;
+    pace.solo = pace.mode = "stop";
+    return 0;
+  }
   if (a.chargingPeek) {
     const peek = pace.peek;
     if (!requested || !length || !peek || x * peek.ux + z * peek.uz < length * 0.7 ||
@@ -2939,7 +3011,8 @@ function botSpeed(a: Actor, x: number, z: number, requested: number) {
 function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
   // 経路探索が別の行動に切り替わっても、同じティックで二度落下・加速させない。
   if (a !== p && a.airSeconds && a.pace.tick === s.tick) return;
-  const ground = floorAt(a.x, a.z, a.y);
+  const oldX = a.x, oldZ = a.z, oldTop = headTop(a);
+  const ground = actorFloor(a);
   let grounded = isGrounded(a, ground);
   let running = false;
   if (a === p) {
@@ -2989,7 +3062,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
   const climbed = mapId === "school" ? climb(a) : 0;
   // 寄り道先や立ち往生の記録は元の階の座標なので、階が移ったら捨てる
   if (climbed) a.navDetourUntil = a.navStuckTicks = 0;
-  const floor = floorAt(a.x, a.z, a.y);
+  const floor = actorFloor(a);
   if (grounded && a.vy <= 0 && Math.abs(ground - (climbed ? climbed * FLOOR : 0) - floor) <= 0.22) {
     a.y = floor;
     a.vy = 0;
@@ -3003,7 +3076,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
     }
     a.airSeconds += dt;
     a.vy -= 18 * dt;
-    const ceiling = a.vy > 0 ? ceilingAt(a.x, a.z, actorRadius, a.y + bodyHeight(a)) : Infinity;
+    const ceiling = a.vy > 0 ? stackCeiling(a) : Infinity;
     a.y += a.vy * dt;
     if (a.y + bodyHeight(a) > ceiling) {
       a.y = ceiling - bodyHeight(a);
@@ -3024,6 +3097,7 @@ function move(a: Actor, x = 0, z = 0, v = 0, dt = physicsDt) {
     chargeJump(a, a === p ? input.keys.has("ControlLeft") || input.keys.has("ControlRight") : botCrouching(a), dt);
   } else resetJumpCharge(a);
   if (a.y === floor) updateFootsteps(a, running, floor, dt);
+  carryRiders(a, oldX, oldTop, oldZ);
 }
 
 function updateFootsteps(a: Actor, running: boolean, floor: number, seconds: number) {
@@ -3078,19 +3152,20 @@ function resolveActorCollisions() {
       for (let j = i + 1; j < s.count; j++) {
         const b = actors[j];
         const at = near(a, b);
-        if (b.hp <= 0 || Math.abs(a.y - at.y) > 1.4) continue;
+        if (b.hp <= 0 || !bodiesOverlap(a, b, at.y)) continue;
         let dx = a.x - at.x,
           dz = a.z - at.z,
           distance = Math.hypot(dx, dz);
         if (distance >= minimum) continue;
+        const ax = a.x, az = a.z, bx = b.x, bz = b.z;
         if (distance < 1e-5) {
           dx = a.id % 2 ? 1 : -1;
           dz = 0;
-          distance = 1;
+          distance = 0;
         }
         const push = minimum - distance,
-          nx = dx / distance,
-          nz = dz / distance,
+          nx = dx / (distance || 1),
+          nz = dz / (distance || 1),
           halfX = nx * push * 0.5,
           halfZ = nz * push * 0.5,
           canA = canMoveTo(a.x + halfX, a.z + halfZ, a.y, bodyHeight(a)),
@@ -3107,12 +3182,14 @@ function resolveActorCollisions() {
           b.x -= nx * push;
           b.z -= nz * push;
         }
+        carryRiders(a, ax, headTop(a), az);
+        carryRiders(b, bx, headTop(b), bz);
       }
     }
   }
 }
 function findBotTakeoff(a: Actor, goalX: number, goalZ: number) {
-  const ground = floorAt(a.x, a.z, a.y),
+  const ground = actorFloor(a),
     targetFloor = floorAt(goalX, goalZ),
     rise = targetFloor - ground;
   if (rise < 0.22 || rise > botJumpTuning.maxRise) return undefined;
@@ -3147,7 +3224,7 @@ function moveBotJump(a: Actor, speed: number) {
     beforeZ = a.z;
   move(a, x, z, speed);
   if (Math.hypot(a.x - beforeX, a.z - beforeZ) < 0.001 &&
-      a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) a.botJumpBlocked++;
+      isGrounded(a) && a.vy === 0) a.botJumpBlocked++;
   else a.botJumpBlocked = 0;
   if (a.botJumpBlocked >= 3 || s.tick >= a.botJumpUntil ||
       (s.tick > a.botJumpCooldown - 200 + 8 && a.vy === 0)) {
@@ -3180,7 +3257,7 @@ function crossJumpStep(a: Actor, dx: number, dz: number, speed: number) {
   const top = topAt(x, z, actorRadius);
   const rise = top - a.y;
   if (mapId === "egypt" && !a.apexCrouch && !a.apexCrouchUsed && (rise <= 0.22 || a.vy !== 0)) return false;
-  const floor = floorAt(a.x, a.z, a.y);
+  const floor = actorFloor(a);
   if (top - floor > botJumpTuning.maxRise || !canMoveTo(x, z, top, crouchEye + 0.15)) return false;
   if (rise > 0.22 && a.vy === 0 && a.y === floor) startCrouchJump(a);
   // 海の家の床下は高さ2.4m。箱から降りるまでは頭を上げない。
@@ -3252,7 +3329,7 @@ function moveAlongRoute(a: Actor, x: number, z: number, speed: number) {
   if (pass && pass.tick >= s.tick - 1) {
     const b = actors[pass.id];
     const dx = b.x - a.x, dz = b.z - a.z;
-    if (b.hp > 0 && b.id < s.count && Math.abs(a.y - b.y) <= 1.4 &&
+    if (b.hp > 0 && b.id < s.count && bodiesOverlap(a, b) &&
         dx * pass.ux + dz * pass.uz > 0 && Math.hypot(dx, dz) < 1.9) {
       ux = pass.ux;
       uz = pass.uz;
@@ -3266,7 +3343,7 @@ function moveAlongRoute(a: Actor, x: number, z: number, speed: number) {
   let nearest = 1.45;
   if (!blocker) for (const b of actors) {
     if (b === a || b.id >= s.count || b.hp <= 0 || b.team !== a.team ||
-        Math.abs(a.y - b.y) > 1.4) continue;
+        !bodiesOverlap(a, b)) continue;
     const dx = b.x - a.x, dz = b.z - a.z;
     const ahead = dx * ux + dz * uz;
     if (ahead <= 0 || ahead > Math.min(length + clearance, nearest) ||
@@ -3353,7 +3430,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
     !objectiveRoute &&
     s.tick >= a.crateCooldown && s.tick >= a.botJumpCooldown &&
     a.botJumpUntil <= s.tick &&
-    a.y <= floorAt(a.x, a.z, a.y) + 0.02
+    isGrounded(a)
   ) {
     const threat = a.target >= 0 ? actors[a.target] : undefined;
     const preference = levelOf(a, "position") / maxBotLevel;
@@ -3425,7 +3502,7 @@ function moveBotTo(a: Actor, goalX: number, goalZ: number, speed: number,
             targetX = px(route);
             targetZ = pz(route);
           }
-        } else if (a.y === floorAt(a.x, a.z, a.y) && a.vy === 0) {
+        } else if (isGrounded(a) && a.vy === 0) {
           a.botJumpTargetX = goalX;
           a.botJumpTargetZ = goalZ;
           a.botJumpUntil = s.tick + botJumpTuning.probeTicks;
@@ -3583,14 +3660,14 @@ function canPlant(a: Actor) {
     s.bomb && !s.planted && s.carrier === a.id &&
     (human(a) || !engaged(a)) && !shouldSave(a) &&
     inPlantSite(a.x, a.z, a.y) &&
-    a.y === floorAt(a.x, a.z, a.y) && a.vy === 0
+    isGrounded(a) && a.vy === 0
   );
 }
 function planting(a: Actor) {
   return a.bombEquipped && usingBomb(a) && canPlant(a);
 }
 function takeOff() {
-  if (jumpUntil < s.tick || p.vy !== 0 || p.y !== floorAt(p.x, p.z, p.y)) return;
+  if (jumpUntil < s.tick || p.vy !== 0 || !isGrounded(p)) return;
   discardJump();
   const k = input.keys;
   const low = k.has("ControlLeft") || k.has("ControlRight");
@@ -4179,7 +4256,7 @@ function blindFireAim(a: Actor) {
 function yieldRecoveryLane(a: Actor) {
   for (const b of actors) {
     if (b === a || b.id >= s.count || !b.hp || b.team !== a.team ||
-        Math.abs(b.y - a.y) > 1.4) continue;
+        !bodiesOverlap(a, b)) continue;
     const dx = a.x - b.x, dz = a.z - b.z, gap = Math.hypot(dx, dz);
     if (gap >= 1.25) continue;
     // 横に並んで通れる場合は、互いの減速を待たずに前進する。
@@ -4808,7 +4885,7 @@ function thinkBot(a: Actor, order?: Point3) {
         Math.abs(a.pitch - (desiredPitch - a.errorPitch)) <= profile.aimTolerance &&
         Math.abs(a.pitch - desiredPitch) <= pitchStep;
       const sniperStable = !isSniper(a.gun) || (sniperScoped &&
-        a.y <= floorAt(a.x, a.z, a.y) + 0.02 && Math.abs(a.vy) <= 0.08);
+        isGrounded(a) && Math.abs(a.vy) <= 0.08);
       const settled = !a.strafeUntil || now >= a.strafeUntil + 10;
       const shotDistance = Math.hypot(distance, targetHeight - a.y - a.eye);
       if (!a.knifeEquipped && settled && aimReady && sniperStable && (!crouching || a.eye < 1.16) &&
@@ -5376,7 +5453,7 @@ function canDefuse(a: Actor) {
   if (
     (a.x - s.bx) ** 2 + (a.z - s.bz) ** 2 >= 4.5 ||
     Math.abs(a.y - floor) >= 1.3 ||
-    a.y !== floorAt(a.x, a.z, a.y) ||
+    !isGrounded(a) ||
     a.vy !== 0 ||
     trace(a.x, a.y + 0.7, a.z, s.bx - a.x, floor - a.y - 0.5, s.bz - a.z) < 1
   ) return false;
@@ -5414,7 +5491,7 @@ function objective(planter: number) {
     if (
       can &&
       !a.finisher && a.heldBy < 0 &&
-      a.y === floorAt(a.x, a.z, a.y) &&
+      isGrounded(a) &&
       (s.planted || usingBomb(a))
     ) {
       resetJumpCharge(a);
@@ -5598,7 +5675,7 @@ export function tick(now?: number) {
   updateEnemySightings();
   if (!p.hp) s.zoom = viewZoom();
 }
-export type MapPingKind = "go" | "alert";
+export type MapPingKind = "go" | "alert" | "crouch";
 export type MapPing = Point3 & {
   id: number;
   team: number;
@@ -5661,7 +5738,7 @@ export function addMapPing(kind: MapPingKind, x: number, z: number, y = floorAt(
   if (!goal) return;
   const team = sender.team;
   const pin: MapPing = { id: nextPingId++, kind, x, y, z, goal, team, until: s.tick + 10 / dt };
-  if (kind === "go") {
+  if (kind === "go" || kind === "crouch") {
     assignPing(pin);
     // 別のボットへの指示は残し、同じ担当への指示だけ更新する。
     if (pin.bot !== undefined) for (const old of mapPings)
@@ -5680,6 +5757,23 @@ export function addMapPing(kind: MapPingKind, x: number, z: number, y = floorAt(
 
 // 地下への迂回など、表示が消えた後も最大20秒は移動を続ける。
 const orderActive = (pin: MapPing) => pin.bot !== undefined && s.tick < pin.until + 20 / dt;
+function holdingCrouchPin(a: Actor) {
+  for (const pin of mapPings) {
+    if (pin.kind !== "crouch" || pin.bot !== a.id || !orderActive(pin)) continue;
+    const goal = pin.goal;
+    if (Math.abs(goal.y - a.y) >= 0.55) continue;
+    const distance = Math.hypot(goal.x - a.x, goal.z - a.z);
+    if (distance < 0.22) return true;
+    // On the map the cursor initially points at the caller's feet.
+    if (distance < diameter + 0.15 && actors.some(b => b !== a && b.id < s.count && b.hp > 0 &&
+        bodiesOverlap(a, b) && Math.hypot(goal.x - b.x, goal.z - b.z) < diameter)) {
+      // Keep this free spot when the caller jumps out of the way.
+      pin.goal = { x: a.x, y: a.y, z: a.z };
+      return true;
+    }
+  }
+  return false;
+}
 function goPing(a: Actor) {
   for (const order of mapPings) {
     if (order.team === a.team && order.bot !== undefined && orderActive(order) && actors[order.bot].hp <= 0)
@@ -5688,7 +5782,7 @@ function goPing(a: Actor) {
   const pin = mapPings.find(p => p.bot === a.id && orderActive(p));
   if (!pin) return;
   const goal = pin.goal;
-  if (Math.hypot(goal.x - a.x, goal.z - a.z) < actorRadius * 2 + 0.15 && Math.abs(goal.y - a.y) < 0.55) {
+  if (pin.kind === "go" && Math.hypot(goal.x - a.x, goal.z - a.z) < actorRadius * 2 + 0.15 && Math.abs(goal.y - a.y) < 0.55) {
     pin.bot = undefined;
     return;
   }
