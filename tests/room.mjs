@@ -1,16 +1,17 @@
+import { advanceLobby, prepareLobby } from "./lobby.mjs";
 import { WebSocketServer } from "ws";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { Room } from "../server/room.mjs";
 import { Delta, encode } from "../src/wire.ts";
 export async function connect(create, check) {
-  const room = new Room(create);
+  const room = new Room(create, () => 0);
   const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   await once(server, "listening");
   server.on("connection", (ws, req) => {
     ws.binaryType = "arraybuffer";
     assert.equal(req.url.split("?")[0], "/rooms/0123456789AB");
-    room.join(ws, req.url, "ascent");
+    room.join(ws, req.url);
   });
   const clients = [0, 5].map((id) => {
     const ws = new WebSocket(
@@ -33,6 +34,7 @@ export async function connect(create, check) {
     ws.onmessage = ({ data }) => {
       if (typeof data === "string") {
         const info = JSON.parse(data);
+        advanceLobby(ws, info);
         if (info.chat) c.chat.push(info.chat);
         else if (!info.waiting) assert.equal(info.id, id);
         return;
@@ -76,9 +78,10 @@ if (import.meta.main) {
   }));
   const sockets = [0, 1].map((id) => {
     const ws = Object.assign(new EventTarget(), { readyState: 1, send() {} });
-    room.join(ws, String(id), "ascent");
+    room.join(ws, String(id));
     return ws;
   });
+  prepareLobby(sockets);
   const send = (seq, mask = 0, ws = sockets[0]) =>
     ws.dispatchEvent(
       new MessageEvent("message", {

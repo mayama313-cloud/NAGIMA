@@ -1,17 +1,18 @@
 import { createRoomChat } from "./chat.mjs";
 import { Delta, decode, tickMs } from "../src/wire.ts";
-import { drawMap, rankedMaps, rubyRP } from "../src/mapBan.ts";
+import { chooseBotLoad, findLoad } from "../src/loads.ts";
+import { drawMap, rankedMaps } from "../src/mapBan.ts";
 export class Room {
   seats = [];
-  constructor(create) {
+  constructor(create, random = Math.random) {
+    this.random = random;
     this.create = create;
   }
-  join(ws, token, map, toxic = false, rp = 0) {
+  join(ws, token, toxic = false) {
     let seat = this.seats.find((s) => s.token === token);
     if (seat && !seat.ws && Date.now() >= seat.until) return false;
     if (!seat) {
       if (this.seats.length === 2 || this.game) return false;
-      if (!this.seats.length) this.banning = Number.isSafeInteger(rp) && rp >= rubyRP;
       seat = { token, id: this.seats.length * 5, ack: 0 };
       this.seats.push(seat);
     }
@@ -32,11 +33,10 @@ export class Room {
       command: { seq: 0, time: 0, mask: 0, events: [], yaw: 0, pitch: 0 },
     });
     old?.close(4001, "replaced");
-    if (!this.banning) this.map ??= map;
     ws.binaryType = "arraybuffer";
     ws.accept?.();
     this.sendLobby(seat);
-    if (this.banning && this.seats.length === 2 && !this.map)
+    if (this.seats.length === 2 && !this.map)
       this.sendLobby(this.seats.find(s => s !== seat));
     ws.addEventListener("message", ({ data }) => {
       if (seat.ws !== ws) return;
@@ -50,24 +50,38 @@ export class Room {
             this.sendReplay(seat);
             return;
           }
-          if (this.banning && !seat.confirmed) {
+          if (!seat.confirmed) {
             if (this.seats.length !== 2 || data.length > 128) return;
             const message = JSON.parse(data);
             if (message.type === "ban" && !seat.ban && rankedMaps.includes(message.map)) {
               seat.ban = message.map;
               if (this.seats.every(s => s.ban)) {
-                this.map = drawMap(this.seats.map(s => s.ban));
+                this.map = drawMap(this.seats.map(s => s.ban), this.random);
                 for (const s of this.seats) this.sendLobby(s);
               } else this.sendLobby(seat);
             } else if (message.type === "confirmMap" && this.map) {
               seat.confirmed = true;
+              seat.bots = Array.from({ length: 4 }, () => chooseBotLoad().name);
               this.sendLobby(seat);
+            }
+            return;
+          }
+          if (!seat.load) {
+            if (data.length > 128) return;
+            const message = JSON.parse(data);
+            if (message.type === "selectLoad" && findLoad(message.load)) {
+              seat.load = message.load;
               this.prepare();
             }
             return;
           }
-          if (this.playing && this.seats.every((s) => s.ws?.readyState === 1))
-            this.chat?.receive(seat, data, Date.now());
+          if (this.playing && this.seats.every((s) => s.ws?.readyState === 1)) {
+            if (this.game.g?.state.voteMs) {
+              if (data.length > 128) return;
+              const msg = JSON.parse(data);
+              if (msg.type === "vote") this.game.g.vote(seat.id, msg.round, msg.draw);
+            } else this.chat?.receive(seat, data, Date.now());
+          }
           return;
         }
         const c = decode(data);
@@ -90,7 +104,7 @@ export class Room {
             seat.pending.splice(at, 0, c);
           if (seat.pending.length > 120) ws.close(4002, "input overflow");
         }
-        if (c.mask & 1024 && (!this.banning || seat.confirmed)) seat.ready = true;
+        if (c.mask & 1024 && seat.load) seat.ready = true;
       } catch {
         ws.close(4002, "invalid input");
       }
@@ -101,7 +115,6 @@ export class Room {
         seat.until = Date.now() + 30000;
       }
     });
-    this.prepare();
     if (!this.timer) {
       this.next = Date.now();
       this.run();
@@ -123,19 +136,23 @@ export class Room {
   sendLobby(seat) {
     if (seat.ws?.readyState !== 1) return;
     const info = { id: seat.id, ack: seat.ack };
-    if (this.banning && !seat.confirmed) {
+    if (!seat.confirmed) {
       // Never serialize the other seat's choice before the draw.
       info.draft = { paired: this.seats.length === 2, mine: seat.ban };
       if (this.map) {
         info.draft.map = this.map;
         info.draft.theirs = this.seats.find(s => s !== seat).ban;
       }
-    } else info.map = this.map;
+    } else {
+      info.map = this.map;
+      info.load = seat.load;
+      info.bots = seat.bots;
+    }
     seat.ws.send(JSON.stringify(info));
   }
   prepare() {
-    if (this.seats.length !== 2 || (this.banning && !this.seats.every(s => s.confirmed))) return;
-    this.game ??= this.create(this.map);
+    if (this.seats.length !== 2 || !this.seats.every(s => s.load)) return;
+    this.game ??= this.create(this.map, this.seats.flatMap(s => [s.load, ...s.bots]));
     if (this.game?.g) this.chat ??= createRoomChat(this.game, this.seats);
   }
   run = () => {
@@ -192,7 +209,7 @@ export class Room {
       for (const [seat, id] of allyAcks) seat.ack = Math.max(seat.ack, id);
       // 受け手の補間が揺れないように、実行した時刻ではなく予定の時刻を付ける
       const stamp = this.next;
-      this.chat?.update(now);
+      if (!this.game.g?.state.voteMs) this.chat?.update(now);
       for (const s of this.seats) {
         if (s.ws.readyState !== 1 || s.ws.bufferedAmount > 65536) continue;
         s.sent = stamp;

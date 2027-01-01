@@ -10,7 +10,7 @@ import {
   walls, groundAt, cryptOpen, sealProgress, mapInfo, mapId, mapSize, layout, wallDamage, isBroken, impactWall, impactSize, VOXEL,
 } from "./world.ts";
 import {
-  cameraPosition,
+  cameraPosition, landingImpact,
   c4Age, c4Radius, c4ExpansionTicks,
   network,
   viewActor, replayHooks,
@@ -29,7 +29,7 @@ import {
   bloodHits,
   visionFov, holdingItem,
 } from "./game.ts";
-import { nades, zones, blasts, nadeTuning, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, isSmokeCleared, smokeBlocks, smokeHeight } from "./grenade.ts";
+import { nades, zones, blasts, nadeTuning, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, TURRET, isSmokeCleared, smokeBlocks, smokeHeight } from "./grenade.ts";
 import { legPose, legLength, type Point } from "./pose.ts";
 
 const renderer = new T.WebGLRenderer({
@@ -1248,11 +1248,44 @@ function syncBlood(title: boolean) {
 // ---- 投げもの ----
 const ball = new T.SphereGeometry(1, 14, 10),
   cone = new T.ConeGeometry(1, 1, 7);
-const nadeColors = [0xdfe5e8, 0x55632f, 0x8fa39a, 0xd9661f, 0x30353a, 0x16444b];
+const nadeColors = [0xdfe5e8, 0x55632f, 0x8fa39a, 0xd9661f, 0x30353a, 0x16444b, 0xf2c21b];
 function nadeModel(type: number) {
   const g = new T.Group(),
     body = new T.Mesh(ball, new T.MeshStandardMaterial({ color: nadeColors[type] }));
-  if (type === HOLE_CHARGE) {
+  if (type === TURRET) {
+    const yellow = nadeColors[TURRET], dark = 0x24282e;
+    // 三脚
+    for (const angle of [0, 2.1, -2.1]) {
+      const leg = new T.Group();
+      leg.rotation.y = angle;
+      box(leg, 0, -0.01, 0.1, 0.045, 0.04, 0.22, dark);
+      box(leg, 0, -0.055, 0.21, 0.07, 0.05, 0.07, yellow);
+      g.add(leg);
+    }
+    box(g, 0, 0.1, 0, 0.07, 0.24, 0.07, steel);
+    // 回転する砲塔（-z が正面）
+    const head = new T.Group();
+    head.name = "head";
+    head.position.y = 0.32;
+    box(head, 0, 0, 0, 0.22, 0.16, 0.22, yellow);
+    box(head, 0, 0.095, 0.02, 0.14, 0.035, 0.16, dark);
+    for (const x of [-0.145, 0.145]) {
+      box(head, x, -0.01, 0, 0.07, 0.11, 0.18, dark);
+      box(head, x, -0.01, -0.17, 0.035, 0.035, 0.18, steel);
+    }
+    box(head, 0.07, 0.17, 0.07, 0.012, 0.13, 0.012, steel);
+    box(head, 0, 0.005, -0.116, 0.1, 0.06, 0.015, dark);
+    const eye = new T.Mesh(ball, new T.MeshBasicMaterial({ color: 0xff3030 }));
+    eye.scale.setScalar(0.028);
+    eye.position.set(0, 0.005, -0.128);
+    const laser = new T.Mesh(eye.geometry, eye.material);
+    laser.name = "laser";
+    laser.scale.set(0.005, 0.005, 0.7);
+    laser.position.set(0, 0.005, -0.83);
+    head.add(eye, laser);
+    g.add(head);
+    body.visible = false;
+  } else if (type === HOLE_CHARGE) {
     box(g, 0, 0, 0, 0.135, 0.135, 0.36, nadeColors[type]);
     box(g, 0, -0.085, 0.065, 0.075, 0.11, 0.1, steel);
     for (const z of [-0.15, -0.1, 0.14]) box(g, 0, 0, z, 0.15, 0.15, 0.024, gold);
@@ -1290,6 +1323,10 @@ function ensureGrenade(type: number) {
   box(model, 0.05, -0.16, 0.22, 0.14, 0.15, 0.32, steel);
   hands.add(model);
   model.position.set(0.24, -0.2, -0.5);
+  if (type === TURRET) {
+    model.scale.setScalar(0.5);
+    model.getObjectByName("laser")!.visible = false;
+  }
   heldNades[type] = model;
   if (type === HOLE_CHARGE) {
     heldPulse = chargePulse(model, true);
@@ -1375,6 +1412,11 @@ function syncNades(title: boolean) {
       model.position.set(n.x, n.y, n.z);
       if (n.stuck) model.rotation.set(0, 0, 0);
       else model.rotation.set(n.age * 0.09, 0, n.age * 0.06);
+      if (n.type === TURRET) {
+        if (n.stuck) model.rotation.y = -n.vx;
+        model.getObjectByName("head")!.rotation.y = n.stuck ? n.vx - n.vz : 0;
+        model.getObjectByName("laser")!.visible = !!n.stuck && n.age >= 128;
+      }
       if (n.type === REMOTE)
         model.getObjectByName("warning")!.visible = !!n.fuse && (n.fuse - 1) % 16 >= 8;
     }
@@ -1578,6 +1620,15 @@ function updateSchool(title: boolean) {
   schoolScene!.updateSchool(delta, lit);
 }
 
+// 着地全体で一度だけ沈み込み、小さく跳ね返って静止する。各折り返しで速度はゼロ。
+function landingPitch(progress: number, power: number) {
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const dip = 0.018 * power * (0.6 + 0.4 * power);
+  if (progress < 0.24) return -dip * smooth(progress / 0.24);
+  if (progress < 0.68) return dip * (1.24 * smooth((progress - 0.24) / 0.44) - 1);
+  return dip * 0.24 * (1 - smooth((progress - 0.68) / 0.32));
+}
+
 export function draw(title: boolean, seconds: number) {
   updateSchool(title);
   seaTime.value = seconds;
@@ -1625,6 +1676,12 @@ export function draw(title: boolean, seconds: number) {
       -p.yaw - input.mx * gain,
       0,
     );
+  }
+  // 視点だけを沈ませて戻す。入力角や反動には書き戻さず、スコープの拡大も補正する。
+  const impact = title || !viewer.hp ? 0 : landingImpact(viewer, seconds);
+  if (impact) {
+    const progress = 1 - impact / viewer.landingPower;
+    cam.rotation.x += landingPitch(progress, viewer.landingPower) * fov / visionFov(0);
   }
   if (school) {
     const at = lift(cam.position.x, cam.position.y, cam.position.z);

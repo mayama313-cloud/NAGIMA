@@ -337,7 +337,7 @@ test("fixed physics results do not depend on frame grouping", () => {
     regular,
   );
 });
-test("knife is always owned and keeps firearm state independent", () => {
+test("equipping the knife cancels reload and preserves ammunition", () => {
   soloGround();
   const ammo = p.ammo[0];
   p.reload = 80;
@@ -346,13 +346,13 @@ test("knife is always owned and keeps firearm state independent", () => {
   assert.equal(p.knifeEquipped, true);
   assert.equal(p.gun, 0);
   assert.equal(p.ammo[0], ammo);
-  assert.equal(p.reload, 80);
+  assert.equal(p.reload, 0);
   equip(3);
   equip(1);
   assert.equal(p.knifeEquipped, false);
   assert.equal(p.gun, 0);
   assert.equal(p.ammo[0], ammo);
-  assert.equal(p.reload, 80);
+  assert.equal(p.reload, 0);
   equip(2);
   assert.equal(p.gun, 2);
   assert.equal(p.knifeEquipped, false);

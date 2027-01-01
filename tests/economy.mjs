@@ -6,7 +6,6 @@ import { engineFor } from "../server/engine.mjs";
 import { loads } from "../src/loads.ts";
 
 await connect(createMatch, async (room, clients) => {
-  const views = clients.map(() => engineFor("ascent"));
   async function until(check) {
     const end = Date.now() + 5000;
     while (!check()) {
@@ -15,11 +14,14 @@ await connect(createMatch, async (room, clients) => {
     }
   }
   await until(() => clients.every(c => c.values));
+  const views = clients.map(() => engineFor(room.map));
   const { actors, state } = room.game.g;
   assert.ok(actors.every(a => a.roundStartCash === 1500));
   assert.ok(actors.some(a => a.id % 5 && a.cash < a.roundStartCash));
-  // Exercise non-empty load IDs and verify privacy before delta encoding, too.
-  for (const a of actors) a.loadId = loads[a.id % loads.length].name;
+  for (const seat of room.seats) {
+    assert.equal(actors[seat.id].loadId, "スタンダード");
+    assert.deepEqual(actors.slice(seat.id + 1, seat.id + 5).map(a => a.loadId), seat.bots);
+  }
   for (const { id } of clients) {
     const before = room.game.snapshot(id);
     for (const enemy of actors.filter(a => a.team !== actors[id].team)) {
@@ -59,7 +61,7 @@ await connect(createMatch, async (room, clients) => {
     c.events.push({ id: 1, kind: 30, time: Date.now(), yaw: c.yaw, pitch: 0 });
   await until(() => clients.every(c => actors[c.id].cash === 1300) && synced(1));
   verify();
-  const nextCash = actors.map(a => a.cash + 2000);
+  const nextCash = actors.map(a => a.cash + 1000);
   state.end = 1;
   await until(() => synced(2));
   assert.deepEqual(actors.map(a => a.roundStartCash), nextCash);

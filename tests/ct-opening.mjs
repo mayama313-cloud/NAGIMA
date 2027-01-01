@@ -42,7 +42,9 @@ for (let i = 0; i < rounds; i++) {
   if (process.env.CT_TRACE) console.log(defenders.map(a => [a.id, a.x.toFixed(1), a.z.toFixed(1),
     a.hp, a.ctPost?.x, a.ctPost?.z, a.ctPost?.arrived, a.pace.mode]));
   if (!process.env.CT_BASELINE) {
-    assert.equal(assigned.reduce((sum, n) => sum + n, 0), defenders.length);
+    assert.equal(defenders.filter(a => a.ctPost?.site === "mid").length, 1);
+    const pushes = defenders.filter(a => a.ctPost?.site === "push").length;
+    assert.equal(assigned.reduce((sum, n) => sum + n, 0) + 1 + pushes, defenders.length);
     assert.equal(actors[0].ctPost, undefined);
     assert.ok(actors.every(a => a.team !== 1 || !a.ctPost));
     assert.equal(combatRuns, fight);

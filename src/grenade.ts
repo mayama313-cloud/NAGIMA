@@ -3,9 +3,9 @@ import { topAt, blocked, ceilingAt, mapSize, mapId, upperDecks } from "./world.t
 import { climb, lift } from "./mapData.ts";
 const limit = mapSize / 2 - 0.2;
 
-export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ", "リモコン爆弾", "ホールチャージ"] as const,
-  nadePrices = [200, 300, 300, 400, 500, 1000];
-export const FLASH = 0, FRAG = 1, SMOKE = 2, MOLOTOV = 3, REMOTE = 4, HOLE_CHARGE = 5;
+export const nadeNames = ["フラッシュ", "フラグ", "スモーク", "モロトフ", "リモコン爆弾", "ホールチャージ", "タレット"] as const,
+  nadePrices = [200, 300, 300, 400, 500, 1000, 600];
+export const FLASH = 0, FRAG = 1, SMOKE = 2, MOLOTOV = 3, REMOTE = 4, HOLE_CHARGE = 5, TURRET = 6;
 export const nadeTuning = {
   chargeRange: 10,
   chargeBeatTicks: 26, // 3回の電子音の間隔（128tick/秒）
@@ -25,6 +25,7 @@ export type Nade = {
   age: number;
   dud?: boolean;
   stuck?: boolean;
+  face?: number; // タレットを向ける方向（未指定なら投げた方向）
   fuse?: number;
   carrier?: { id: number; dx: number; height: number; dz: number };
   land?: { x: number; y: number; z: number; ticks: number };
@@ -117,6 +118,14 @@ export function stepNade(n: Nade, dt: number) {
     }
   }
   if (mapId === "school") climb(n); // 階段や吹き抜けから隣の階へ
+  if (n.type === TURRET) { // 床に着いたら設置。vx=正面の向き, vy=被弾数, vz=砲塔の向き
+    if (floorHit) {
+      n.vx = n.vz = n.face ?? Math.atan2(n.vx, -n.vz);
+      n.vy = n.age = n.fuse = 0;
+      n.stuck = true;
+    }
+    return false;
+  }
   if (n.type === REMOTE) return false;
   if (n.type === MOLOTOV) return floorHit || n.age >= 320; // 床に当たると割れる
   if (n.type === SMOKE) // 止まってから開く

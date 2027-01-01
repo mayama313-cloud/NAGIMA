@@ -4,7 +4,7 @@ import { zones, SMOKE } from "../src/grenade.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  actors, botDifficulty, botProfile, botStats, cap, guns, movementTuning, enemySightings, dt, input, isBotScoped, p, setBotDifficulty, start,
+  actors, botDifficulty, botProfile, botStats, cap, guns, movementTuning, footstepTuning, enemySightings, dt, input, isBotScoped, p, setBotDifficulty, start,
   state as s, matchSnapshot, shoot, tick, tracers, updateBot, updateEnemySightings, viewActor, equip, botNoiseEvents,
 } from "../src/game.ts";
 
@@ -396,6 +396,40 @@ test("blind fire overrides pre-aim only at or above the threshold and turns befo
     updateBot(bot);
   }
   assert.ok(bot.ammo[0] < ammo);
+});
+
+for (const [level, noise, gun] of [[3, "gunfire", 0], [10, "gunfire", 0], [3, "footstep", 0], [10, "gunfire", 2]])
+test(`CT holding a post hears ${noise} at level ${level} and checks penetration for gun ${gun}`, t => {
+  const bot = recovery(t);
+  setBotDifficulty(level);
+  Object.assign(s, { carrier: p.id });
+  Object.assign(bot, { x: -2, z: -16, team: 2, safe: 0, yaw: 0.8, gun,
+    ctPost: { x: -2, z: -16, site: 0, arrived: true, look: { x: 4, z: -16 } } });
+  Object.assign(p, { x: -2, z: -20, team: 1, yaw: 0, pitch: 0, switchTicks: 0 });
+  const ammo = bot.ammo[gun];
+  assert.ok(ammo > 0);
+  const advance = n => {
+    for (let i = 0; i < n; i++) {
+      s.tick++;
+      updateBot(bot);
+      assert.equal(bot.target, -1);
+    }
+  };
+  advance(64);
+  assert.equal(bot.ammo[gun], ammo);
+  if (noise === "footstep") {
+    Object.assign(p, { step: footstepTuning.stepDistance, runSeconds: footstepTuning.quietSeconds,
+      runLead: footstepTuning.quietLead, vz: -movementTuning.runSpeed });
+    input.keys.add("KeyW");
+    try { tick(); } finally { input.keys.delete("KeyW"); }
+    assert.ok(botNoiseEvents.some(e => e.actor === p.id && e.id === 4));
+  } else shoot(p);
+  advance(8);
+  assert.equal(bot.heardPositions[p.id]?.gun, noise === "gunfire");
+  assert.equal(bot.ammo[gun], ammo);
+  advance(96);
+  // The rifle can penetrate this wall, the pistol cannot.
+  assert.equal(bot.ammo[gun] < ammo, gun === 0);
 });
 
 test("a live teammate sighting can prompt fire through penetrable cover", t => {

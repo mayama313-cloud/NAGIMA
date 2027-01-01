@@ -11,7 +11,7 @@ test("every pair of bans leaves exactly the unbanned maps in the draw", () => {
   }
 });
 
-function lobby(t, rp) {
+function lobby(t) {
   const created = [];
   const room = new Room(map => { created.push(map); return {}; });
   t.after(() => clearTimeout(room.timer));
@@ -22,30 +22,24 @@ function lobby(t, rp) {
       send: data => log.push(JSON.parse(data)),
       close: () => ws.dispatchEvent(new Event("close")),
     });
-    assert.ok(room.join(ws, token, "sapporo", false, token === "host" ? rp : 0));
+    assert.ok(room.join(ws, token));
     return {
       log, close: ws.close,
-      send: (type, map) => ws.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type, map }) })),
+      send: (type, map) => ws.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type, map, load: map }) })),
       get latest() { return log.findLast(info => !info.waiting); },
     };
   }
   return { created, join };
 }
 
-test("a room below Ruby keeps its original map without a draft", t => {
-  const { created, join } = lobby(t, 599);
-  assert.equal(join("host").latest.map, "sapporo");
-  assert.equal(join("peer").latest.map, "sapporo");
-  assert.deepEqual(created, ["sapporo"]);
-});
-
-for (const rp of [600, 700]) test("private bans survive reconnects at " + rp + " RP", t => {
-  const { created, join } = lobby(t, rp);
+for (const other of ["egypt", "okinawa"]) test("mandatory bans and loads survive reconnects with second ban " + other, t => {
+  const { created, join } = lobby(t);
   let a = join("host");
   assert.equal(a.latest.draft.paired, false);
   const b = join("peer");
   assert.equal(a.latest.draft.paired, true);
   const count = b.log.length;
+  a.send("selectLoad", "スタンダード");
   a.send("ban", "school");
   a.send("confirmMap");
   assert.equal(a.latest.draft.mine, undefined);
@@ -57,7 +51,6 @@ for (const rp of [600, 700]) test("private bans survive reconnects at " + rp + "
   assert.deepEqual(a.latest.draft, { paired: true, mine: "egypt" });
   assert.deepEqual(b.latest.draft, { paired: true });
   assert.deepEqual(created, []);
-  const other = rp === 600 ? "okinawa" : "egypt";
   b.send("ban", other);
   const { map } = a.latest.draft;
   assert.ok(rankedMaps.includes(map) && map !== "egypt" && map !== other);
@@ -70,5 +63,18 @@ for (const rp of [600, 700]) test("private bans survive reconnects at " + rp + "
   assert.equal(a.latest.draft.map, map);
   a.send("confirmMap");
   assert.equal(a.latest.map, map);
+  assert.deepEqual(created, []);
+  assert.equal(a.latest.bots.length, 4);
+  b.send("selectLoad", "スナイパー");
+  a.send("selectLoad", "invalid");
+  assert.deepEqual(created, []);
+  a.send("selectLoad", "スタンダード");
+  assert.deepEqual(created, [map]);
+  a.send("selectLoad", "スナイパー");
+  const bots = a.latest.bots;
+  a.close();
+  a = join("host");
+  assert.equal(a.latest.load, "スタンダード");
+  assert.deepEqual(a.latest.bots, bots);
   assert.deepEqual(created, [map]);
 });

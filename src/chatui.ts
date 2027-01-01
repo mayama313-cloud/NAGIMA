@@ -99,6 +99,9 @@ export function initChat(options: {
   });
   return {
     receive,
+    closeInput() {
+      if (open) show(false);
+    },
     joinOnline() {
       this.reset();
       online = true;

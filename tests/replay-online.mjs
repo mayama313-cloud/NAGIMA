@@ -1,3 +1,4 @@
+import { prepareLobby } from "./lobby.mjs";
 import assert from "node:assert/strict";
 import { createMatch } from "../server/match.mjs";
 import { Room } from "../server/room.mjs";
@@ -5,7 +6,7 @@ import { Reader } from "../src/replay.ts";
 import { state, actors } from "../src/game.ts";
 import { encode } from "../src/wire.ts";
 
-const room = new Room(createMatch);
+const room = new Room(createMatch, () => 0);
 const clients = [0, 5].map((id) => {
   const messages = [];
   const ws = Object.assign(new EventTarget(), {
@@ -14,11 +15,12 @@ const clients = [0, 5].map((id) => {
       messages.push(data);
     },
   });
-  room.join(ws, String(id), "ascent");
+  room.join(ws, String(id));
   const send = (data) => ws.dispatchEvent(new MessageEvent("message", { data }));
   send("replay-v1");
-  return { send, messages };
+  return { ws, send, messages };
 });
+prepareLobby(clients.map(c => c.ws));
 const game = room.game;
 const run = () => {
   clearTimeout(room.timer);

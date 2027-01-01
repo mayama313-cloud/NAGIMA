@@ -1,8 +1,8 @@
-import { actorRadius, blocked, canMoveTo, floorAt, groundAt, mapInfo, next, px, pz } from "./world.ts";
+import { actorRadius, blocked, canMoveTo, floorAt, groundAt, mapId, mapInfo, next, px, pz } from "./world.ts";
 import { pathLength, sees, type Pt } from "./tactics.ts";
 
 export type CtPost = Pt & {
-  site: number; arrived: boolean; look: Pt;
+  site: number | "mid" | "push"; arrived: boolean; look: Pt;
   sprintTick?: number;
   waypoint?: Pt & { until: number };
 };
@@ -51,11 +51,22 @@ export function sprintWaypoint(a: Pt & { y: number }, post: CtPost, now: number)
   post.waypoint = undefined;
 }
 
-function positions(index: number) {
-  const site = mapInfo.sites[index], cells: Pt[] = [];
+// School uses a separate coordinate band for each floor. Egypt's center is a pyramid.
+function midCenter(): Pt {
+  if (mapId === "school") return { x: -6, z: 12 };
+  if (mapId === "egypt") return { x: Math.random() < 0.5 ? -9 : 9, z: 0 };
+  return { x: 0, z: 0 };
+}
+
+export function reachedPost(a: Pt, post: CtPost) {
+  return typeof post.site === "number" ? insideSite(a, post.site) : distance(a, post) < 1.2;
+}
+
+function positions(site: Pt & { half: number }) {
+  const cells: Pt[] = [];
   for (let x = Math.floor(site.x - site.half) + 0.5; x < site.x + site.half; x++) {
     for (let z = Math.floor(site.z - site.half) + 0.5; z < site.z + site.half; z++) {
-      if (insideSite({ x, z }, index) && !blocked(x, z, groundAt(x, z))) cells.push({ x, z });
+      if (Math.max(Math.abs(x - site.x), Math.abs(z - site.z)) < site.half && !blocked(x, z, groundAt(x, z))) cells.push({ x, z });
     }
   }
   return cells;
@@ -90,8 +101,17 @@ function sightLine(post: Pt, others: CtPost[]) {
 
 // At most five defenders and three sites. Minimize total walking distance among
 // balanced assignments instead of letting each defender choose independently.
-export function assignCtPosts(bots: Defender[]) {
-  const sites = mapInfo.sites.map((_, i) => positions(i));
+export function assignCtPosts(bots: Defender[], previous: Pt[] = [], push = false) {
+  const sites = mapInfo.sites.map(positions);
+  const areas: CtPost["site"][] = sites.map((_, i) => i);
+  if (bots.length > sites.length) {
+    areas.push("mid");
+    sites.push(positions({ ...midCenter(), half: 2 }));
+  }
+  if (push && bots.length > sites.length) {
+    areas.push("push");
+    sites.push(positions({ ...mapInfo.tSpawn, half: 3 }));
+  }
   const costs = bots.map(a => sites.map(cells => cells.map(p => pathLength(a, p))));
   const nearest = costs.map(row => row.map(ds => Math.min(...ds)));
   const counts = sites.map(() => 0), choices: number[] = [];
@@ -106,7 +126,7 @@ export function assignCtPosts(bots: Defender[]) {
       return;
     }
     for (let j = 0; j < sites.length; j++) {
-      if (counts[j] >= limit) continue;
+      if (counts[j] >= (typeof areas[j] === "number" ? limit : 1)) continue;
       choices[i] = j;
       counts[j]++;
       assign(i + 1, total + nearest[i][j]);
@@ -122,10 +142,15 @@ export function assignCtPosts(bots: Defender[]) {
       let value = Infinity, goal = cells[0];
       for (const [k, cell] of cells.entries()) {
         const gap = Math.min(...posts.map(p => distance(p, cell)));
-        const score = costs[id][site][k] + 5 * Math.max(0, 3 - gap);
+        const travel = costs[id][site][k];
+        if (!Number.isFinite(travel)) continue;
+        const lastGap = Math.min(...previous.map(p => distance(p, cell)));
+        // Keep teammates spread out, then prefer fresh angles over a shorter walk.
+        const score = 30 * Math.max(0, 2.5 - gap) + 8 * Math.max(0, 2 - lastGap)
+          + 0.35 * (travel - nearest[id][site]) + Math.random() * 9;
         if (score < value) { goal = cell; value = score; }
       }
-      const post = { ...goal, site, arrived: false, look: sightLine(goal, posts) };
+      const post = { ...goal, site: areas[site], arrived: false, look: sightLine(goal, posts) };
       bots[id].ctPost = post;
       posts.push(post);
     }

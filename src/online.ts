@@ -18,6 +18,7 @@ import { mapId, mapNames } from "./world.ts";
 import { nades } from "./grenade.ts";
 import { Delta, keys, encode, tickMs, type Action } from "./wire.ts";
 import { snapshot } from "./snapshot.ts";
+import { showLoadChoices } from "./rankUI.ts";
 import { MapBanUI } from "./mapBanUI.ts";
 
 const el = (id: string) => document.getElementById(id)!;
@@ -71,9 +72,17 @@ export class Online {
   creating: boolean;
   toxic: boolean;
   private draft?: MapBanUI;
-  private rp: number;
-  constructor(code: string, token: string, creating: boolean, toxic = false, rp = 0) {
-    this.rp = rp;
+  load = "";
+  deploy() {
+    if (!this.load || this.ready) return;
+    this.ready = true;
+    el("rankLoads").hidden = true;
+    if (this.socket?.readyState === 1) this.sendLoad(this.socket);
+  }
+  private sendLoad(ws: WebSocket) {
+    ws.send(JSON.stringify({ type: "selectLoad", load: this.load }));
+  }
+  constructor(code: string, token: string, creating: boolean, toxic = false) {
     this.toxic = toxic;
     this.code = code;
     this.token = token;
@@ -101,11 +110,7 @@ export class Online {
     const url = new URL("/rooms/" + this.code, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("token", this.token);
-    if (this.creating) {
-      url.searchParams.set("create", "1");
-      url.searchParams.set("rp", String(this.rp));
-    }
-    url.searchParams.set("map", mapId);
+    if (this.creating) url.searchParams.set("create", "1");
     if (this.toxic) url.searchParams.set("toxic", "1");
     const ws = (this.socket = new WebSocket(url));
     ws.binaryType = "arraybuffer";
@@ -179,6 +184,7 @@ export class Online {
           return;
         }
         if (info.waiting) {
+          if (!this.ready && info.waiting !== "peer") return;
           this.live = false;
           this.mask = 0;
           this.status(
@@ -191,7 +197,7 @@ export class Online {
         this.creating = false;
         if (info.draft) {
           this.deadline = 0;
-          el("seat").textContent = "ルビー以上 · 両チームが入室するとマップBANを開始します";
+          el("seat").textContent = "両チームが入室するとマップBANを開始します";
           if (!info.draft.paired) return;
           const ui = this.draft ??= new MapBanUI(
             map => ws.send(JSON.stringify({ type: "ban", map })),
@@ -228,8 +234,15 @@ export class Online {
           "　 /　" +
           (info.id ? "P2・CT 防衛" : "P1・T 攻撃") +
           "　 /　コードをクリックでコピー";
-        (el("ready") as HTMLButtonElement).disabled = false;
-        this.status("対戦相手にコードを伝え、出撃準備を完了してください");
+        if (info.load || this.ready) {
+          if (info.load) this.load = info.load;
+          else this.sendLoad(ws);
+          (el("ready") as HTMLButtonElement).disabled = false;
+          this.status("選択済みロード　" + this.load);
+        } else {
+          this.status("ロードを選択して出撃準備を完了してください");
+          if (!this.load) showLoadChoices(id => { this.load = id; }, info.bots);
+        }
         return;
       }
       const packet = delta.unpack(data);
@@ -327,6 +340,10 @@ export class Online {
     if (this.live && this.socket?.readyState === 1)
       this.socket.send(JSON.stringify({ type: "pin", kind, x, y, z, round: s.round }));
   }
+  vote(draw: boolean) {
+    if (this.live && this.socket?.readyState === 1)
+      this.socket.send(JSON.stringify({ type: "vote", round: s.round, draw }));
+  }
   sendChat(text: string, channel: Channel) {
     if (this.live && this.socket?.readyState === 1 && text.trim())
       this.socket.send(JSON.stringify({ type: "chat", text, channel }));
@@ -343,7 +360,7 @@ export class Online {
     });
   }
   sample(stamp?: number) {
-    if (!this.live) {
+    if (!this.live || s.voteMs) {
       clear();
       this.mask = 0;
       return;

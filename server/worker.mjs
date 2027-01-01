@@ -33,9 +33,7 @@ export class MatchRoom {
       !this.room.join(
         server,
         token,
-        params.get("map") === "school" ? "school" : params.get("map") === "sapporo" ? "sapporo" : "ascent",
         params.get("toxic") === "1",
-        Number(params.get("rp")),
       )
     ) {
       server.accept();

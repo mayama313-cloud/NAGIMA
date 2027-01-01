@@ -1,5 +1,5 @@
 import { chooseBotLoad, findLoad, loads } from "./loads.ts";
-import { maxBotLevel, botStats, type BotLevels, matchSnapshot, restoreMatch, start, state, p, adr } from "./game.ts";
+import { DRAW, maxBotLevel, botStats, type BotLevels, matchSnapshot, restoreMatch, start, state, p, adr } from "./game.ts";
 import { mapId, mapNames } from "./world.ts";
 import { drawMap, rankedMaps, rubyRP } from "./mapBan.ts";
 
@@ -101,6 +101,15 @@ export function readRank(): RecordData {
   const data = JSON.parse(raw);
   if (!Number.isSafeInteger(data.rp) || data.rp < 0) throw Error("Invalid rating");
   return data;
+}
+const drawRP = 5;
+// Local and online matches have no ranked ticket. Preserve any suspended game.
+export function awardDraw(): Result {
+  const data = readRank();
+  const rating = applyChange(data, drawRP);
+  localStorage.setItem(key, JSON.stringify({ ...data, ...rating }));
+  return { before: data.rp, after: rating.rp, won: false, penalty: false,
+    protectedLoss: rating.protectedLoss };
 }
 export function selectMap(data: RecordData, random = Math.random) {
   // プール変更前に開始した試合は、保存時のマップで再開する。
@@ -217,7 +226,7 @@ export class RankedMatch {
   finish(penalty = false): Result {
     const data = this.current();
     const won = !penalty && state.matchWinner === p.team;
-    const delta = penalty ? -30 : points(won, strengthGap(this.bots), p.kills, p.deaths, adr(p),
+    const delta = penalty ? -30 : state.matchWinner === DRAW ? drawRP : points(won, strengthGap(this.bots), p.kills, p.deaths, adr(p),
       state.t, state.ct);
     const rating = applyChange(data, delta);
     // Consume the ticket and update RP in a single write, before deleting the snapshot.

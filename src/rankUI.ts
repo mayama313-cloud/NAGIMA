@@ -4,7 +4,7 @@ import { drawMap, rubyRP } from "./mapBan.ts";
 import { MapBanUI } from "./mapBanUI.ts";
 import { loads, findLoad } from "./loads.ts";
 import { nadeNames } from "./grenade.ts";
-import { state, p, actors, guns } from "./game.ts";
+import { DRAW, state, p, actors, guns } from "./game.ts";
 import { resultTable } from "./scoreboard.ts";
 const el = (id: string) => document.getElementById(id)!;
 
@@ -73,8 +73,9 @@ export function setupTitle(music: (on: boolean) => void) {
   });
 }
 
-export function showLoadChoices(onSelect: (id: string) => void) {
-  const play = el("rankPlay") as HTMLButtonElement;
+export function showLoadChoices(onSelect: (id: string) => void, bots?: string[]) {
+  const play = el(bots ? "ready" : "rankPlay") as HTMLButtonElement;
+  if (bots) play.before(el("rankLoads"));
   play.disabled = true;
   el("rankLoads").hidden = false;
   const list = el("loadChoices");
@@ -104,8 +105,8 @@ export function showLoadChoices(onSelect: (id: string) => void) {
     };
     list.append(button);
   }
-  el("teamLoads").textContent = "味方 " + actors.filter(a => a !== p && a.team === p.team)
-    .map(a => findLoad(a.loadId)?.name).join(" / ");
+  el("teamLoads").textContent = "味方 " + (bots ?? actors.filter(a => a !== p && a.team === p.team)
+    .map(a => findLoad(a.loadId)?.name)).join(" / ");
 }
 
 export function showReady(resume: boolean, canCancel = false, onCancel?: () => void) {
@@ -124,17 +125,17 @@ export function showReady(resume: boolean, canCancel = false, onCancel?: () => v
   btn.textContent = "キャンセル（RP変動なし）";
 }
 
-export function showResult(result?: Result, online = false) {
+export function showResult(result?: Result, online = false, inArenaMode = !!result) {
   const won = result ? result.won : state.matchWinner === p.team;
   const ourScore = p.team === 1 ? state.t : state.ct;
   if (cancelButton) cancelButton.hidden = true;
-  const mode = result ? "RANKED" : online ? "ONLINE" : "LOCAL";
+  const mode = inArenaMode ? "RANKED" : online ? "ONLINE" : "LOCAL";
   el("rankMode").textContent = mode + "　 /　 5 VS 5　 ·　 爆破";
   const delta = result ? result.after - result.before : 0;
   const change = result ? "　" + (delta > 0 ? "+" : "") + delta + " RP" : "";
   el("rankTitle").textContent = result?.canceled ? "キャンセル ±0 RP" :
     result?.penalty ? "敗北" + change :
-    (won ? "勝利" : "敗北") + "　" + ourScore + " − " + (state.t + state.ct - ourScore) + change;
+    (state.matchWinner === DRAW ? "引き分け" : won ? "勝利" : "敗北") + "　" + ourScore + " − " + (state.t + state.ct - ourScore) + change;
   el("rankDetail").textContent = result?.canceled
     ? mapNames[mapId] + " 1ラウンド目のためRPは減りません"
     : (result?.penalty ? "中断データを復元できませんでした。離脱ペナルティ −30 RP（降格保護・下限適用）" :

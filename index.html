@@ -13,6 +13,16 @@
         <progress id="loadProgress" max="100"></progress>
       </div>
     </div>
+    <div id="otVote" role="dialog" aria-labelledby="otQuestion" hidden>
+      <section>
+        <strong id="otScore"></strong>
+        <h2 id="otQuestion">引き分けにしますか？</h2>
+        <p>全員の同意で引き分け（全員 +5 RP）<br>1人でもOTを選ぶと前後半各3ラウンド</p>
+        <button id="otDraw">1　引き分け</button>
+        <button id="otContinue">2　OTを開始</button>
+        <p id="otTimer"></p>
+      </section>
+    </div>
     <canvas id="hud"></canvas>
     <div id="scope"></div>
     <output id="netStatus" hidden></output>
@@ -57,7 +67,7 @@
         <div class="over">ONLINE　 /　 5 VS 5　 ·　 60 HZ</div>
         <h2>オンライン爆破モード</h2>
         <div id="roomForm">
-          <p>各チームにプレイヤー1人とボット4人。部屋主がルビー以上なら両チームでマップをBANします。それ以外は部屋主の選択マップで対戦します。</p>
+          <p>各チームにプレイヤー1人とボット4人。両チームが1マップずつBANし、残りから抽選します。マップ決定後にロードを選択してください。</p>
           <button id="createRoom" class="yellow">部屋を作る</button>
           <div class="line">コードで参加</div>
           <div class="row">

@@ -2,7 +2,7 @@ import { engineFor } from "./engine.mjs";
 import { keys } from "../src/wire.ts";
 const clamp = (x, max) => Math.min(max, Math.max(0, x));
 const poseFields = ["x", "y", "z", "vx", "vz", "yaw", "eye", "step"];
-export function createMatch(map) {
+export function createMatch(map, teamLoads) {
   const { Recorder, g, snapshot, grenades, world } = engineFor(map);
   const { actors, state, network } = g;
   const history = [],
@@ -15,7 +15,8 @@ export function createMatch(map) {
   // Build the map's expensive sightline cache before the tick clock starts.
   world.getCtAngles();
   const recorder = new Recorder("オンライン");
-  g.start(true, 1);
+  g.start(true, 1, undefined, teamLoads?.slice(1));
+  if (teamLoads) actors[0].loadId = teamLoads[0];
   recorder.capture();
   state.sound = (id, x, y, z, _self, _ally, actor = -1) =>
     cues.push([id, x, y, z, actor]);
@@ -119,6 +120,10 @@ export function createMatch(map) {
     grenades,
     step(seats, now) {
       cues.length = 0;
+      if (state.voteMs) {
+        g.tick(now);
+        return;
+      }
       // Movement uses one fixed 60 Hz step. Keep weapon, AI and objective
       // clocks on their original 128 Hz timeline.
       network.moveThisStep = true;
@@ -150,6 +155,7 @@ export function createMatch(map) {
           if (state.matchWinner && !g.escapingC4()) this.recording = recorder.finish();
         }
         network.moveThisStep = false;
+        if (state.voteMs) break;
       }
     },
     snapshot: (id) => snapshot(id, cues),

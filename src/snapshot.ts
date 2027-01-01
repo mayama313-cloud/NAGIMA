@@ -6,12 +6,12 @@ export { g, grenades, world };
 export { Recorder } from "./replay.ts";
 
 const actorFields =
-  "team x y z vx vy vz bufferedJump jumpCharge jumpPace airSeconds yaw pitch eye hp armor dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step runSeconds runLead safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil bombEquipped kitEquipped hasKit".split(
+  "team x y z vx vy vz bufferedJump jumpCharge jumpPace airSeconds landingTick landingPower yaw pitch eye hp armor dead kills deaths damageDealt gun primaryGun sideGun cool switchTicks knifeOwned knifeEquipped nade nadeEquipped chargeTicks blind nadeBought knifeCooldown knifeSwing reload bloom burst recoilPitch recoilYaw recoilTicks step runSeconds runLead safe tag use flash finisher finisherTarget heldBy apexCrouch apexCrouchUsed sniperScopeTarget sniperScopeUntil bombEquipped kitEquipped hasKit".split(
     " ",
   );
 const chargeFields = "x y z dx dy dz".split(" ");
 const matchFields =
-  "tick time round buyTicks t ct carrier bx bz bombY planted site end winner matchWinner".split(
+  "tick time round buyTicks t ct carrier bx bz bombY planted site end winner matchWinner voteMs drawVotes".split(
     " ",
   );
 const uiFields = "zoom spectate kills killFx ace hit hurt head".split(" ");
@@ -66,7 +66,7 @@ export function snapshot(id: number, cues: Cue[], source?: number[]) {
         const v = num(block[i]);
         if (source) block[i] = v;
       }
-    for (let i = 1; i <= 25; i++) {
+    for (let i = 1; i <= Math.max(25, s.round); i++) {
       const v = num(a.roundDamage[i]);
       if (source) a.roundDamage[i] = v;
     }

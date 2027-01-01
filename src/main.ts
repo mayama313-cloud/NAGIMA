@@ -5,14 +5,14 @@ let recorder: Recorder | undefined;
 let rankHistory: RankedHistory | undefined;
 let restoring: Promise<void> | undefined;
 import { findLoad } from "./loads.ts";
-import { RankedMatch, readRank } from "./ranked.ts";
+import { awardDraw, RankedMatch, readRank } from "./ranked.ts";
 import { setupTitle, inArena, showReady, showResult, showLoadChoices } from "./rankUI.ts";
 import { Online } from "./online.ts";
 let online: Online | undefined;
 import { latency } from "./latency.ts";
 import {
   dt,
-  requestJump,
+  DRAW, vote, requestJump,
   c4Age, escapingC4,
   actors,
   p,
@@ -232,12 +232,8 @@ function enter(code: string, create = false) {
   page.searchParams.set("room", code);
   history.replaceState(null, "", page);
   chat.joinOnline();
-  let rp = 0;
-  if (create) {
-    try { rp = readRank().rp; } catch { /* 保存データがなくても通常の部屋は作成できる。 */ }
-  }
   el("history").hidden = true;
-  online = new Online(code, token, create, toxicEnabled(), rp);
+  online = new Online(code, token, create, toxicEnabled());
   online.onChat = chat.receive;
   online.onReplay = receiveReplay;
   online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
@@ -338,6 +334,24 @@ function refreshShopTeam() {
 }
 const canAfford = (price: number) => p.cash >= price || !!allyDonor(price);
 const shortLabel = (price: number) => allyDonor(price) ? " 右クリックで味方が購入" : " 資金不足";
+// 味方が代わりに買える項目は、ボタンを少し黄色がからせる
+const allyStyle = document.createElement("style");
+allyStyle.textContent = "button.shopItem.ally-buy { background-image: linear-gradient(rgba(255,210,40,.22), rgba(255,210,40,.22)) !important; border-color: rgba(255,210,40,.6) }";
+document.head.append(allyStyle);
+function markAllyBuy() {
+  const items: [string, number][] = [
+    ...shopWeapons.map((item): [string, number] => [item.id, weaponPrices[item.gun]]),
+    ...nadePrices.map((price, type): [string, number] => ["buy-nade" + type, price]),
+    ["buy-armor", armorPrice],
+    ["buy-brute", bruteArmorPrice],
+    ["buy-crack", crackArmorPrice],
+  ];
+  for (const [id, price] of items) {
+    const button = el(id) as HTMLButtonElement;
+    // 所持中・購入時間外などで押せないボタンは黄色にしない
+    button.classList.toggle("ally-buy", !button.disabled && !!allyDonor(price));
+  }
+}
 function refreshShop(message = "") {
   el("shopRound").textContent = String(s.round).padStart(2, "0");
   el("shopBalance").textContent = loadLabel(p) + " / 所持金 " + dollars(p.cash);
@@ -394,6 +408,7 @@ function refreshShop(message = "") {
     : p.cash < armorPrice
       ? dollars(armorPrice) + shortLabel(armorPrice)
       : dollars(armorPrice) + " AR 50 (購入後 " + dollars(p.cash - armorPrice) + ")";
+  markAllyBuy();
 }
 nadeNames.forEach((name, type) => {
   el("buy-nade" + type).onclick = () =>
@@ -842,7 +857,7 @@ const chat = initChat({
       : mapInfo.sites[place === "A" ? 0 : 1];
     s.challenge = { id, x: point.x, z: point.z, round: s.round + 1, until: 0 };
   },
-  canOpen: () => (!online || online.live) && started && (running || shopOpen()),
+  canOpen: () => !s.voteMs && (!online || online.live) && started && (running || shopOpen()),
   // 入力を始めたら、押しっぱなしの操作を止める
   onOpen: () => {
     if (online) online.mask = 0;
@@ -985,7 +1000,7 @@ document.addEventListener("pointerlockchange", async () => {
   resetInput();
   menu.hidden = running;
   music(!running);
-  if (resultOpen || (ranked && (!match || match.finished || p.loadId === ""))) {
+  if (resultOpen || (online && !online.load) || (ranked && (!match || match.finished || p.loadId === ""))) {
     if (running) document.exitPointerLock();
     return;
   }
@@ -1035,7 +1050,7 @@ document.addEventListener("pointerlockchange", async () => {
       resetInput();
     }
     if (online) {
-      online.ready = true;
+      online.deploy();
       el("ready").textContent = "戦闘に戻る";
       started = true;
     }
@@ -1070,6 +1085,7 @@ window.addEventListener("blur", () => {
 });
 const pulses = new Set<string>();
 function press(code: string, event: Event) {
+  if (s.voteMs) return;
   if (code === "Mouse1") {
     if (mapOpen) switchLayer();
     else {
@@ -1175,6 +1191,13 @@ function active(e: Event) {
   );
 }
 document.addEventListener("keydown", (e) => {
+  if (s.voteMs) {
+    if (e.code === "Digit1" || e.code === "Digit2") {
+      e.preventDefault();
+      if (!e.repeat) castVote(e.code === "Digit1");
+    }
+    return;
+  }
   if (shopOpen()) {
     const key = action(e.code);
     if (key === "KeyB" || moveKeys.includes(key)) {
@@ -1647,7 +1670,7 @@ function overlay() {
     }
     text(
       s.matchWinner
-        ? s.matchWinner === 1
+        ? s.matchWinner === DRAW ? "DRAW" : s.matchWinner === 1
           ? "T MATCH WIN"
           : "CT MATCH WIN"
         : s.end
@@ -1703,7 +1726,8 @@ function finishMatch() {
   home.hidden = el("lobby").hidden = true;
   el("rankPanel").hidden = false;
   try {
-    showResult(match?.finish(), !!online);
+    const result = match ? match.finish() : s.matchWinner === DRAW ? awardDraw() : undefined;
+    showResult(result, !!online, !!match);
     if (!s.bomb) {
       el("rankMode").textContent = "LOCAL　 /　 FFA";
       el("rankTitle").textContent = "デスマッチ終了";
@@ -1729,8 +1753,42 @@ function finishMatch() {
   }
   el("rankBack").focus({ preventScroll: true });
 }
+const ballot = el("otVote");
+function castVote(draw: boolean) {
+  if (!s.voteMs) return;
+  if (online) online.vote(draw);
+  else vote(p.id, s.round, draw);
+}
+el("otDraw").onclick = () => castVote(true);
+el("otContinue").onclick = () => castVote(false);
 function simulate() {
   if (resultOpen) return;
+  if (s.voteMs) {
+    if (ballot.hidden) {
+      chat.closeInput();
+      resetInput();
+      ballot.hidden = false;
+      el("otScore").textContent = s.t + " − " + s.ct;
+      el("otContinue").textContent = s.round === 24 ? "2　OTを開始" : "2　OTを続ける";
+      checkpoint();
+    }
+    const voted = !!(s.drawVotes & (1 << p.id));
+    for (const id of ["otDraw", "otContinue"]) (el(id) as HTMLButtonElement).disabled = voted;
+    const label = (voted ? "投票済み · 相手の投票待ち" : "時間切れでOT") + "　残り " + Math.ceil(s.voteMs / 1000) + " 秒";
+    if (el("otTimer").textContent !== label) el("otTimer").textContent = label;
+    last = performance.now();
+    if (!online) tick();
+    return;
+  }
+  if (!ballot.hidden) {
+    ballot.hidden = true;
+    resetInput();
+    if (!online && s.matchWinner) {
+      recorder?.capture();
+      return finishMatch();
+    }
+    checkpoint();
+  }
   // オンラインではメニューを開いている間も試合が進む。
   if (online?.live && s.matchWinner && !escapingC4()) return finishMatch();
   if (!running && !backgroundSimulation) return;
@@ -1741,6 +1799,7 @@ function simulate() {
     if (!online) {
       tick(now);
       recorder?.capture();
+      if (s.voteMs) { acc = 0; return; }
     }
     // 爆風が通り過ぎてから最終デス数を確定する。
     if (!online && s.matchWinner && !escapingC4()) return finishMatch();
@@ -1811,9 +1870,9 @@ function frame(now: number) {
     online?.sample();
     simulate();
     online?.display();
-    if (shopOpen()) refreshShopTeam();
+    if (shopOpen()) refreshShopTeam(), markAllyBuy();
     listen();
-    if (!online) updateChat();
+    if (!online && !s.voteMs) updateChat();
   }
   if (running) {
     overlay();

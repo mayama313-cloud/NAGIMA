@@ -6,6 +6,7 @@ import {
 } from "node:worker_threads";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
+import { advanceLobby } from "./lobby.mjs";
 import WebSocket from "ws";
 import assert from "node:assert/strict";
 
@@ -44,11 +45,33 @@ if (isMainThread) {
   await b.terminate();
 } else {
   const origin = process.env.TEST_ORIGIN ?? "http://127.0.0.1:8787";
+  const token = crypto.randomUUID();
+  const url = new URL("/rooms/" + workerData.code, origin);
+  url.protocol = origin.startsWith("https") ? "wss:" : "ws:";
+  url.searchParams.set("token", token);
+  if (workerData.create) url.searchParams.set("create", "1");
+  const lobby = new WebSocket(url, { origin });
+  const map = await new Promise((resolve, reject) => {
+    lobby.on("error", reject);
+    lobby.on("message", data => {
+      const info = JSON.parse(data);
+      if (info.draft && !info.draft.paired) parentPort.postMessage(info.id);
+      if (info.map) resolve(info.map);
+      else advanceLobby(lobby, info);
+    });
+  });
+  lobby.close();
   const els = {};
+  const element = () => ({
+    disabled: true, children: [],
+    append(child) { this.children.push(child); },
+    querySelectorAll() { return this.children; },
+    before() {}, replaceChildren() {}, setAttribute() {}, classList: { toggle() {} },
+  });
   Object.assign(globalThis, {
     window: globalThis,
-    location: new URL(origin),
-    document: { getElementById: (key) => (els[key] ??= { disabled: true }) },
+    location: new URL("?arena=" + map, origin),
+    document: { createElement: element, getElementById: (key) => (els[key] ??= element()) },
     WebSocket: class extends WebSocket {
       constructor(url) {
         super(url, { origin });
@@ -59,16 +82,19 @@ if (isMainThread) {
   const g = await import("../src/game.ts");
   const client = new Online(
     workerData.code,
-    crypto.randomUUID(),
-    workerData.create,
+    token,
+    false,
   );
   const end = Date.now() + 8000;
-  while (els.ready?.disabled !== false) {
+  while (!els.loadChoices?.children.length) {
     assert.ok(Date.now() < end);
     await wait(10);
   }
-  parentPort.postMessage(g.p.id);
-  client.ready = true;
+  assert.equal(els.ready.disabled, true);
+  els.loadChoices.children[0].onclick();
+  assert.equal(els.ready.disabled, false);
+  if (!workerData.create) parentPort.postMessage(g.p.id);
+  client.deploy();
   while (!client.live) {
     assert.ok(Date.now() < end);
     await wait(10);

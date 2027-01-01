@@ -598,7 +598,7 @@ output {
   margin: 12px 0;
 }
 #rankPanel button { width: 100%; margin-top: 10px; }
-#rankPanel:has(#rankLoads:not([hidden])) {
+:is(#rankPanel, #lobby):has(#rankLoads:not([hidden])) {
   width: min(680px, 88vw);
   max-height: 77vh;
   overflow-y: auto;
@@ -710,6 +710,15 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
   background: #101a20;
   color: #e8f1f3;
 }
+#otVote:not([hidden]) {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: #04101ccc; color: white; text-align: center;
+}
+#otVote section { background: #102332; border-top: 3px solid #69eddf; padding: 28px; }
+#otVote strong { color: #69eddf; font-size: 36px; }
+#otVote p { line-height: 1.8; }
+#otVote button { width: auto; padding: 12px 20px; }
+#otTimer { color: #a8e9e6; margin-bottom: 0; }
 #preflight[hidden] { display: none; }
 #preflight > div { width: min(400px, 82vw); }
 #preflight strong { color: #ffc455; letter-spacing: .14em; }

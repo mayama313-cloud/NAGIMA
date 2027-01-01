@@ -1,3 +1,4 @@
+import { advanceLobby } from "./lobby.mjs";
 import WebSocket from "ws";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
@@ -30,6 +31,7 @@ function join(token = crypto.randomUUID(), create = false) {
   ws.on("message", (data, binary) => {
     if (!binary) {
       const info = JSON.parse(data);
+      advanceLobby(ws, info);
       if (!info.waiting) Object.assign(c, info);
       return;
     }
