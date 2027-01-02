@@ -1,4 +1,5 @@
 import { findLoad, gunNames, type Load } from "./loads.ts";
+import type { DuelPair } from "./duel.ts";
 import { keys as wireKeys, tickMs } from "./wire.ts";
 import { latency } from "./latency.ts";
 import {
@@ -50,7 +51,7 @@ import {
   wallClearance,
   type Pt, type AttackRoute,
 } from "./tactics.ts";
-import { legPose } from "./pose.ts";
+import { legPose, upperBody, type BodyBox } from "./pose.ts";
 import { approachRisk, clueRisk, newPace, openingAhead, slowSpeed, syncRadius, type Pace } from "./botPace.ts";
 import { assignCtPosts, reachedPost, sprintWaypoint, type CtPost } from "./ctDeployment.ts";
 import {
@@ -146,6 +147,9 @@ export const tracers = Array.from({ length: 96 }, () => ({
   endZ: 0,
 }));
 let tracerSerial = 0;
+export function clearTracers() {
+  for (const tracer of tracers) tracer.serial = 0;
+}
 export const dropPhysicsTuning = {
   throwSpeed: 3.2,
   gravity: 18,
@@ -208,19 +212,19 @@ type Stat = keyof typeof botDifficultyProfiles[number];
 const extras = ["spread", "dodge", "confidence", "elite", "preAim", "blindFire", "scope", "position", "hold", "routeDiversity"] as const;
 export const botStats = [...Object.keys(botProfile()) as Stat[], ...extras];
 export type BotLevels = Record<typeof botStats[number], number>;
-let rankedBots: { levels: BotLevels; profile: ReturnType<typeof botProfile> }[] | undefined;
+let botProfiles: { levels: BotLevels; profile: ReturnType<typeof botProfile> }[] | undefined;
 
 function installBots(rolls?: BotLevels[]) {
-  rankedBots = rolls?.map(levels => {
+  botProfiles = rolls?.map(levels => {
     const profile = { ...botProfile() };
     for (const key of Object.keys(profile) as Stat[])
       profile[key] = botProfile(levels[key])[key];
     return { levels, profile };
   });
 }
-const profileOf = (a: Actor) => rankedBots?.[a.id - 1]?.profile ?? botProfile();
-const levelOf = (a: Actor, key: keyof BotLevels) =>
-  rankedBots?.[a.id - 1]?.levels[key] ?? botDifficulty;
+const profileOf = (a: Actor) => botProfiles?.[a.id - 1]?.profile ?? botProfile();
+export const levelOf = (a: Actor, key: keyof BotLevels) =>
+  botProfiles?.[a.id - 1]?.levels[key] ?? botDifficulty;
 
 export const names = ["YOU", "Sora", "Kite", "Nagi", "Haku", "Isla", "Reef", "Mina", "Rin", "Toma"];
 const patrol = mapInfo.patrol;
@@ -670,6 +674,8 @@ export function mouse(x: number, y: number) {
 export const state = {
   spectate: -1,
   bomb: false,
+  oneTap: false,
+  intro: 0,
   count: 8,
   primary: 0,
   side: 2,
@@ -758,9 +764,9 @@ function bodyPoints(target: Actor): [number, number][] {
     waist = eye * 0.55;
   return [
     [0, eye - 0.08], [0, chest],
-    [0, eye + 0.12], [-0.15, eye], [0.15, eye],
-    [-0.27, chest], [0.27, chest],
-    [-0.24, waist], [0.24, waist],
+    [0, eye + 0.08], [-0.1, eye], [0.1, eye],
+    [-0.23, eye - 0.4], [0.23, eye - 0.4],
+    [-0.16, waist], [0.16, waist],
     [-0.12, 0.2], [0.12, 0.2],
   ];
 }
@@ -1318,6 +1324,8 @@ function purchaseWeapon(a: Actor, gun: number) {
 }
 export const buyZoneRadius = 15;
 export function inBuyZone(a: Actor) {
+  // 病院のTは、待合室と周りの部屋すべてがスポーン（購入エリア）
+  if (mapId === "hospital" && a.team === 1) return a.z >= 19;
   const spawnPoint = mapId === "school" && a.team === 2
     ? schoolInfo.ctSpawns[a.id % 5]
     : a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn;
@@ -1445,7 +1453,7 @@ export function botBuy(a: Actor) {
   } else purchaseNade(a, Math.floor(Math.random() * nadeNames.length));
   a.gun = a.primaryGun >= 0 ? a.primaryGun : a.sideGun;
 }
-function spawn(a: Actor) {
+function spawn(a: Actor, position?: Point3) {
   blindPlans.delete(a.id);
   contactUntil[a.id] = 0;
   a.nadeBought = false;
@@ -1458,7 +1466,10 @@ function spawn(a: Actor) {
   a.ctHoldUntil = 0;
   a.ctPost = undefined;
   a.ctRoamCooldown = 0;
-  if (s.bomb) {
+  if (position) {
+    a.x = position.x;
+    a.z = position.z;
+  } else if (s.bomb) {
     a.x = ((a.id % 5) - 2) * 2.5;
     a.z = (a.team === 1 ? mapInfo.tSpawn : mapInfo.ctSpawn).z;
     if (mapId === "school") {
@@ -1628,7 +1639,7 @@ function resetHalf(swap: boolean) {
     a.diedLastRound = false;
   }
 }
-function round() {
+function round(duel?: Point3[]) {
   mapPings.length = 0;
   blindPlans.clear();
   clearEnemySightings();
@@ -1673,6 +1684,18 @@ function round() {
     ? actors.find((a) => a.team === 1)?.id ?? -1
     : -1;
   const previousPosts = s.round > 1 ? actors.flatMap(a => a.ctPost ?? []) : [];
+  if (duel) {
+    // Preserve the normal network seat IDs without spawning the other actors.
+    for (const [i, here] of duel.entries()) {
+      const a = actors[i * 5], other = duel[1 - i];
+      spawn(a, here);
+      Object.assign(a, {
+        team: i + 1, safe: 0, armor: 50, gun: 0, primaryGun: 0, sideGun: 2, nade: -1,
+        yaw: Math.atan2(other.x - here.x, here.z - other.z), pitch: 0,
+      });
+    }
+    return;
+  }
   for (let i = 0; i < s.count; i++) spawn(actors[i]);
   if (s.bomb) {
     for (let i = 1; i < s.count; i++) if (!human(actors[i])) botBuy(actors[i]);
@@ -1685,8 +1708,15 @@ function round() {
   }
 }
 export function start(bomb: boolean, team: number, rolls?: BotLevels[], botLoads?: string[]) {
+  resetMatch(bomb, team, rolls, botLoads);
+  round();
+}
+function resetMatch(bomb: boolean, team: number, rolls?: BotLevels[], botLoads?: string[]) {
   installBots(rolls);
   s.bomb = bomb;
+  s.oneTap = false;
+  duelRoute = undefined;
+  s.intro = 0;
   s.count = bomb ? 10 : 8;
   s.t = s.ct = s.tick = 0;
   s.round = s.buyTicks = s.matchWinner = 0;
@@ -1712,7 +1742,17 @@ export function start(bomb: boolean, team: number, rolls?: BotLevels[], botLoads
     a.sideGun = bomb ? 2 : s.side;
     a.nade = -1;
   }
-  round();
+}
+let duelRoute: { corner: Point3; enemyCorner: Point3; enemySpawn: Point3; arrived: number; crossed: boolean } | undefined;
+export function startOneTap([player, rival]: DuelPair) {
+  resetMatch(false, 1);
+  clearTracers();
+  s.oneTap = true;
+  s.intro = 180; // Both clients display the countdown in 60 Hz units.
+  round([player.spawn, rival.spawn]);
+  if (!network.active) duelRoute = {
+    corner: rival.peek, enemyCorner: player.peek, enemySpawn: player.spawn, arrived: 0, crossed: false,
+  };
 }
 const baseSpread = [0.002, 0.0, 0.02, 0.0045, 0.001, 0.001, 0.0006, 0.004, 0.0];
 
@@ -1956,20 +1996,25 @@ function damageTarget(
     expiry: s.tick + 500,
   });
 }
-function hitActor(x: number, y: number, z: number, dx: number, dy: number, dz: number, b: Actor) {
-  const head = ray(x, y, z, dx, dy, dz, b.x, b.y + b.eye, b.z, 0.18, 0.19, 0.18);
-  const drop = Math.max(0, Math.min(0.53, 1.6 - b.eye)),
-    bottom = drop > 0.05 ? 0.84 - drop : 0,
-    top = b.eye - 0.18;
-  let body = ray(x, y, z, dx, dy, dz,
-    b.x, b.y + (bottom + top) / 2, b.z, 0.31, (top - bottom) / 2, 0.28);
-  if (bottom) {
-    const c = Math.cos(b.yaw), n = Math.sin(b.yaw), ox = x - b.x, oz = z - b.z;
+export function hitActor(x: number, y: number, z: number, dx: number, dy: number, dz: number, b: Actor) {
+  const drop = Math.max(0, Math.min(0.53, 1.6 - b.eye));
+  const c = Math.cos(b.yaw), n = Math.sin(b.yaw), ox = x - b.x, oz = z - b.z;
+  const lx = ox * c + oz * n, lz = oz * c - ox * n;
+  const ux = dx * c + dz * n, uz = dz * c - dx * n;
+  function part(box: BodyBox) {
+    return ray(lx, y - b.y + drop, lz, ux, dy, uz,
+      box[0], box[1], box[2], box[3] / 2, box[4] / 2, box[5] / 2);
+  }
+  const head = Math.min(part(upperBody.face), part(upperBody.visor), part(upperBody.helmet));
+  let body = Math.min(part(upperBody.torso), part(upperBody.vest), part(upperBody.leftArm), part(upperBody.rightArm));
+  if (drop <= 0.05) {
+    const half = (0.84 - drop) / 2;
+    body = Math.min(body, ray(x, y, z, dx, dy, dz, b.x, b.y + half, b.z, 0.31, half, 0.28));
+  } else {
     legPose(drop, b.step, Math.hypot(b.vx, b.vz)).forEach((leg, side) => {
       for (const [u, v] of [[leg.hip, leg.knee], [leg.knee, leg.foot]])
         body = Math.min(body, ray(
-          ox * c + oz * n, y - b.y, oz * c - ox * n,
-          dx * c + dz * n, dy, dz * c - dx * n,
+          lx, y - b.y, lz, ux, dy, uz,
           side ? 0.1 : -0.1, (u[0] + v[0]) / 2, (u[1] + v[1]) / 2,
           0.1, Math.abs(u[0] - v[0]) / 2 + 0.08, Math.abs(u[1] - v[1]) / 2 + 0.1,
         ));
@@ -3834,7 +3879,7 @@ function onlineMovement() {
 }
 let predicting = false;
 export function predictMovement() {
-  if (!p.hp || ((s.end || s.matchWinner) && !escapingC4()) || p.finisher || p.heldBy >= 0 || planting(p) || defusing(p)) return;
+  if (s.intro || !p.hp || ((s.end || s.matchWinner) && !escapingC4()) || p.finisher || p.heldBy >= 0 || planting(p) || defusing(p)) return;
   predicting = true;
   try {
     onlineMovement();
@@ -4660,7 +4705,7 @@ function hearNoises(a: Actor) {
         // 床を1枚隔てるごとに、遠くの音と同じように聞こえる
         distance = Math.hypot(dx, dz) + (mapId === "school" ? Math.abs(bandOfZ(noise.z) - bandOfZ(a.z)) * 6 : 0),
         radius = suppressedRange(noise.id) ||
-          (noise.id < 4 || (noise.id >= 16 && noise.id !== jumpChargeSound) ? 100 : 24 * (rankedBots ? profile.hearing : 1));
+          (noise.id < 4 || (noise.id >= 16 && noise.id !== jumpChargeSound) ? 100 : 24 * (botProfiles ? profile.hearing : 1));
       if (distance > radius) continue;
       a.heardTarget = noise.actor;
       a.heardError = profile.noiseError * (0.72 + Math.random() * 0.56);
@@ -4769,7 +4814,7 @@ function decideBotAction(a: Actor) {
   } else {
     const watching = thinkBot(a, order);
     if (a.chargeTicks) return;
-    covered = watching === true ? undefined : blindFireAim(a);
+    covered = typeof watching === "object" ? watching : watching === true ? undefined : blindFireAim(a);
     if (covered) {
       a.yaw = covered.yaw;
       a.pitch = covered.pitch;
@@ -4799,6 +4844,23 @@ function decideBotAction(a: Actor) {
       Math.abs(a.pitch - covered.pitch) < 0.006 && botSpreadReady(a, covered.distance, true))
     shootBot(a, covered.distance);
 }
+function visibleTurretAim(a: Actor) {
+  if (!nades.length || a.knifeEquipped || a.knifeSwing || a.nadeEquipped || holdingItem(a) ||
+      a.switchTicks || a.reload || !a.ammo[a.gun]) return;
+  const eye = a.y + a.eye;
+  let best: ReturnType<typeof coveredAim>;
+  for (const n of nades) {
+    if (n.type !== TURRET || n.team === a.team || !n.stuck || n.dud) continue;
+    const dx = n.x - a.x, dy = n.y + 0.25 - eye, dz = n.z - a.z;
+    const distance = Math.hypot(dx, dy, dz);
+    if (distance >= (best?.distance ?? Infinity) || !seesPoint(a, n.x, n.y + 0.25, n.z)) continue;
+    if (actors.some(b => b !== a && b.hp && b.team === a.team &&
+        hitActor(a.x, eye, a.z, dx, dy, dz, b).dist < 1)) continue;
+    best = { yaw: Math.atan2(dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)), distance, ready: s.tick };
+  }
+  return best;
+}
+
 function thinkBot(a: Actor, order?: Point3) {
   const profile = profileOf(a),
     now = s.tick;
@@ -4809,7 +4871,9 @@ function thinkBot(a: Actor, order?: Point3) {
   if (post && !post.arrived && reachedPost(a, post)) post.arrived = true;
   const deploying = post && !post.arrived;
   const defuser = a.rally?.plan.defuser;
-  if (defuser !== undefined || a.shotClue || a.pace.peek || deploying || retrieving || retaking || (now + a.id) % profile.scanTicks === 0) {
+  // タレットを狙っている間も毎フレーム敵キャラを探し、見つけたら即座に優先する。
+  const turret = defuser === undefined ? visibleTurretAim(a) : undefined;
+  if (turret || defuser !== undefined || a.shotClue || a.pace.peek || deploying || retrieving || retaking || (now + a.id) % profile.scanTicks === 0) {
     for (let j = 0; j < s.count; j++) {
       if (defuser !== undefined && j !== defuser) continue;
       const b = actors[j];
@@ -4842,9 +4906,9 @@ function thinkBot(a: Actor, order?: Point3) {
   // 視線が一瞬切れてもスコープを維持し、物音だけでは覗かない。
   if (!isSniper(a.gun) || a.switchTicks || a.reload || a.cool || a.knifeEquipped || a.nadeEquipped) {
     clearBotScope(a);
-  } else if (personallyVisible) {
+  } else if (personallyVisible || turret) {
     if (a.sniperScopeTarget < 0) a.sniperScopeUntil = now + 52 - levelOf(a, "scope") * 4;
-    a.sniperScopeTarget = b.id;
+    a.sniperScopeTarget = personallyVisible ? b.id : actors.length;
   } else if (!actors[a.sniperScopeTarget]?.hp || now - a.seenTick > 32) {
     clearBotScope(a);
   }
@@ -4859,12 +4923,36 @@ function thinkBot(a: Actor, order?: Point3) {
     a.crouchShots = a.strafeUntil = 0;
     if (defuser !== undefined) return updateRally(a, now);
     if (dodgeNade(a)) return;
+    if (turret) {
+      move(a);
+      return turret;
+    }
     if ((a.shotClue || retrieving || retaking) && checkingFlank(a)) {
       move(a);
       return;
     }
   }
   if (!personallyVisible) {
+    // Until contact, use the same two corners and revealed start as the player.
+    // After the opening, leave aiming and pursuit to the normal combat logic.
+    if (duelRoute && a.seenTick === -Infinity && now < 12 * 128) {
+      const { corner, enemyCorner, enemySpawn } = duelRoute;
+      const dx = corner.x - a.x, dz = corner.z - a.z;
+      if (!duelRoute.arrived && Math.hypot(dx, dz) < 0.2) duelRoute.arrived = now;
+      if (!duelRoute.arrived && now < 2 * 128) {
+        move(a, dx, dz, movementTuning.runSpeed);
+        aimToward(a, enemyCorner.x, enemyCorner.z);
+      } else if (duelRoute.arrived && now < duelRoute.arrived + 96) {
+        move(a);
+        aimToward(a, enemyCorner.x, enemyCorner.z);
+      } else {
+        if (Math.hypot(a.x - enemyCorner.x, a.z - enemyCorner.z) < 1.2) duelRoute.crossed = true;
+        const goal = duelRoute.crossed ? enemySpawn : enemyCorner;
+        moveBotTo(a, goal.x, goal.z, movementTuning.runSpeed);
+        aimToward(a, enemySpawn.x, enemySpawn.z);
+      }
+      return true;
+    }
     // 索敵・被弾反応・プリエイムは通常どおり。指示で変えるのは移動先だけ。
     if (order) {
       if (mapId === "egypt" && order.y > 0 && a.y >= 0 && !cryptOpen()) {
@@ -5718,6 +5806,13 @@ export function vote(id: number, ballot: number, draw: boolean) {
   if (!network.active || s.drawVotes === ((1 << 0) | (1 << 5))) resolveVote(true);
 }
 export function tick(now?: number) {
+  if (s.oneTap && (s.intro || s.winner)) {
+    if (!network.active && s.intro) {
+      s.intro = Math.max(0, s.intro - 60 * dt);
+      clear();
+    }
+    return;
+  }
   if (s.voteMs) {
     s.voteMs = Math.max(0, s.voteDeadline - Date.now());
     if (!s.voteMs) resolveVote(false);
@@ -5771,7 +5866,7 @@ export function tick(now?: number) {
       selectSeat(0);
     }
     if (!a.hp) {
-      if (!s.bomb && --a.dead === 0) spawn(a);
+      if (!s.bomb && !s.oneTap && --a.dead === 0) spawn(a);
       else if (s.bomb && human(a)) spectateInput();
       continue;
     }
@@ -5843,6 +5938,10 @@ export function tick(now?: number) {
     }
   }
   resolveActorCollisions();
+  if (s.oneTap && (!actors[0].hp || !actors[5].hp)) {
+    s.winner = actors[0].hp ? 1 : 2;
+    s.end = 1;
+  }
   if (s.bomb) objective(planter);
   updateEnemySightings();
   if (!p.hp) s.zoom = viewZoom();

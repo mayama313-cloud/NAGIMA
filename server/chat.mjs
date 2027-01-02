@@ -47,9 +47,12 @@ export function createRoomChat({ g, world }, seats, random = Math.random) {
       const text = msg.text.replace(/[\x00-\x1f\x7f]/g, " ").trim();
       if (!text) return;
       view.nextSend = now + 500;
-      view.chat.send(text, msg.channel, now);
+      if (state.oneTap) {
+        broadcast({ id: seat.id, name: names[seat.id], channel: msg.channel, text });
+      } else view.chat.send(text, msg.channel, now);
     },
     update(now) {
+      if (state.oneTap) return;
       const { bomb, round, winner, matchWinner } = state;
       const players = actors.map(({ id, team, hp, kills }) => ({
         id, team, hp, kills, name: names[id], human: humans.has(id),

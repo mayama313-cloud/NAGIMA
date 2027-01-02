@@ -1,10 +1,13 @@
 import { createRoomChat } from "./chat.mjs";
+import { roomAverage } from "./botLevels.mjs";
 import { Delta, decode, tickMs } from "../src/wire.ts";
 import { chooseBotLoad, findLoad } from "../src/loads.ts";
-import { drawMap, rankedMaps } from "../src/mapBan.ts";
+import { drawMap, banChoices } from "../src/mapBan.ts";
 export class Room {
   seats = [];
-  constructor(create, random = Math.random) {
+  constructor(create, random = Math.random, botAverage = 3, oneTap = false) {
+    this.oneTap = oneTap;
+    this.botAverage = roomAverage(botAverage);
     this.random = random;
     this.create = create;
   }
@@ -50,10 +53,16 @@ export class Room {
             this.sendReplay(seat);
             return;
           }
+          if (this.oneTap && !this.playing && data.length <= 128 && JSON.parse(data).type === "returnLobby") {
+            this.expired = this.returned = true;
+            clearTimeout(this.timer);
+            for (const s of this.seats) s.ws?.close(4005, "lobby");
+            return;
+          }
           if (!seat.confirmed) {
             if (this.seats.length !== 2 || data.length > 128) return;
             const message = JSON.parse(data);
-            if (message.type === "ban" && !seat.ban && rankedMaps.includes(message.map)) {
+            if (message.type === "ban" && !seat.ban && banChoices.includes(message.map)) {
               seat.ban = message.map;
               if (this.seats.every(s => s.ban)) {
                 this.map = drawMap(this.seats.map(s => s.ban), this.random);
@@ -61,7 +70,10 @@ export class Room {
               } else this.sendLobby(seat);
             } else if (message.type === "confirmMap" && this.map) {
               seat.confirmed = true;
-              seat.bots = Array.from({ length: 4 }, () => chooseBotLoad().name);
+              if (this.oneTap) {
+                seat.load = "oneTap";
+                this.prepare();
+              } else seat.bots = Array.from({ length: 4 }, () => chooseBotLoad().name);
               this.sendLobby(seat);
             }
             return;
@@ -135,7 +147,7 @@ export class Room {
   }
   sendLobby(seat) {
     if (seat.ws?.readyState !== 1) return;
-    const info = { id: seat.id, ack: seat.ack };
+    const info = { id: seat.id, ack: seat.ack, botAverage: this.botAverage, oneTap: this.oneTap };
     if (!seat.confirmed) {
       // Never serialize the other seat's choice before the draw.
       info.draft = { paired: this.seats.length === 2, mine: seat.ban };
@@ -152,7 +164,9 @@ export class Room {
   }
   prepare() {
     if (this.seats.length !== 2 || !this.seats.every(s => s.load)) return;
-    this.game ??= this.create(this.map, this.seats.flatMap(s => [s.load, ...s.bots]));
+    if (this.game) return;
+    const loads = this.oneTap ? undefined : this.seats.flatMap(s => [s.load, ...s.bots]);
+    this.game = this.create(this.map, loads, this.botAverage, this.oneTap);
     if (this.game?.g) this.chat ??= createRoomChat(this.game, this.seats);
   }
   run = () => {
@@ -245,6 +259,19 @@ export class Room {
         }
       }
     // Allow final messages and delayed bot replies before closing.
+    if (this.oneTap && this.game?.g.state.winner) {
+      this.nextBan ??= now + 1800;
+      if (now >= this.nextBan) {
+        this.playing = false;
+        this.nextBan = this.game = this.chat = this.map = undefined;
+        for (const seat of this.seats) {
+          seat.ban = seat.load = seat.aim = undefined;
+          seat.confirmed = seat.ready = false;
+          seat.pending.length = 0;
+          this.sendLobby(seat);
+        }
+      }
+    }
     if (this.game?.g?.state.matchWinner) this.finishAt ??= now + 8000;
     if (now >= this.finishAt) {
       this.expired = true;

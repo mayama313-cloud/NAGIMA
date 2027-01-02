@@ -20,6 +20,8 @@ import { Delta, keys, encode, tickMs, type Action } from "./wire.ts";
 import { snapshot } from "./snapshot.ts";
 import { showLoadChoices } from "./rankUI.ts";
 import { MapBanUI } from "./mapBanUI.ts";
+import type { BanResult, BanChoice } from "./mapBan.ts";
+import { ensureDuels, parkDuel, startDuel } from "./duelPreload.ts";
 
 const el = (id: string) => document.getElementById(id)!;
 const axes = ["x", "y", "z"] as const;
@@ -65,24 +67,35 @@ export class Online {
     nades: Map<number, { x: number; y: number; z: number }>;
   }[] = [];
   socket?: WebSocket;
+  private delta = new Delta();
+  private stopSending = () => {};
   mask = 0;
   jump = false;
   code: string;
   token: string;
   creating: boolean;
+  private botAverage: number;
+  oneTap: boolean;
+  onDuel = (_active: boolean) => {};
+  onNextBan = () => {};
+  onLobby = () => {};
   toxic: boolean;
+  private lobbyClient?: Online;
   private draft?: MapBanUI;
   load = "";
   deploy() {
     if (!this.load || this.ready) return;
     this.ready = true;
     el("rankLoads").hidden = true;
-    if (this.socket?.readyState === 1) this.sendLoad(this.socket);
+    if (!this.oneTap && this.socket?.readyState === 1) this.sendLoad(this.socket);
   }
   private sendLoad(ws: WebSocket) {
     ws.send(JSON.stringify({ type: "selectLoad", load: this.load }));
   }
-  constructor(code: string, token: string, creating: boolean, toxic = false) {
+  constructor(code: string, token: string, creating: boolean, toxic = false, botAverage = 3, oneTap = false, lobbyClient?: Online) {
+    this.lobbyClient = lobbyClient;
+    this.oneTap = oneTap;
+    this.botAverage = botAverage;
     this.toxic = toxic;
     this.code = code;
     this.token = token;
@@ -98,23 +111,79 @@ export class Online {
         el("roomMessage").textContent = code;
       }
     };
-    this.connect();
+    if (lobbyClient) this.load = "oneTap";
+    this.connect(lobbyClient);
+  }
+  private showDraft(draft: { paired: boolean; mine?: BanChoice } & (BanResult | { map?: undefined }), ack: number, from?: Online) {
+    if (from) {
+      this.connect(from);
+      parkDuel();
+      this.onDuel(false);
+    }
+    const ws = this.socket!;
+    if (this.oneTap && this.ready) {
+      this.ready = this.live = false;
+      this.load = "";
+      this.jump = false;
+      this.events = [];
+      this.eventId = ack;
+      this.mask = 0;
+      this.onNextBan();
+    }
+    this.deadline = 0;
+    el("seat").textContent = "両チームが入室するとマップBANを開始します";
+    if (!draft.paired) {
+      if (this.oneTap) ensureDuels(true);
+      return;
+    }
+    const ui = this.draft ??= new MapBanUI(
+      map => ws.send(JSON.stringify({ type: "ban", map })),
+      () => this.oneTap ? ws.send(JSON.stringify({ type: "returnLobby" })) : el("leaveRoom").click(),
+      true, this.oneTap);
+    if (draft.map) {
+      ui.reveal(draft, () => {
+        ws.send(JSON.stringify({ type: "confirmMap" }));
+        if (this.oneTap) {
+          ui.dialog.close();
+          this.draft = undefined;
+          this.onDuel(true);
+          startDuel(draft.map, this);
+        }
+      });
+    } else if (draft.mine) ui.wait(draft.mine);
   }
   status(message: string) {
     el("roomMessage").textContent = message;
     el("netStatus").hidden = !this.ready;
     el("netStatus").textContent = message;
   }
-  connect() {
+  connect(from?: Online) {
     this.status(this.deadline ? "再接続中…" : "接続中…");
     const url = new URL("/rooms/" + this.code, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("token", this.token);
-    if (this.creating) url.searchParams.set("create", "1");
+    if (this.creating) {
+      url.searchParams.set("create", "1");
+      if (this.oneTap) url.searchParams.set("mode", "oneTap");
+      else url.searchParams.set("botAverage", String(this.botAverage));
+    }
     if (this.toxic) url.searchParams.set("toxic", "1");
-    const ws = (this.socket = new WebSocket(url));
+    // Keep one socket and its packet history across the lobby and map windows.
+    if (from) {
+      from.stopSending();
+      this.socket = from.socket;
+      from.socket = undefined;
+      this.seq = from.seq;
+      this.echo = from.echo;
+      this.eventId = from.eventId;
+      this.delta = from.delta;
+    } else {
+      this.socket = new WebSocket(url);
+      this.delta = new Delta();
+    }
+    const ws = this.socket!;
     ws.binaryType = "arraybuffer";
-    const delta = new Delta();
+    const delta = this.delta;
     let timer = 0,
       next = performance.now();
     this.lastPacket = performance.now();
@@ -146,6 +215,8 @@ export class Online {
       }
       timer = window.setTimeout(send, Math.max(1, next - performance.now()));
     };
+    this.stopSending = () => clearTimeout(timer);
+    if (from) send();
     ws.onopen = () => {
       ws.send("replay-v1");
       send();
@@ -195,16 +266,16 @@ export class Online {
           return;
         }
         this.creating = false;
+        this.oneTap = !!info.oneTap;
+        el("onlineTitle").textContent = this.oneTap ? "ワンタップ　/　1 VS 1" : "爆破　/　5 VS 5";
+        el("roomBotSummary").textContent = this.oneTap ? "AK ＋ ピストル　/　先に倒した方が勝利" :
+          "両チームのボット平均　Lv." + info.botAverage;
         if (info.draft) {
-          this.deadline = 0;
-          el("seat").textContent = "両チームが入室するとマップBANを開始します";
-          if (!info.draft.paired) return;
-          const ui = this.draft ??= new MapBanUI(
-            map => ws.send(JSON.stringify({ type: "ban", map })),
-            () => el("leaveRoom").click(), true);
-          if (info.draft.map) {
-            ui.reveal(info.draft, () => ws.send(JSON.stringify({ type: "confirmMap" })));
-          } else if (info.draft.mine) ui.wait(info.draft.mine);
+          if (this.lobbyClient) {
+            this.lobbyClient.showDraft(info.draft, info.ack, this);
+            return;
+          }
+          this.showDraft(info.draft, info.ack);
           return;
         }
         this.draft?.dialog.close();
@@ -226,19 +297,20 @@ export class Online {
         this.mask = 0;
         names[0] = "P1";
         names[5] = "P2";
-        s.count = 10;
-        s.bomb = true;
+        s.oneTap = this.oneTap;
+        s.count = this.oneTap ? 8 : 10;
+        s.bomb = !this.oneTap;
         p.team = info.id ? 2 : 1;
         el("seat").textContent =
           mapNames[mapId] +
           "　 /　" +
-          (info.id ? "P2・CT 防衛" : "P1・T 攻撃") +
+          (this.oneTap ? names[info.id] : info.id ? "P2・CT 防衛" : "P1・T 攻撃") +
           "　 /　コードをクリックでコピー";
         if (info.load || this.ready) {
           if (info.load) this.load = info.load;
           else this.sendLoad(ws);
           (el("ready") as HTMLButtonElement).disabled = false;
-          this.status("選択済みロード　" + this.load);
+          this.status(this.oneTap ? "両者の出撃準備が完了すると開始します" : "選択済みロード　" + this.load);
         } else {
           this.status("ロードを選択して出撃準備を完了してください");
           if (!this.load) showLoadChoices(id => { this.load = id; }, info.bots);
@@ -316,6 +388,11 @@ export class Online {
       this.draft?.dialog.close();
       this.draft = undefined;
       this.live = false;
+      if (e.code === 4005) {
+        this.closed = true;
+        this.onLobby();
+        return;
+      }
       if (e.code === 4004) {
         this.closed = true;
         this.status("試合終了");
@@ -360,7 +437,7 @@ export class Online {
     });
   }
   sample(stamp?: number) {
-    if (!this.live || s.voteMs) {
+    if (!this.live || s.voteMs || s.intro || (s.oneTap && s.winner)) {
       clear();
       this.mask = 0;
       return;

@@ -1,15 +1,16 @@
 import { mapId, mapNames } from "./world.ts";
 import { rankAt, readRank, selectMap, type Result } from "./ranked.ts";
 import { drawMap, rubyRP } from "./mapBan.ts";
+import { disposeDuels, parkDuel, playingDuel, startDuel } from "./duelPreload.ts";
 import { MapBanUI } from "./mapBanUI.ts";
 import { loads, findLoad } from "./loads.ts";
 import { nadeNames } from "./grenade.ts";
-import { DRAW, state, p, actors, guns } from "./game.ts";
+import { botDifficulty, DRAW, state, p, actors, guns } from "./game.ts";
 import { resultTable } from "./scoreboard.ts";
 const el = (id: string) => document.getElementById(id)!;
 
 let arena: HTMLIFrameElement | undefined;
-export const inArena = () => !!arena;
+export const inArena = () => !!arena || playingDuel();
 
 let cancelButton: HTMLButtonElement | undefined;
 function ensureCancelButton(onCancel?: () => void) {
@@ -45,32 +46,42 @@ export function setupTitle(music: (on: boolean) => void) {
     document.querySelector("main")!.inert = true;
     document.body.append(arena);
   }
+  function ban(practice: boolean) {
+    if (arena) return;
+    const ui = new MapBanUI(mine => {
+      const theirs = drawMap([]);
+      const map = drawMap([mine, theirs]);
+      ui.reveal({ mine, theirs, map }, () => {
+        ui.dialog.close();
+        if (!practice) return openArena(map);
+        music(false);
+        arena = startDuel(map, botDifficulty);
+      });
+    }, () => { ui.dialog.close(); if (practice) disposeDuels(); }, false, practice);
+  }
   button.onclick = () => {
     if (arena) return;
     try {
       const data = readRank();
       if (data.active || data.rp < rubyRP) return openArena(selectMap(data));
-      const ui = new MapBanUI(mine => {
-        const theirs = drawMap([]);
-        const map = drawMap([mine, theirs]);
-        ui.reveal({ mine, theirs, map }, () => {
-          ui.dialog.close();
-          openArena(map);
-        });
-      }, () => ui.dialog.close(), false);
+      ban(false);
     } catch {
       el("hint").textContent = "ランクマッチにはブラウザの保存領域が必要です。";
     }
   };
   window.addEventListener("message", e => {
-    if (!arena || e.source !== arena.contentWindow || e.origin !== location.origin || e.data !== "rankExit") return;
-    arena.remove();
+    if (!arena || e.source !== arena.contentWindow || e.origin !== location.origin || !["rankExit", "duelExit", "duelNext"].includes(e.data)) return;
+    if (e.data === "duelNext") parkDuel();
+    else if (e.data === "duelExit") disposeDuels();
+    else arena.remove();
     arena = undefined;
     document.querySelector("main")!.inert = false;
     refresh();
     music(true);
-    button.focus();
+    if (e.data === "duelNext") ban(true);
+    else (e.data === "duelExit" ? el("play") : button).focus();
   });
+  return () => ban(true);
 }
 
 export function showLoadChoices(onSelect: (id: string) => void, bots?: string[]) {

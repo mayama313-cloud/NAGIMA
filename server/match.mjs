@@ -1,8 +1,10 @@
+import { duelPositions } from "../src/duel.ts";
 import { engineFor } from "./engine.mjs";
+import { rollRoomBots } from "./botLevels.mjs";
 import { keys } from "../src/wire.ts";
 const clamp = (x, max) => Math.min(max, Math.max(0, x));
 const poseFields = ["x", "y", "z", "vx", "vz", "yaw", "eye", "step"];
-export function createMatch(map, teamLoads) {
+export function createMatch(map, teamLoads, botAverage = 3, oneTap = false) {
   const { Recorder, g, snapshot, grenades, world } = engineFor(map);
   const { actors, state, network } = g;
   const history = [],
@@ -12,12 +14,15 @@ export function createMatch(map, teamLoads) {
   network.active = true;
   g.names[0] = "P1";
   g.names[5] = "P2";
-  // Build the map's expensive sightline cache before the tick clock starts.
-  world.getCtAngles();
-  const recorder = new Recorder("オンライン");
-  g.start(true, 1, undefined, teamLoads?.slice(1));
-  if (teamLoads) actors[0].loadId = teamLoads[0];
-  recorder.capture();
+  const recorder = oneTap ? null : new Recorder("オンライン");
+  if (oneTap) {
+    g.startOneTap(duelPositions(world));
+  } else {
+    world.getCtAngles();
+    g.start(true, 1, rollRoomBots(botAverage, g.botStats), teamLoads?.slice(1));
+    if (teamLoads) actors[0].loadId = teamLoads[0];
+    recorder.capture();
+  }
   state.sound = (id, x, y, z, _self, _ally, actor = -1) =>
     cues.push([id, x, y, z, actor]);
   const lag = [];
@@ -120,6 +125,16 @@ export function createMatch(map, teamLoads) {
     grenades,
     step(seats, now) {
       cues.length = 0;
+      if (oneTap && state.winner) return;
+      if (state.intro) {
+        // Consume pre-start inputs without firing or moving on the first live frame.
+        for (const seat of seats) {
+          seat.aim = seat.command;
+          for (const e of seat.command.events) if (e.id === seat.ack + 1) seat.ack++;
+        }
+        state.intro--;
+        return;
+      }
       if (state.voteMs) {
         g.tick(now);
         return;
@@ -150,12 +165,12 @@ export function createMatch(map, teamLoads) {
         for (const seat of seats) control(seat, now);
         g.selectSeat(0);
         g.tick(now);
-        if (!this.recording) {
+        if (recorder && !this.recording) {
           recorder.capture();
           if (state.matchWinner && !g.escapingC4()) this.recording = recorder.finish();
         }
         network.moveThisStep = false;
-        if (state.voteMs) break;
+        if (state.voteMs || (oneTap && state.winner)) break;
       }
     },
     snapshot: (id) => snapshot(id, cues),

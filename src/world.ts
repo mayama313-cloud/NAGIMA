@@ -5,6 +5,7 @@ import {
   doorBoxes, navLinks, navBlocked, stairCells, FLOOR, CEILING, BAND, DOOR_HEIGHT,
   egyptLayout, egyptInfo, egyptHeights, egyptCrypt, inTunnel, onMidStairs, midStairs,
 } from "./mapData.ts";
+import { hospitalLayout, hospitalInfo } from "./hospital.ts";
 
 export const mapId = currentMap();
 
@@ -61,7 +62,7 @@ function materialAt(c: number, r: number): MaterialName {
 
 // ============================================================
 export const layout = mapId === "sapporo" ? sapporoLayout : mapId === "okinawa" ? okinawaLayout
-  : mapId === "egypt" ? egyptLayout : mapId === "school" ? schoolLayout : ascentLayout;
+  : mapId === "egypt" ? egyptLayout : mapId === "school" ? schoolLayout : mapId === "hospital" ? hospitalLayout : ascentLayout;
 export const mapSize = layout.length;
 const half = mapSize / 2;
 const heightsByChar: Record<string, number> = { "#": 7, H: 3.3, M: 2.2, o: 1.1, C: 1.6, c: 1, P: 1.9, "|": 4.6, T: 2.4, ...egyptHeights };
@@ -204,7 +205,7 @@ const maxBlastRadius = Math.max(...walls.map(wall => wall.material.blast));
 
 
 export const mapInfo = mapId === "sapporo" ? sapporoInfo : mapId === "okinawa" ? okinawaInfo
-  : mapId === "egypt" ? egyptInfo : mapId === "school" ? schoolInfo : ascentInfo;
+  : mapId === "egypt" ? egyptInfo : mapId === "school" ? schoolInfo : mapId === "hospital" ? hospitalInfo : ascentInfo;
 // 戦術上はA/Bの2サイトのまま、設置判定と地図には開放された地下も加える。
 const egyptSites = mapId === "egypt" ? [egyptInfo.sites[0], egyptCrypt.surfaceSite] : [];
 const egyptOpenSites = mapId === "egypt" ? [...egyptSites, egyptCrypt.cryptSite] : [];
@@ -323,7 +324,8 @@ function tunnelRoof(x: number, z: number, r: number) {
 export function ceilingAt(x: number, z: number, r: number, head: number) {
   if (mapId === "egypt" && head <= -0.25 + 1e-6 && tunnelRoof(x,z,r)) return -0.25;
   const wall = brokenList.length ? wallSurface(x, z, r, head - 1e-7, true) : Infinity;
-  const roof = school && head <= CEILING + 1e-6 && covered(x, z) ? CEILING : Infinity;
+  const roof = school && head <= CEILING + 1e-6 && covered(x, z) ? CEILING
+    : mapId === "hospital" && head <= 4.2 + 1e-6 ? 4.2 : Infinity; // 病院の天井
   return solidsAt(x, z, r).reduce((low, s) => (head - 1e-6 <= s[4] ? Math.min(low, s[4]) : low), Math.min(wall, roof));
 }
 

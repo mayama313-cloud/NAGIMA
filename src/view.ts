@@ -30,7 +30,7 @@ import {
   visionFov, holdingItem,
 } from "./game.ts";
 import { nades, zones, blasts, nadeTuning, FLASH, FRAG, SMOKE, MOLOTOV, REMOTE, HOLE_CHARGE, TURRET, isSmokeCleared, smokeBlocks, smokeHeight } from "./grenade.ts";
-import { legPose, legLength, type Point } from "./pose.ts";
+import { upperBody, legPose, legLength, type Point } from "./pose.ts";
 
 const renderer = new T.WebGLRenderer({
   antialias: true,
@@ -44,9 +44,11 @@ world.add(cam);
 const beach = mapId === "okinawa"; // 沖縄・万座ビーチ
 const egypt = mapId === "egypt";
 const school = mapId === "school";
+const hospital = mapId === "hospital";
+const hospitalScene = hospital ? await import("./hospitalview.ts") : undefined;
 const schoolScene = school ? await import("./schoolview.ts") : undefined;
 schoolScene?.installSchoolShader();
-world.fog = new T.FogExp2(beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xdbdcd6, beach ? 0.007 : egypt ? 0.006 : 0.016);
+world.fog = new T.FogExp2(hospital ? 0x7f968a : beach ? 0xc4ebf2 : egypt ? 0xf3d9a4 : 0xdbdcd6, beach ? 0.007 : egypt ? 0.006 : 0.016);
 const sky = new T.Mesh(
   new T.SphereGeometry(145, 40, 24),
   new T.ShaderMaterial({
@@ -225,8 +227,8 @@ if (egypt) {
   }
   world.add(lid);
 } else if (!school)
-box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : 0xada99f);
-for (let i = 4 - mapSize / 2; !school && !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
+box(world, 0, -0.25, 0, mapSize + 4, 0.5, mapSize + 4, snowy ? 0xdde5ea : beach ? 0xf0dcaa : egypt ? 0xdcc08a : hospital ? 0x9ba79b : 0xada99f);
+for (let i = 4 - mapSize / 2; !hospital && !school && !beach && !snowy && !egypt && i <= mapSize / 2 - 4; i += 4) {
   box(world, i, 0.002, 0, 0.018, 0.004, mapSize, snowy ? 0xb4c0c8 : 0x756e61);
   box(world, 0, 0.002, i, mapSize, 0.004, 0.018, snowy ? 0xb4c0c8 : 0x756e61);
 }
@@ -269,6 +271,8 @@ const wallParts = walls.map((b) => {
   const { x, z, w, d, h } = b;
   if (school) {
     schoolScene!.paintSchoolWall(b, (...args) => box(world, ...args));
+  } else if (hospital) {
+    hospitalScene!.paintHospitalWall((...args) => box(world, ...args), b);
   } else if (egypt) {
     paintEgyptWall((...args) => box(world, ...args), b);
   } else if (b.low) {
@@ -332,7 +336,7 @@ const cryptMarker = new T.Group();
 function siteMarker(site: { x: number; z: number; half: number }, i: number,
   parent: T.Object3D, floor = 0) {
   const col = i === 0 ? 0xe4b14b : 0x527b93,
-    label = i === 0 ? "A" : school ? "ABC"[i] : !egypt ? "B" : floor < 0 ? "B 地下" : "B 地上",
+    label = i === 0 ? "A" : school || hospital ? "ABC"[i] : !egypt ? "B" : floor < 0 ? "B 地下" : "B 地上",
     size = site.half * 2;
   for (const j of [-site.half, site.half]) {
     box(parent, site.x + j, floor + 0.012, site.z, 0.14, 0.02, size, col);
@@ -340,7 +344,7 @@ function siteMarker(site: { x: number; z: number; half: number }, i: number,
   }
   if (floor < 0) return;
   for (const angle of [0, Math.PI])
-    sign(label, site.x, floor + 5.4, site.z, label.length > 1 ? 4 : 2.6, i === 0 ? "#8a661d" : "#065a69", angle, parent);
+    sign(label, site.x, floor + (hospital ? 3.2 : 5.4), site.z, label.length > 1 ? 4 : 2.6, i === 0 ? "#8a661d" : "#065a69", angle, parent);
 }
 mapInfo.sites.forEach((site, i) => {
   if (egypt && i === 1) {
@@ -351,13 +355,23 @@ mapInfo.sites.forEach((site, i) => {
 });
 // 背景はマップの外にだけ置く
 if (egypt) paintEgyptScenery((...args) => box(world, ...args), mapSize);
-for (let i = 0; i < 42 && !snowy && !beach && !egypt && !school; i++) {
+if (hospital) {
+  // 天井は下向きの片面。上からの観戦では中が見える
+  const ceiling = new T.Mesh(new T.PlaneGeometry(mapSize, mapSize), new T.MeshBasicMaterial({ color: 0x8f968c }));
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = 4.2;
+  world.add(ceiling);
+}
+hospitalScene?.paintHospitalScenery((...args) => box(world, ...args), (label, x, y, z) => {
+  for (const angle of [0, Math.PI]) sign(label, x, y, z, 2.8, "#7a1519", angle, world);
+});
+for (let i = 0; i < 42 && !hospital && !snowy && !beach && !egypt && !school; i++) {
   const x = ((i * 13) % 61) - 30,
     h = 5 + ((i * 31) % 16);
   box(world, x, h / 2, -36 - (i % 5) * 6, 4, h, 5, 0x71808a);
   box(world, -39, h / 2, x, 5, h, 4, 0x647585);
 }
-for (const x of snowy || beach || egypt || school ? [] : [-21, 12, 32]) {
+for (const x of hospital || snowy || beach || egypt || school ? [] : [-21, 12, 32]) {
   const z = x === 12 ? -27 : -34;
   for (const j of [-1, 1]) {
     box(world, x + j * 3, 8, z, 0.85, 17, 1.2, crane, j * 0.19);
@@ -654,12 +668,13 @@ function uniform(enemy: boolean) {
   return {
     material: uniformMaterial(enemy),
     torso: mergeGeometries([
-      panel(suit, 0, 1.14, 0, 0.38, 0.6, 0.26),
-      panel(trim, 0, 1.6, 0, 0.26, 0.28, 0.26),
-      panel(0xffdf93, 0, 1.62, -0.135, 0.22, 0.08, 0.035),
-      panel(armor, 0, 1.71, 0, 0.29, 0.09, 0.29),
-      panel(armor, 0, 1.22, 0, 0.42, 0.36, 0.3),
-      ...[-1, 1].map(j => panel(suit, j * 0.22, 1.2, -0.18, 0.11, 0.16, 0.54)),
+      panel(suit, ...upperBody.torso),
+      panel(trim, ...upperBody.face),
+      panel(0xffdf93, ...upperBody.visor),
+      panel(armor, ...upperBody.helmet),
+      panel(armor, ...upperBody.vest),
+      panel(suit, ...upperBody.leftArm),
+      panel(suit, ...upperBody.rightArm),
     ]),
     thigh: panel(suit, 0, 0.63, 0, 0.16, legLength, 0.2).translate(0, -0.63, 0),
     shin: panel(suit, 0, 0.21, 0, 0.15, legLength, 0.18).translate(0, -0.21, 0),
@@ -701,11 +716,12 @@ const bots = actors.map(() => {
   }
   wear(upper, "torso");
   const eyes = new T.Mesh(cube, blindVisor);
-  eyes.position.set(0, 1.62, -0.135);
-  eyes.scale.set(0.222, 0.082, 0.037);
+  const [x, y, z, w, h, d] = upperBody.visor;
+  eyes.position.set(x, y, z);
+  eyes.scale.set(w + 0.002, h + 0.002, d + 0.002);
   const glow = visorGlow.clone();
   glow.rotation.y = Math.PI;
-  glow.position.set(0, 1.62, -0.155);
+  glow.position.set(x, y, z - d / 2 - 0.003);
   upper.add(eyes, glow);
   for (const leg of [left, right]) {
     wear(leg, "thigh");
@@ -1005,6 +1021,14 @@ function syncChargeWarnings(title: boolean) {
     material.uniforms.pulse.value = 0.45 + 0.5 * ((a.chargeTicks - 1) % beat + 1) / beat;
   }
 }
+// A new online match can reuse the previous match's shot IDs.
+export function resetTracerMeshes() {
+  for (const mesh of tracerMeshes) {
+    mesh.visible = false;
+    mesh.userData.serial = 0;
+  }
+}
+
 function syncTracers(title: boolean) {
   for (let i = 0; i < tracers.length; i++) {
     const tracer = tracers[i],
@@ -1629,6 +1653,9 @@ function landingPitch(progress: number, power: number) {
   return dip * 0.24 * (1 - smooth((progress - 0.68) / 0.32));
 }
 
+const revealMaterial = new T.MeshBasicMaterial({
+  color: 0xff001d, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+});
 export function draw(title: boolean, seconds: number) {
   updateSchool(title);
   seaTime.value = seconds;
@@ -1772,6 +1799,19 @@ export function draw(title: boolean, seconds: number) {
     knife.rotation.set(0.08, -0.12 + swing * 0.2, 0.08 + Math.sin(swing * Math.PI) * 1.15);
   }
   renderer.render(world, cam);
+  if (!title && s.oneTap && s.intro <= 105 && s.intro > 45) {
+    // Draw only the rival's actual pose through the cover for one second.
+    const rival = bots[5 - p.id].root;
+    rival.traverse(o => o.layers.enable(2));
+    cam.layers.set(2);
+    renderer.autoClear = false;
+    world.overrideMaterial = revealMaterial;
+    renderer.render(world, cam);
+    world.overrideMaterial = null;
+    renderer.autoClear = true;
+    cam.layers.set(0);
+    rival.traverse(o => o.layers.disable(2));
+  }
 }
 
 // Compile only the selected variants. Submit them once to upload buffers and textures

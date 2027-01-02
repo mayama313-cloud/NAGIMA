@@ -11,7 +11,7 @@ const actorFields =
   );
 const chargeFields = "x y z dx dy dz".split(" ");
 const matchFields =
-  "tick time round buyTicks t ct carrier bx bz bombY planted site end winner matchWinner voteMs drawVotes".split(
+  "tick time round buyTicks t ct carrier bx bz bombY planted site end winner matchWinner voteMs drawVotes intro".split(
     " ",
   );
 const uiFields = "zoom spectate kills killFx ace hit hurt head".split(" ");

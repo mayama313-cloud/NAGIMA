@@ -5,14 +5,16 @@ let recorder: Recorder | undefined;
 let rankHistory: RankedHistory | undefined;
 let restoring: Promise<void> | undefined;
 import { findLoad } from "./loads.ts";
-import { awardDraw, RankedMatch, readRank } from "./ranked.ts";
+import { RankedMatch, readRank } from "./ranked.ts";
 import { setupTitle, inArena, showReady, showResult, showLoadChoices } from "./rankUI.ts";
 import { Online } from "./online.ts";
+import { requestOnline } from "./invite.ts";
+import type { DuelScene } from "./duelPreload.ts";
 let online: Online | undefined;
 import { latency } from "./latency.ts";
 import {
   dt,
-  DRAW, vote, requestJump,
+  requestJump,
   c4Age, escapingC4,
   actors,
   p,
@@ -209,13 +211,33 @@ async function lockGame() {
   }
 }
 el("play").onclick = lockGame;
+const roomBotAverage = el("roomBotAverage") as HTMLSelectElement;
+botLevelNames.forEach((name, index) => {
+  const level = index + 1;
+  roomBotAverage.add(new Option(`Lv.${level}　${name}`, String(level), level === 3, level === 3));
+});
+let oneTap = false;
+function selectMode(tap: boolean) {
+  oneTap = tap;
+  el("tapInfo").hidden = !tap;
+  el("bombInfo").hidden = tap;
+  for (const id of ["modeTap", "modeBomb"]) {
+    const selected = (id === "modeTap") === tap;
+    el(id).classList.toggle("on", selected);
+    el(id).setAttribute("aria-pressed", String(selected));
+  }
+}
+el("modeBomb").onclick = () => selectMode(false);
+el("modeTap").onclick = () => selectMode(true);
 function lobby() {
   home.hidden = settings.hidden = true;
   el("lobby").hidden = false;
   el("ranked").hidden = el("online").hidden = el("preferences").hidden = true;
   document.querySelector(".tech")!.textContent = "ONLINE  / 60 HZ";
 }
-function enter(code: string, create = false) {
+const duelFrame = parent !== window && new URLSearchParams(location.search).get("duel") === "online";
+let duelActive = false;
+function enter(code: string, create = false, from?: Online) {
   if (!/^[0-9A-F]{12}$/.test(code)) {
     const field = el("roomCode") as HTMLInputElement;
     field.setCustomValidity("12桁の部屋コードを入力してください");
@@ -226,25 +248,32 @@ function enter(code: string, create = false) {
   }
   lobby();
   const key = "nagima.room." + code;
-  const token = sessionStorage.getItem(key) ?? crypto.randomUUID();
+  const token = from?.token ?? sessionStorage.getItem(key) ?? crypto.randomUUID();
   sessionStorage.setItem(key, token);
-  const page = new URL(location.href);
-  page.searchParams.set("room", code);
-  history.replaceState(null, "", page);
+  if (!from) {
+    const page = new URL(location.href);
+    page.searchParams.set("room", code);
+    history.replaceState(null, "", page);
+  }
   chat.joinOnline();
   el("history").hidden = true;
-  online = new Online(code, token, create, toxicEnabled());
+  online = new Online(code, token, create, toxicEnabled(), Number(roomBotAverage.value), oneTap || !!from, from);
+  online.onDuel = active => music(!active);
+  online.onLobby = () => {
+    leavingOnPurpose = true;
+    (duelFrame ? parent : window).location.replace(location.pathname + "?lobby=oneTap");
+  };
   online.onChat = chat.receive;
   online.onReplay = receiveReplay;
   online.onPurchase = () => { if (!shopPanel.hidden) refreshShop(); };
   el("ready").onclick = lockGame;
 }
-el("online").onclick = lobby;
+el("online").onclick = () => requestOnline(lobby);
 el("createRoom").onclick = () => enter(crypto.randomUUID().slice(0,13).replace("-", "").toUpperCase(), true);
 el("joinRoom").onclick = () => enter((el("roomCode") as HTMLInputElement).value.trim().toUpperCase());
 el("leaveRoom").onclick = () => {
   leavingOnPurpose = true;
-  location.replace(location.pathname);
+  (duelFrame ? parent : window).location.replace(location.pathname);
 };
 const room = new URLSearchParams(location.search).get("room");
 el("shopResume").onclick = lockGame;
@@ -857,7 +886,7 @@ const chat = initChat({
       : mapInfo.sites[place === "A" ? 0 : 1];
     s.challenge = { id, x: point.x, z: point.z, round: s.round + 1, until: 0 };
   },
-  canOpen: () => !s.voteMs && (!online || online.live) && started && (running || shopOpen()),
+  canOpen: () => (!online || online.live) && started && (running || shopOpen()),
   // 入力を始めたら、押しっぱなしの操作を止める
   onOpen: () => {
     if (online) online.mask = 0;
@@ -866,7 +895,11 @@ const chat = initChat({
     input.held = input.shot = false;
   },
 });
-if (room) enter(room);
+if (room) requestOnline(() => enter(room));
+else if (new URLSearchParams(location.search).get("lobby") === "oneTap") {
+  selectMode(true);
+  requestOnline(lobby);
+}
 function updateChat() {
   chat.update({
     selfId: p.id,
@@ -1085,7 +1118,6 @@ window.addEventListener("blur", () => {
 });
 const pulses = new Set<string>();
 function press(code: string, event: Event) {
-  if (s.voteMs) return;
   if (code === "Mouse1") {
     if (mapOpen) switchLayer();
     else {
@@ -1191,13 +1223,6 @@ function active(e: Event) {
   );
 }
 document.addEventListener("keydown", (e) => {
-  if (s.voteMs) {
-    if (e.code === "Digit1" || e.code === "Digit2") {
-      e.preventDefault();
-      if (!e.repeat) castVote(e.code === "Digit1");
-    }
-    return;
-  }
   if (shopOpen()) {
     const key = action(e.code);
     if (key === "KeyB" || moveKeys.includes(key)) {
@@ -1346,7 +1371,7 @@ function drawMap(left: number, top: number, size: number, layer = mapLayer(viewA
     const fontSize = Math.min(egyptB ? 10 : 15, 20 * 144 / size);
     c.font = "bold " + fontSize + "px sans-serif";
     c.fillStyle = i === 0 ? "#ffb164" : "#78e3ee";
-    c.fillText(mapId === "school" ? "ABC"[i] : i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk - (below && size > 144 ? 13 : 0));
+    c.fillText(mapId === "school" || mapId === "hospital" ? "ABC"[i] : i === 0 ? "A" : !egyptB ? "B" : i === 1 ? "B 地上" : "B 地下", site.x * mk, site.z * mk - (below && size > 144 ? 13 : 0));
   });
   // 学校の地図は上から 屋上・3階・2階・1階 の順
   if (mapId === "school") {
@@ -1670,7 +1695,7 @@ function overlay() {
     }
     text(
       s.matchWinner
-        ? s.matchWinner === DRAW ? "DRAW" : s.matchWinner === 1
+        ? s.matchWinner === 1
           ? "T MATCH WIN"
           : "CT MATCH WIN"
         : s.end
@@ -1726,8 +1751,7 @@ function finishMatch() {
   home.hidden = el("lobby").hidden = true;
   el("rankPanel").hidden = false;
   try {
-    const result = match ? match.finish() : s.matchWinner === DRAW ? awardDraw() : undefined;
-    showResult(result, !!online, !!match);
+    showResult(match?.finish(), !!online);
     if (!s.bomb) {
       el("rankMode").textContent = "LOCAL　 /　 FFA";
       el("rankTitle").textContent = "デスマッチ終了";
@@ -1753,42 +1777,8 @@ function finishMatch() {
   }
   el("rankBack").focus({ preventScroll: true });
 }
-const ballot = el("otVote");
-function castVote(draw: boolean) {
-  if (!s.voteMs) return;
-  if (online) online.vote(draw);
-  else vote(p.id, s.round, draw);
-}
-el("otDraw").onclick = () => castVote(true);
-el("otContinue").onclick = () => castVote(false);
 function simulate() {
   if (resultOpen) return;
-  if (s.voteMs) {
-    if (ballot.hidden) {
-      chat.closeInput();
-      resetInput();
-      ballot.hidden = false;
-      el("otScore").textContent = s.t + " − " + s.ct;
-      el("otContinue").textContent = s.round === 24 ? "2　OTを開始" : "2　OTを続ける";
-      checkpoint();
-    }
-    const voted = !!(s.drawVotes & (1 << p.id));
-    for (const id of ["otDraw", "otContinue"]) (el(id) as HTMLButtonElement).disabled = voted;
-    const label = (voted ? "投票済み · 相手の投票待ち" : "時間切れでOT") + "　残り " + Math.ceil(s.voteMs / 1000) + " 秒";
-    if (el("otTimer").textContent !== label) el("otTimer").textContent = label;
-    last = performance.now();
-    if (!online) tick();
-    return;
-  }
-  if (!ballot.hidden) {
-    ballot.hidden = true;
-    resetInput();
-    if (!online && s.matchWinner) {
-      recorder?.capture();
-      return finishMatch();
-    }
-    checkpoint();
-  }
   // オンラインではメニューを開いている間も試合が進む。
   if (online?.live && s.matchWinner && !escapingC4()) return finishMatch();
   if (!running && !backgroundSimulation) return;
@@ -1799,7 +1789,6 @@ function simulate() {
     if (!online) {
       tick(now);
       recorder?.capture();
-      if (s.voteMs) { acc = 0; return; }
     }
     // 爆風が通り過ぎてから最終デス数を確定する。
     if (!online && s.matchWinner && !escapingC4()) return finishMatch();
@@ -1861,7 +1850,7 @@ function dmrScope() {
   c.restore();
 }
 function frame(now: number) {
-  if (inArena() || preparing || (el("historyDialog") as HTMLDialogElement).open) {
+  if ((duelFrame && !duelActive) || inArena() || preparing || (el("historyDialog") as HTMLDialogElement).open) {
     requestAnimationFrame(frame);
     return;
   }
@@ -1872,7 +1861,7 @@ function frame(now: number) {
     online?.display();
     if (shopOpen()) refreshShopTeam(), markAllyBuy();
     listen();
-    if (!online && !s.voteMs) updateChat();
+    if (!online) updateChat();
   }
   if (running) {
     overlay();
@@ -1925,7 +1914,28 @@ function checkpoint() {
     saveError();
   }
 }
-if (ranked) {
+if (duelFrame) {
+  (window as Window & { duelScene?: DuelScene }).duelScene = {
+    start(opponent) {
+      if (typeof opponent === "number") return;
+      duelActive = true;
+      enter(opponent.code, false, opponent);
+    },
+    park() {
+      duelActive = started = running = backgroundSimulation = false;
+      resetInput();
+      chat.closeInput();
+      if (document.pointerLockElement) document.exitPointerLock();
+      menu.hidden = false;
+      el("ready").textContent = "出撃準備完了";
+      (el("ready") as HTMLButtonElement).disabled = true;
+      c.clearRect(0, 0, hud.width, hud.height);
+      options(false);
+      music(false);
+    },
+  };
+  parent.postMessage("duelLoaded", location.origin);
+} else if (ranked) {
   home.hidden = el("ranked").hidden = el("online").hidden = el("history").hidden = true;
   el("rankPanel").hidden = false;
   let selection = "";

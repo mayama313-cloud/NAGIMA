@@ -134,6 +134,24 @@ header button {
   width: min(430px, 85vw);
   line-height: 1.7;
 }
+#lobby { max-height: 76vh; overflow-y: auto; }
+#lobby h2 { margin: 8px 0 14px; }
+#roomForm p { font-size: 14px; }
+#roomModes button { text-align: center; }
+#createRoom { margin-top: 14px; width: 100%; text-align: center; }
+#inviteDialog {
+  width: min(390px, 90vw);
+  padding: 26px;
+  background: #07161d;
+  border: 1px solid #83ffcc66;
+  color: white;
+}
+#inviteDialog::backdrop { background: #02090ddd; }
+#inviteTitle, #inviteSubmit { color: #83ffcc; }
+#inviteStatus { font-size: 14px; line-height: 1.7; }
+#inviteForm div { display: flex; justify-content: space-between; margin-top: 18px; }
+#inviteCode { width: 100%; box-sizing: border-box; }
+#inviteCode,
 #roomCode {
   background: #0b212b;
   color: white;
@@ -208,6 +226,9 @@ b {
 #home button {
   font-size: 16px;
 }
+#soloModes button { min-width: 0; padding: 12px 8px; }
+#soloModes small { letter-spacing: 0.4px; }
+#soloTapInfo p { font-size: 14px; line-height: 1.7; color: #c9dbde; }
 .difficulty {
   flex-wrap: wrap;
   align-items: stretch;
@@ -577,7 +598,8 @@ output {
   margin-top: 3px;
   letter-spacing: 0.06em;
 }
-#rankArena {
+.duelStandby { visibility: hidden; pointer-events: none; }
+.duelStandby, #rankArena {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -737,7 +759,7 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
 #mapBan::backdrop { background: #020c13d9; }
 #banTitle { font-size: clamp(22px, 3vw, 36px); margin: 10px 0; }
 #banHint { color: #c0d2d9; margin: 0 0 24px; line-height: 1.6; }
-#banMaps { display: grid; grid-template-columns: repeat(4, 1fr); gap: clamp(8px, 1vw, 16px); }
+#banMaps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(8px, 1vw, 16px); }
 #banMaps button {
   position: relative;
   padding: 0;
@@ -747,6 +769,7 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
   border: 2px solid #36515a;
 }
 #banMaps button:disabled { cursor: default; }
+#banMaps button:last-child { grid-column: -2; }
 #banMaps button:enabled:hover, #banMaps button[aria-pressed=true] { border-color: #ffc451; }
 #banMaps button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
 #banMaps img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
@@ -772,7 +795,7 @@ body:has(#resultTeams:not([hidden])) #netStatus { display: none; }
 #banLock { width: auto; margin: 0 0 0 auto; min-width: min(220px, 40vw); text-align: center; }
 #banLock:disabled { cursor: default; background: #33474f; color: #a4b7bc; }
 @media (max-width: 760px) {
-  #banMaps { grid-template-columns: repeat(2, 1fr); }
+  #banMaps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #banMaps img { aspect-ratio: 16 / 9; }
   #banMaps span, .banActions button { padding: 9px; }
   #banHint { margin-bottom: 12px; }

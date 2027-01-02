@@ -40,17 +40,31 @@ Node.js 26 と Cloudflare アカウントを使用します。Windows のプロ�
 ```powershell
 npm.cmd install
 npm.cmd run test:online
-npm.cmd run online:dev
+npm.cmd run online:dev -- --var ONLINE_INVITES:11111111111111111111111111111111
 ```
 
 ローカルの対戦は Wrangler が表示したアドレスを別々のブラウザーで開きます。自動で確認する場合は、サーバーを起動したまま別の端末で `npm.cmd run test:worker` を実行します。既定は `http://127.0.0.1:8787` です。ポートを変えた場合は環境変数 `TEST_ORIGIN` で指定できます。ラウンドの終了と次の開始を待つため約2分かかります。`npm.cmd run dev` は従来のシングル用です。
 
-### 公開
+### 公開とオンライン招待
+
+自分を含めた人数分の招待コードを生成します。例は3人分です。ローカルテスト用の1の繰り返しは公開時には使わないでください。
+
+```powershell
+$codes = 1..3 | ForEach-Object { [guid]::NewGuid().ToString("N") }
+$codes
+```
+
+各行を1人分として、配布先と一緒にパスワード管理アプリなどに保存します。コードを知る人は誰でも使えるため、個別に渡してください。既存の nagima Worker に登録するには同じ PowerShell で次を実行します。
 
 ```powershell
 npx.cmd wrangler login
+$codes -join "," | npx.cmd wrangler secret put ONLINE_INVITES
 npm.cmd run deploy
 ```
+
+招待コードは初回に「オンライン対戦」で入力します。認証は同じブラウザーで30日間有効です。部屋の作成・参加・再接続のたびに Worker が現在の一覧を確認します。12桁の部屋コードは別途必要です。Secret 未設定時はオンライン対戦を停止します。
+
+追加や停止は `npx.cmd wrangler secret put ONLINE_INVITES` に有効な全コードをカンマ区切りで入力します。省いたコードは次の接続から無効になります。全員を停止するには `npx.cmd wrangler secret delete ONLINE_INVITES` を使います。更新は試合中を避けてください。
 
 公開先の Worker 名は `nagima` です。同名の Worker がある場合は更新されます。Wrangler が静的ファイルと Worker をまとめて配信し、初回のマイグレーションで SQLite 対応の MatchRoom を作成します。対戦に音源生成用の API キーは不要です。
 

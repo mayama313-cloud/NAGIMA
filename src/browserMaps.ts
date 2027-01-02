@@ -6,6 +6,7 @@ const loaders = {
   okinawa: () => import("./okinawa.ts"),
   egypt: () => import("./egypt.ts"),
   school: () => import("./school.ts"),
+  hospital: () => import("./hospital.ts"),
 };
 const id = storedMap();
 export const currentMap = () => id;

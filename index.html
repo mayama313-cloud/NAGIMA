@@ -7,6 +7,17 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <dialog id="inviteDialog" aria-labelledby="inviteTitle">
+      <form id="inviteForm">
+        <strong id="inviteTitle">ONLINE　/　オンライン対戦</strong>
+        <p id="inviteStatus" role="status"></p>
+        <input id="inviteCode" aria-label="招待コード" type="password" placeholder="招待コード（32桁）" autocomplete="off" required />
+        <div>
+          <button type="button" id="inviteBack">戻る</button>
+          <button id="inviteSubmit">認証する</button>
+        </div>
+      </form>
+    </dialog>
     <div id="preflight" role="status" aria-live="polite">
       <div><strong>凪 間　 /　 LOADING</strong>
         <p id="loadStep">マップ・地形・経路を準備中</p>
@@ -64,10 +75,20 @@
         <p role="alert" id="rankError"></p>
       </section>
       <section id="lobby" hidden>
-        <div class="over">ONLINE　 /　 5 VS 5　 ·　 60 HZ</div>
-        <h2>オンライン爆破モード</h2>
+        <div class="over">ONLINE　 /　 60 HZ</div>
+        <h2 id="onlineTitle">オンライン対戦</h2>
         <div id="roomForm">
-          <p>各チームにプレイヤー1人とボット4人。両チームが1マップずつBANし、残りから抽選します。マップ決定後にロードを選択してください。</p>
+          <div class="row" id="roomModes">
+            <button id="modeBomb" class="on" aria-pressed="true">爆破<small>5 VS 5</small></button>
+            <button id="modeTap" aria-pressed="false">ワンタップ<small>1 VS 1</small></button>
+          </div>
+          <p id="tapInfo" hidden>マップBANのあと、遮蔽物を挟んで1対1。赤いシルエットで相手の位置を確認し、白い幕が開いたら撃ち合い開始。決着ごとにマップを選び直します。</p>
+          <div id="bombInfo">
+            <p>各チームにプレイヤー1人とボット4人。マップBANの後にロードを選択してください。</p>
+            <label for="roomBotAverage">ボットの平均レベル</label>
+            <select id="roomBotAverage" aria-describedby="roomBotHint"></select>
+            <small id="roomBotHint">各チーム4人の平均が指定値になるよう、個別のレベルをランダムに割り振ります。</small>
+          </div>
           <button id="createRoom" class="yellow">部屋を作る</button>
           <div class="line">コードで参加</div>
           <div class="row">
@@ -77,6 +98,7 @@
         </div>
         <div id="roomInfo" hidden>
           <p id="seat"></p>
+          <p id="roomBotSummary"></p>
           <button id="copyRoom" title="コードをコピー"></button>
           <p id="roomMessage"></p>
           <button id="ready" class="yellow" disabled>出撃準備完了</button>
@@ -87,12 +109,13 @@
         <div class="over">TACTICAL FPS　 /　 SINGLE PLAYER</div>
         <h1>NAGIMA</h1>
         <div class="line"><b>01</b>　ゲームモード</div>
-        <div class="row">
+        <div class="row" id="soloModes">
           <button id="ffa" class="on">
             デスマッチ<small>FFA　 /　 1 + 7 BOTS</small></button
           ><button id="bomb">
             爆破モード<small>TACTICAL　 /　 5 VS 5</small>
           </button>
+          <button id="soloTap">ワンタップ<small>1 VS 1　 /　 BOT</small></button>
         </div>
         <div class="row" id="team" hidden>
           <button id="t" class="on">T　攻撃</button
@@ -112,8 +135,12 @@
           <button id="bot-level-10" data-level="10" aria-pressed="false">10</button>
           <output id="bot-level-label">LEVEL 3　中級者</output>
         </div>
-        <div class="line"><b>03</b>　ロードアウト</div>
-        <div class="row">
+        <div id="soloTapInfo" hidden>
+          <div class="line"><b>03</b>　ワンタップ　 /　 1 VS 1</div>
+          <p>マップBAN後、遮蔽物を挟んでボットと対決。両者ともAKとピストルを装備し、先に倒した方が勝利します。</p>
+        </div>
+        <div class="line" id="loadoutTitle"><b>03</b>　ロードアウト</div>
+        <div class="row" id="soloLoadout">
           <label
             >PRIMARY<select id="primary">
               <option>AK</option>
@@ -230,8 +257,9 @@
       </footer>
     </main>
     <dialog id="mapBan" aria-labelledby="banTitle">
-      <div class="over">RUBY +　 /　 MAP BAN</div>
+      <div class="over">NAGIMA　 /　 MAP BAN</div>
       <h2 id="banTitle">マップを1つ除外</h2>
+      <div id="banProgress" role="status" hidden></div>
       <p id="banHint" aria-live="polite"></p>
       <div id="banMaps"></div>
       <div class="banActions">

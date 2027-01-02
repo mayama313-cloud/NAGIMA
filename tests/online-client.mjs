@@ -50,7 +50,8 @@ if (isMainThread) {
   url.protocol = origin.startsWith("https") ? "wss:" : "ws:";
   url.searchParams.set("token", token);
   if (workerData.create) url.searchParams.set("create", "1");
-  const lobby = new WebSocket(url, { origin });
+  const headers = { Cookie: "nagimaLocal=" + (process.env.TEST_INVITE ?? "1".repeat(32)) };
+  const lobby = new WebSocket(url, { origin, headers });
   const map = await new Promise((resolve, reject) => {
     lobby.on("error", reject);
     lobby.on("message", data => {
@@ -74,7 +75,7 @@ if (isMainThread) {
     document: { createElement: element, getElementById: (key) => (els[key] ??= element()) },
     WebSocket: class extends WebSocket {
       constructor(url) {
-        super(url, { origin });
+        super(url, { origin, headers });
       }
     },
   });

@@ -1,4 +1,16 @@
 // しゃがみ姿勢。見た目(view.ts)と当たり判定(game.ts)の両方がここを使う
+// 立ち姿勢のローカル座標。描画と射撃判定で同じ直方体を使う。
+export type BodyBox = readonly [x: number, y: number, z: number, width: number, height: number, depth: number];
+export const upperBody = {
+  face: [0, 1.56, 0, 0.22, 0.24, 0.22],
+  visor: [0, 1.6, -0.115, 0.19, 0.068, 0.03],
+  helmet: [0, 1.66, 0, 0.245, 0.076, 0.245],
+  torso: [0, 1.14, 0, 0.38, 0.6, 0.26],
+  vest: [0, 1.22, 0, 0.42, 0.36, 0.3],
+  leftArm: [-0.22, 1.2, -0.18, 0.08, 0.12, 0.54],
+  rightArm: [0.22, 1.2, -0.18, 0.08, 0.12, 0.54],
+} as const satisfies Record<string, BodyBox>;
+
 export const legLength = 0.42; // 太もも・すねの長さ
 export type Point = [y: number, z: number]; // z は後ろがプラス
 export type Leg = { hip: Point; knee: Point; foot: Point };

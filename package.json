@@ -7,7 +7,7 @@
     "online:dev": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy",
     "test:worker": "node tests/online-client.mjs && node tests/worker.mjs",
-    "test:online": "node server/build.mjs && node tests/room.mjs && node tests/economy.mjs && node tests/overtime-online.mjs && node tests/online.mjs",
+    "test:online": "node server/build.mjs && node tests/room.mjs && node tests/economy.mjs && node tests/one-tap.mjs && node tests/overtime-online.mjs && node tests/online.mjs",
     "audio": "node --env-file-if-exists=.env generate.mjs",
     "dev": "vite --configLoader native",
     "build": "node node_modules/typescript/bin/tsc --noEmit && vite build --configLoader native",

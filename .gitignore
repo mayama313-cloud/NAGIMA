@@ -4,6 +4,7 @@ dist/
 server/engine.mjs
 .env
 .env.*
+.dev.vars*
 public/audio/**/*.tmp
 *.log
 test-*.png

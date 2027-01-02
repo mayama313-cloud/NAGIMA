@@ -5,13 +5,14 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Delta, encode } from "../src/wire.ts";
 import { snapshot, g } from "../src/snapshot.ts";
 const origin = process.env.TEST_ORIGIN ?? "http://127.0.0.1:8787";
+const headers = { Cookie: "nagimaLocal=" + (process.env.TEST_INVITE ?? "1".repeat(32)) };
 const code = crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase();
 const url = origin.replace(/^http/, "ws") + "/rooms/" + code;
 const peers = [];
 function join(token = crypto.randomUUID(), create = false) {
   const ws = new WebSocket(
     url + "?token=" + token + (create ? "&create=1" : ""),
-    { origin },
+    { origin, headers },
   );
   const delta = new Delta();
   ws.binaryType = "arraybuffer";

@@ -1,8 +1,11 @@
 import { Room } from "./room.mjs";
 import { createMatch } from "./match.mjs";
+import { checkAccess } from "./access.mjs";
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    const response = checkAccess(req, env, url);
+    if (response) return response;
     const code = url.pathname.slice(7);
     if (
       !url.pathname.startsWith("/rooms/") ||
@@ -27,7 +30,7 @@ export class MatchRoom {
       server.close(4003, "unknown");
       return new Response(null, { status: 101, webSocket: client });
     }
-    this.room ??= new Room(createMatch);
+    this.room ??= new Room(createMatch, Math.random, params.get("botAverage"), params.get("mode") === "oneTap");
     if (
       this.room.expired ||
       !this.room.join(
@@ -37,7 +40,8 @@ export class MatchRoom {
       )
     ) {
       server.accept();
-      server.close(4003, "full or expired");
+      if (this.room.returned) server.close(4005, "lobby");
+      else server.close(4003, "full or expired");
     }
     return new Response(null, { status: 101, webSocket: client });
   }
